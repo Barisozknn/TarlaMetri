@@ -1,0 +1,76 @@
+import type { ActivityType } from '../types';
+
+export const FERTILIZER_OPTIONS: string[] = [
+  'Üre (%46 N)',
+  'DAP (18-46-0)',
+  '20-20-0 Kompoze',
+  '15-15-15 Kompoze',
+  'Amonyum Sülfat (%21)',
+  'Amonyum Nitrat / CAN (%26)',
+  'MAP (12-61-0)',
+  'Potasyum Sülfat (%50 K2O)',
+  'Kalsiyum Nitrat',
+  'Sıvı Humik / Fulvik Asit',
+  'Organik / Yanmış Hayvan Gübresi',
+];
+
+export const FERTILIZER_STAGES: string[] = [
+  'Taban Gübresi',
+  'Üst Gübreleme',
+  'Damla Sulama (Fertigasyon)',
+  'Yapraktan Uygulama',
+];
+
+export const PESTICIDE_CATEGORIES: string[] = [
+  'Herbisit (Yabancı Ot İlacı)',
+  'Fungusit (Mantar / Pas İlacı)',
+  'İnsektisit (Böcek / Zararlı İlacı)',
+  'Yaprak Gübresi / Gelişim Düzenleyici',
+];
+
+export const ACTIVITY_TYPE_META: Record<
+  ActivityType,
+  {
+    label: string;
+    shortLabel: string;
+    badgeClass: string;
+    dotColor: string;
+  }
+> = {
+  fertilizer: {
+    label: 'Gübreleme',
+    shortLabel: 'Gübre',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+    dotColor: '#059669',
+  },
+  pesticide: {
+    label: 'İlaçlama',
+    shortLabel: 'İlaç',
+    badgeClass: 'bg-rose-100 text-rose-800 border-rose-200',
+    dotColor: '#e11d48',
+  },
+  harvest: {
+    label: 'Hasat & Verim',
+    shortLabel: 'Hasat',
+    badgeClass: 'bg-amber-100 text-amber-900 border-amber-200',
+    dotColor: '#d97706',
+  },
+  planting: {
+    label: 'Ekim',
+    shortLabel: 'Ekim',
+    badgeClass: 'bg-lime-100 text-lime-900 border-lime-200',
+    dotColor: '#65a30d',
+  },
+  irrigation: {
+    label: 'Sulama',
+    shortLabel: 'Sulama',
+    badgeClass: 'bg-sky-100 text-sky-900 border-sky-200',
+    dotColor: '#0284c7',
+  },
+  tillage: {
+    label: 'Toprak İşleme',
+    shortLabel: 'İşleme',
+    badgeClass: 'bg-stone-200 text-stone-800 border-stone-300',
+    dotColor: '#78716c',
+  },
+};

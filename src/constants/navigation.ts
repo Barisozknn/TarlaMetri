@@ -1,0 +1,88 @@
+import {
+  Map,
+  Sprout,
+  ClipboardList,
+  FlaskConical,
+  CloudSun,
+  Wallet,
+  BarChart3,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react';
+import type { TabId } from '../types';
+
+export interface NavItem {
+  id: TabId;
+  label: string;
+  shortLabel: string;
+  description: string;
+  icon: LucideIcon;
+  stageTag: string;
+}
+
+export const NAV_ITEMS: NavItem[] = [
+  {
+    id: 'map',
+    label: 'Harita',
+    shortLabel: 'Harita',
+    description: 'Uydu haritası, parsel sınırları ve canlı konum (mavi nokta)',
+    icon: Map,
+    stageTag: 'Aşama 2 & 3',
+  },
+  {
+    id: 'fields',
+    label: 'Tarlalarım',
+    shortLabel: 'Tarlalar',
+    description: 'TKGM GeoJSON/KML yükleme, tarla isimlendirme ve ekili ürünler',
+    icon: Sprout,
+    stageTag: 'Aşama 3 & 4',
+  },
+  {
+    id: 'activities',
+    label: 'İşlemler & Geçmiş',
+    shortLabel: 'İşlemler',
+    description: 'Gübreleme, ilaçlama, ekim, hasat kayıtları ve tarih filtreleri',
+    icon: ClipboardList,
+    stageTag: 'Aşama 5 & 7',
+  },
+  {
+    id: 'soil',
+    label: 'Toprak Analizleri',
+    shortLabel: 'Toprak',
+    description: 'pH, organik madde, fosfor, potasyum, kireç ve tuzluluk takibi',
+    icon: FlaskConical,
+    stageTag: 'Aşama 6',
+  },
+  {
+    id: 'weather',
+    label: 'Hava & İlaçlama',
+    shortLabel: 'Hava',
+    description: 'Tarla koordinatına özel hava tahmini ve ilaçlama uygunluk uyarısı',
+    icon: CloudSun,
+    stageTag: 'Aşama 9',
+  },
+  {
+    id: 'finance',
+    label: 'Gelir & Gider',
+    shortLabel: 'Finans',
+    description: 'Mazot, tohum, gübre, ilaç giderleri ve tarla/dekar başına net kâr analizi',
+    icon: Wallet,
+    stageTag: 'Aşama 11',
+  },
+  {
+    id: 'reports',
+    label: 'Raporlar & İstatistik',
+    shortLabel: 'Raporlar',
+    description: 'Verim karşılaştırması, toplam gübre tüketimi ve PDF/Excel çıktı',
+    icon: BarChart3,
+    stageTag: 'Aşama 7',
+  },
+  {
+    id: 'settings',
+    label: 'Ayarlar & Bulut',
+    shortLabel: 'Ayarlar',
+    description: 'Firebase bulut senkronizasyonu, PWA kurulumu ve JSON yedekleme',
+    icon: Settings,
+    stageTag: 'Aşama 8 & 10',
+  },
+];

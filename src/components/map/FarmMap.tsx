@@ -1,0 +1,1074 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import maplibregl from 'maplibre-gl';
+import { Plus, Minus, Compass, Maximize2, Upload, PenTool, Palette } from 'lucide-react';
+import { getCropColor } from '../../constants/crops';
+import {
+  buildBaseMapStyle,
+  getLayerVisibilityMap,
+  TURKEY_DEFAULT_CENTER,
+  TURKEY_DEFAULT_ZOOM,
+  type MapLayerId,
+} from '../../constants/mapLayers';
+import { useGeolocation } from '../../hooks/useGeolocation';
+import type { CropSeason, Field, FieldActivity } from '../../types';
+import type { PolygonGeometry } from '../../types/geojson';
+import {
+  calculateAreaDekar,
+  calculateBbox,
+  calculateCenter,
+  createAccuracyCirclePolygon,
+  findFieldContainingPoint,
+  formatCoordinatesTR,
+  splitPolygonByLine,
+} from '../../utils/geoCalculations';
+import type { ParsedParcel } from '../../utils/tkgmParser';
+import { FieldDetailSheet } from '../fields/FieldDetailSheet';
+import { LayerSwitcher } from './LayerSwitcher';
+import {
+  FieldDetectionBanner,
+  LiveLocationButton,
+  LocationErrorToast,
+} from './LiveLocationControl';
+import { PolygonDrawer, type MapInteractionMode } from './PolygonDrawer';
+
+const GPS_ACCURACY_SOURCE_ID = 'tarlametri-gps-accuracy-source';
+const GPS_ACCURACY_FILL_LAYER_ID = 'tarlametri-gps-accuracy-fill';
+const GPS_ACCURACY_LINE_LAYER_ID = 'tarlametri-gps-accuracy-line';
+
+const FIELDS_SOURCE_ID = 'tarlametri-fields-source';
+const FIELDS_OWN_FILL_LAYER_ID = 'tarlametri-fields-own-fill';
+const FIELDS_OWN_CASING_LAYER_ID = 'tarlametri-fields-own-casing';
+const FIELDS_OWN_LINE_LAYER_ID = 'tarlametri-fields-own-line';
+const FIELDS_NEIGHBOR_FILL_LAYER_ID = 'tarlametri-fields-neighbor-fill';
+const FIELDS_NEIGHBOR_LINE_LAYER_ID = 'tarlametri-fields-neighbor-line';
+const FIELDS_SELECTED_LINE_LAYER_ID = 'tarlametri-fields-selected-line';
+
+const DRAW_SOURCE_ID = 'tarlametri-draw-source';
+const DRAW_FILL_LAYER_ID = 'tarlametri-draw-fill';
+const DRAW_LINE_LAYER_ID = 'tarlametri-draw-line';
+const DRAW_POINTS_LAYER_ID = 'tarlametri-draw-points';
+
+interface FarmMapProps {
+  fields?: Field[];
+  seasons?: CropSeason[];
+  activities?: FieldActivity[];
+  selectedFieldId?: string | null;
+  focusNonce?: number;
+  startDrawSignal?: number;
+  onSelectField?: (fieldId: string | null) => void;
+  onUpdateField?: (updated: Field) => void;
+  onDeleteField?: (fieldId: string) => void;
+  onSplitField?: (originalField: Field, partA: PolygonGeometry, partB: PolygonGeometry) => void;
+  onFinishManualDraw?: (parcel: ParsedParcel) => void;
+  onStartNewSeason?: (field: Field) => void;
+  onQuickActionForField?: (field: Field) => void;
+  onOpenImport?: () => void;
+}
+
+function createBlueDotElement(): HTMLDivElement {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'gps-blue-dot-wrapper';
+  wrapper.setAttribute('aria-label', 'Anlık konumunuz');
+
+  const pulse = document.createElement('div');
+  pulse.className = 'gps-blue-dot-pulse';
+
+  const core = document.createElement('div');
+  core.className = 'gps-blue-dot-core';
+
+  wrapper.appendChild(pulse);
+  wrapper.appendChild(core);
+  return wrapper;
+}
+
+function createFieldLabelElement(
+  field: Field,
+  isSelected: boolean,
+  onClick: () => void,
+): HTMLButtonElement {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.dataset.testid = 'field-map-label';
+  btn.className = [
+    'pointer-events-auto rounded-lg px-2 py-1 text-center shadow-md transition-transform hover:scale-105',
+    field.ownershipType === 'neighbor'
+      ? 'border border-dashed border-stone-300 bg-stone-900/75 text-stone-100'
+      : isSelected
+        ? 'border-2 border-amber-300 bg-emerald-950/95 text-white ring-2 ring-amber-400/50'
+        : 'border border-white/30 bg-stone-950/80 text-white backdrop-blur-xs',
+  ].join(' ');
+
+  const title = document.createElement('span');
+  title.className = 'block max-w-[140px] truncate text-[11px] font-bold leading-tight';
+  title.textContent = field.customName;
+
+  const sub = document.createElement('span');
+  sub.className = 'block text-[10px] font-medium text-amber-300 leading-tight mt-0.5';
+  const dekarStr = `${field.calculatedAreaDekar.toLocaleString('tr-TR')} da`;
+  sub.textContent = field.currentCrop ? `${field.currentCrop} • ${dekarStr}` : dekarStr;
+
+  btn.appendChild(title);
+  btn.appendChild(sub);
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onClick();
+  });
+  return btn;
+}
+
+function fieldsToFeatureCollection(
+  fields: Field[],
+  selectedFieldId: string | null,
+  colorMode: 'crop' | 'custom',
+) {
+  return {
+    type: 'FeatureCollection' as const,
+    features: fields.map((f) => ({
+      type: 'Feature' as const,
+      id: f.id,
+      properties: {
+        id: f.id,
+        customName: f.customName,
+        ownershipType: f.ownershipType,
+        color:
+          colorMode === 'crop' && f.ownershipType !== 'neighbor'
+            ? getCropColor(f.currentCrop)
+            : f.color,
+        isSelected: f.id === selectedFieldId,
+      },
+      geometry: f.geometry,
+    })),
+  };
+}
+
+function buildDrawPreviewGeoJson(
+  points: [number, number][],
+  mode: MapInteractionMode,
+) {
+  const features: {
+    type: 'Feature';
+    properties: Record<string, unknown>;
+    geometry:
+      | { type: 'Point'; coordinates: [number, number] }
+      | { type: 'LineString'; coordinates: [number, number][] }
+      | PolygonGeometry;
+  }[] = [];
+
+  points.forEach((pt, index) => {
+    features.push({
+      type: 'Feature',
+      properties: { index },
+      geometry: { type: 'Point', coordinates: pt },
+    });
+  });
+
+  if (points.length >= 2) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'LineString',
+        coordinates:
+          mode === 'draw' && points.length >= 3 ? [...points, points[0]] : points,
+      },
+    });
+  }
+
+  if (mode === 'draw' && points.length >= 3) {
+    features.push({
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[...points, points[0]]],
+      },
+    });
+  }
+
+  return {
+    type: 'FeatureCollection' as const,
+    features,
+  };
+}
+
+export function FarmMap({
+  fields = [],
+  seasons = [],
+  activities = [],
+  selectedFieldId = null,
+  focusNonce = 0,
+  startDrawSignal = 0,
+  onSelectField,
+  onUpdateField,
+  onDeleteField,
+  onSplitField,
+  onFinishManualDraw,
+  onStartNewSeason,
+  onQuickActionForField,
+  onOpenImport,
+}: FarmMapProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const blueDotMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const fieldLabelMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const mapLoadedRef = useRef(false);
+  const followUserRef = useRef(false);
+
+  const [activeLayer, setActiveLayer] = useState<MapLayerId>('hybrid');
+  const [colorMode, setColorMode] = useState<'crop' | 'custom'>('crop');
+  const [followUser, setFollowUser] = useState(false);
+  const [bearing, setBearing] = useState(0);
+  const [mapReadyTick, setMapReadyTick] = useState(0);
+  const [viewCoords, setViewCoords] = useState<{ lng: number; lat: number; zoom: number }>({
+    lng: TURKEY_DEFAULT_CENTER[0],
+    lat: TURKEY_DEFAULT_CENTER[1],
+    zoom: TURKEY_DEFAULT_ZOOM,
+  });
+  const [mapInitError, setMapInitError] = useState<string | null>(null);
+
+  // Elle çizim / 2'ye bölme durumu
+  const [interactionMode, setInteractionMode] = useState<MapInteractionMode>('view');
+  const [drawPoints, setDrawPoints] = useState<[number, number][]>([]);
+  const [splittingField, setSplittingField] = useState<Field | null>(null);
+  const [splitError, setSplitError] = useState<string | null>(null);
+
+  const interactionModeRef = useRef<MapInteractionMode>('view');
+  const splittingFieldRef = useRef<Field | null>(null);
+  const onSelectFieldRef = useRef(onSelectField);
+  const onSplitFieldRef = useRef(onSplitField);
+
+  useEffect(() => {
+    interactionModeRef.current = interactionMode;
+  }, [interactionMode]);
+  useEffect(() => {
+    splittingFieldRef.current = splittingField;
+  }, [splittingField]);
+  useEffect(() => {
+    onSelectFieldRef.current = onSelectField;
+  }, [onSelectField]);
+  useEffect(() => {
+    onSplitFieldRef.current = onSplitField;
+  }, [onSplitField]);
+
+  const { position, status, error, startTracking, clearError } = useGeolocation();
+
+  useEffect(() => {
+    followUserRef.current = followUser;
+  }, [followUser]);
+
+  // Dışarıdan "Haritada Elle Çiz" tetiklendiğinde çizim modunu aç
+  useEffect(() => {
+    if (startDrawSignal > 0) {
+      setInteractionMode('draw');
+      setDrawPoints([]);
+      setSplittingField(null);
+      setSplitError(null);
+      onSelectFieldRef.current?.(null);
+    }
+  }, [startDrawSignal]);
+
+  const selectedField = useMemo(
+    () => fields.find((f) => f.id === selectedFieldId) ?? null,
+    [fields, selectedFieldId],
+  );
+
+  const selectedFieldSeasons = useMemo(
+    () => (selectedField ? seasons.filter((s) => s.fieldId === selectedField.id) : []),
+    [seasons, selectedField],
+  );
+
+  const selectedFieldActivities = useMemo(
+    () => (selectedField ? activities.filter((a) => a.fieldId === selectedField.id) : []),
+    [activities, selectedField],
+  );
+
+  // "Ürüne Göre Renklendir" modu için canlı ürün lejandı
+  const cropLegendItems = useMemo(() => {
+    const mapByCrop = new Map<string, { label: string; color: string; totalDekar: number; count: number }>();
+    for (const f of fields) {
+      if (f.ownershipType === 'neighbor') continue;
+      const label = f.currentCrop?.trim() || 'Ekim Girilmedi';
+      const existing = mapByCrop.get(label);
+      if (existing) {
+        existing.totalDekar = Math.round((existing.totalDekar + f.calculatedAreaDekar) * 100) / 100;
+        existing.count += 1;
+      } else {
+        mapByCrop.set(label, {
+          label,
+          color: getCropColor(f.currentCrop),
+          totalDekar: f.calculatedAreaDekar,
+          count: 1,
+        });
+      }
+    }
+    return Array.from(mapByCrop.values()).sort((a, b) => b.totalDekar - a.totalDekar);
+  }, [fields]);
+
+  // Kullanıcının anlık GPS koordinatının hangi tarla içinde olduğunu hesapla
+  const detectedField = useMemo(() => {
+    if (!position || fields.length === 0) return null;
+    return findFieldContainingPoint([position.lng, position.lat], fields);
+  }, [position, fields]);
+
+  const liveDrawAreaDekar = useMemo(() => {
+    if (interactionMode !== 'draw' || drawPoints.length < 3) return null;
+    const poly: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [[...drawPoints, drawPoints[0]]],
+    };
+    return calculateAreaDekar(poly);
+  }, [interactionMode, drawPoints]);
+
+  const focusOnField = useCallback((field: Field) => {
+    const map = mapRef.current;
+    if (!map) return;
+    setFollowUser(false);
+    const [minLng, minLat, maxLng, maxLat] = calculateBbox(field.geometry);
+    if (typeof map.fitBounds === 'function') {
+      map.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 72, maxZoom: 17, duration: 800 },
+      );
+    }
+  }, []);
+
+  // Harita kurulumu
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    let map: maplibregl.Map;
+    try {
+      map = new maplibregl.Map({
+        container,
+        style: buildBaseMapStyle(),
+        center: TURKEY_DEFAULT_CENTER,
+        zoom: TURKEY_DEFAULT_ZOOM,
+        minZoom: 4,
+        maxZoom: 20,
+        attributionControl: false,
+      });
+    } catch {
+      setMapInitError(
+        'Harita WebGL motoru bu ortamda başlatılamadı. Tarayıcı donanım hızlandırmasının açık olduğundan emin olun.',
+      );
+      return;
+    }
+
+    mapRef.current = map;
+
+    map.addControl(
+      new maplibregl.AttributionControl({ compact: true }),
+      'bottom-right',
+    );
+    map.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }),
+      'bottom-left',
+    );
+
+    const handleLoad = () => {
+      mapLoadedRef.current = true;
+
+      // 1. Kayıtlı Tarla Parselleri Katmanları
+      if (!map.getSource(FIELDS_SOURCE_ID)) {
+        map.addSource(FIELDS_SOURCE_ID, {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+
+        // Komşu / Referans parseller (hafif dolgu + kesikli çizgi)
+        map.addLayer({
+          id: FIELDS_NEIGHBOR_FILL_LAYER_ID,
+          type: 'fill',
+          source: FIELDS_SOURCE_ID,
+          filter: ['==', ['get', 'ownershipType'], 'neighbor'],
+          paint: {
+            'fill-color': '#ffffff',
+            'fill-opacity': 0.1,
+          },
+        });
+
+        map.addLayer({
+          id: FIELDS_NEIGHBOR_LINE_LAYER_ID,
+          type: 'line',
+          source: FIELDS_SOURCE_ID,
+          filter: ['==', ['get', 'ownershipType'], 'neighbor'],
+          paint: {
+            'line-color': '#f5f5f4',
+            'line-width': 2,
+            'line-dasharray': [3, 2],
+            'line-opacity': 0.9,
+          },
+        });
+
+        // Kendi & Kiralık Tarlalar (renkli yarı saydam dolgu + net dış çerçeve)
+        map.addLayer({
+          id: FIELDS_OWN_FILL_LAYER_ID,
+          type: 'fill',
+          source: FIELDS_SOURCE_ID,
+          filter: ['!=', ['get', 'ownershipType'], 'neighbor'],
+          paint: {
+            'fill-color': ['get', 'color'],
+            'fill-opacity': ['case', ['boolean', ['get', 'isSelected'], false], 0.4, 0.26],
+          },
+        });
+
+        map.addLayer({
+          id: FIELDS_OWN_CASING_LAYER_ID,
+          type: 'line',
+          source: FIELDS_SOURCE_ID,
+          filter: ['!=', ['get', 'ownershipType'], 'neighbor'],
+          paint: {
+            'line-color': '#0c0a09',
+            'line-width': 5,
+            'line-opacity': 0.5,
+          },
+        });
+
+        map.addLayer({
+          id: FIELDS_OWN_LINE_LAYER_ID,
+          type: 'line',
+          source: FIELDS_SOURCE_ID,
+          filter: ['!=', ['get', 'ownershipType'], 'neighbor'],
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': 2.8,
+            'line-opacity': 0.98,
+          },
+        });
+
+        map.addLayer({
+          id: FIELDS_SELECTED_LINE_LAYER_ID,
+          type: 'line',
+          source: FIELDS_SOURCE_ID,
+          filter: ['==', ['get', 'isSelected'], true],
+          paint: {
+            'line-color': '#fef08a',
+            'line-width': 4,
+            'line-opacity': 1,
+          },
+        });
+      }
+
+      // 2. Elle Çizim / Bölme Önizleme Katmanı
+      if (!map.getSource(DRAW_SOURCE_ID)) {
+        map.addSource(DRAW_SOURCE_ID, {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+
+        map.addLayer({
+          id: DRAW_FILL_LAYER_ID,
+          type: 'fill',
+          source: DRAW_SOURCE_ID,
+          filter: ['==', '$type', 'Polygon'],
+          paint: {
+            'fill-color': '#fbbf24',
+            'fill-opacity': 0.28,
+          },
+        });
+
+        map.addLayer({
+          id: DRAW_LINE_LAYER_ID,
+          type: 'line',
+          source: DRAW_SOURCE_ID,
+          filter: ['==', '$type', 'LineString'],
+          paint: {
+            'line-color': '#fbbf24',
+            'line-width': 3,
+            'line-dasharray': [2, 1.5],
+          },
+        });
+
+        map.addLayer({
+          id: DRAW_POINTS_LAYER_ID,
+          type: 'circle',
+          source: DRAW_SOURCE_ID,
+          filter: ['==', '$type', 'Point'],
+          paint: {
+            'circle-radius': 6,
+            'circle-color': '#ffffff',
+            'circle-stroke-color': '#d97706',
+            'circle-stroke-width': 2.5,
+          },
+        });
+      }
+
+      // 3. Canlı GPS Hassasiyet Halkası Katmanı
+      if (!map.getSource(GPS_ACCURACY_SOURCE_ID)) {
+        map.addSource(GPS_ACCURACY_SOURCE_ID, {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: [] },
+        });
+
+        map.addLayer({
+          id: GPS_ACCURACY_FILL_LAYER_ID,
+          type: 'fill',
+          source: GPS_ACCURACY_SOURCE_ID,
+          paint: {
+            'fill-color': '#3b82f6',
+            'fill-opacity': 0.16,
+          },
+        });
+
+        map.addLayer({
+          id: GPS_ACCURACY_LINE_LAYER_ID,
+          type: 'line',
+          source: GPS_ACCURACY_SOURCE_ID,
+          paint: {
+            'line-color': '#2563eb',
+            'line-opacity': 0.45,
+            'line-width': 1.5,
+          },
+        });
+      }
+
+      setMapReadyTick((t) => t + 1);
+    };
+
+    const handleMove = () => {
+      const center = map.getCenter();
+      setViewCoords({
+        lng: center.lng,
+        lat: center.lat,
+        zoom: map.getZoom(),
+      });
+      setBearing(map.getBearing());
+    };
+
+    const handleDragStart = () => {
+      if (followUserRef.current) {
+        setFollowUser(false);
+      }
+    };
+
+    const handleMapClick = (event: maplibregl.MapMouseEvent) => {
+      const mode = interactionModeRef.current;
+
+      if (mode === 'draw') {
+        const pt: [number, number] = [event.lngLat.lng, event.lngLat.lat];
+        setDrawPoints((prev) => [...prev, pt]);
+        return;
+      }
+
+      if (mode === 'split') {
+        const pt: [number, number] = [event.lngLat.lng, event.lngLat.lat];
+        setSplitError(null);
+        setDrawPoints((prev) => {
+          const next = [...prev, pt];
+          if (next.length === 2 && splittingFieldRef.current) {
+            const splitRes = splitPolygonByLine(
+              splittingFieldRef.current.geometry,
+              next[0],
+              next[1],
+            );
+            if (!splitRes) {
+              setSplitError(
+                'Kesme çizgisi tarla sınırını iki parçaya ayırmadı. Tarlanın bir kenarından diğer kenarına geçecek 2 nokta seçin.',
+              );
+              return [];
+            }
+            onSplitFieldRef.current?.(
+              splittingFieldRef.current,
+              splitRes[0],
+              splitRes[1],
+            );
+            setInteractionMode('view');
+            setSplittingField(null);
+            return [];
+          }
+          return next;
+        });
+        return;
+      }
+
+      // Normal görünüm modunda tıklanan parseli seç
+      if (typeof map.queryRenderedFeatures === 'function') {
+        const hitLayers = [FIELDS_OWN_FILL_LAYER_ID, FIELDS_NEIGHBOR_FILL_LAYER_ID].filter(
+          (id) => Boolean(map.getLayer(id)),
+        );
+        if (hitLayers.length > 0) {
+          const features = map.queryRenderedFeatures(event.point, {
+            layers: hitLayers,
+          });
+          const hitId = features[0]?.properties?.id;
+          if (typeof hitId === 'string') {
+            onSelectFieldRef.current?.(hitId);
+            return;
+          }
+        }
+      }
+    };
+
+    map.on('load', handleLoad);
+    map.on('move', handleMove);
+    map.on('rotate', handleMove);
+    map.on('dragstart', handleDragStart);
+    map.on('click', handleMapClick);
+
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => {
+        map.resize();
+      });
+      resizeObserver.observe(container);
+    }
+
+    return () => {
+      resizeObserver?.disconnect();
+      fieldLabelMarkersRef.current.forEach((m) => m.remove());
+      fieldLabelMarkersRef.current = [];
+      blueDotMarkerRef.current?.remove();
+      blueDotMarkerRef.current = null;
+      mapLoadedRef.current = false;
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
+
+  // Çizim/Bölme modunda harita imlecini artı (crosshair) yap
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || typeof map.getCanvas !== 'function') return;
+    const canvas = map.getCanvas();
+    if (canvas) {
+      canvas.style.cursor = interactionMode === 'view' ? '' : 'crosshair';
+    }
+  }, [interactionMode, mapReadyTick]);
+
+  // Katman değişimi (Hibrit / Saf Uydu / Sokak)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+
+    const visibilityMap = getLayerVisibilityMap(activeLayer);
+    for (const [layerName, visibility] of Object.entries(visibilityMap)) {
+      if (map.getLayer(layerName)) {
+        map.setLayoutProperty(layerName, 'visibility', visibility);
+      }
+    }
+  }, [activeLayer, mapReadyTick]);
+
+  // Tarla poligon verilerini ve merkez etiketlerini haritaya senkronize et
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (mapLoadedRef.current) {
+      const source = map.getSource(FIELDS_SOURCE_ID) as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (source) {
+        source.setData(fieldsToFeatureCollection(fields, selectedFieldId, colorMode));
+      }
+    }
+
+    // Merkez etiket işaretçilerini yenile
+    fieldLabelMarkersRef.current.forEach((m) => m.remove());
+    fieldLabelMarkersRef.current = [];
+
+    const showLabels = viewCoords.zoom >= 10 || fields.length <= 12;
+    if (showLabels) {
+      fields.forEach((field) => {
+        const labelEl = createFieldLabelElement(
+          field,
+          field.id === selectedFieldId,
+          () => {
+            if (interactionModeRef.current !== 'view') return;
+            onSelectField?.(field.id);
+            focusOnField(field);
+          },
+        );
+        const marker = new maplibregl.Marker({
+          element: labelEl,
+          anchor: 'center',
+        })
+          .setLngLat(field.center)
+          .addTo(map);
+        fieldLabelMarkersRef.current.push(marker);
+      });
+    }
+  }, [
+    fields,
+    selectedFieldId,
+    colorMode,
+    mapReadyTick,
+    viewCoords.zoom >= 10,
+    onSelectField,
+    focusOnField,
+  ]);
+
+  // Seçili tarlaya dışarıdan odaklanma isteği (yeni yükleme veya "Haritada Gör")
+  useEffect(() => {
+    if (focusNonce === 0 || !selectedField) return;
+    focusOnField(selectedField);
+  }, [focusNonce, selectedField, focusOnField]);
+
+  // Çizim / Bölme önizleme noktalarını haritaya yansıt
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    const drawSource = map.getSource(DRAW_SOURCE_ID) as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (drawSource) {
+      drawSource.setData(buildDrawPreviewGeoJson(drawPoints, interactionMode));
+    }
+  }, [drawPoints, interactionMode, mapReadyTick]);
+
+  // Canlı GPS Mavi Nokta ve Hassasiyet Halkası güncellemesi
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !position) return;
+
+    const lngLat: [number, number] = [position.lng, position.lat];
+
+    if (!blueDotMarkerRef.current) {
+      blueDotMarkerRef.current = new maplibregl.Marker({
+        element: createBlueDotElement(),
+        anchor: 'center',
+      })
+        .setLngLat(lngLat)
+        .addTo(map);
+    } else {
+      blueDotMarkerRef.current.setLngLat(lngLat);
+    }
+
+    if (mapLoadedRef.current) {
+      const accuracySource = map.getSource(GPS_ACCURACY_SOURCE_ID) as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      if (accuracySource) {
+        const circleGeometry = createAccuracyCirclePolygon(lngLat, position.accuracy);
+        accuracySource.setData({
+          type: 'FeatureCollection',
+          features: [
+            {
+              type: 'Feature',
+              properties: {},
+              geometry: circleGeometry,
+            },
+          ],
+        });
+      }
+    }
+
+    if (followUser) {
+      const targetZoom = Math.max(map.getZoom(), 16);
+      map.easeTo({
+        center: lngLat,
+        zoom: targetZoom,
+        duration: 750,
+      });
+    }
+  }, [position, followUser]);
+
+  const handleLocateClick = useCallback(() => {
+    setFollowUser(true);
+    if (status === 'watching' && position && mapRef.current) {
+      mapRef.current.flyTo({
+        center: [position.lng, position.lat],
+        zoom: Math.max(mapRef.current.getZoom(), 16.5),
+        duration: 900,
+      });
+      return;
+    }
+    startTracking();
+  }, [status, position, startTracking]);
+
+  const handleZoomIn = useCallback(() => {
+    mapRef.current?.zoomIn({ duration: 250 });
+  }, []);
+
+  const handleZoomOut = useCallback(() => {
+    mapRef.current?.zoomOut({ duration: 250 });
+  }, []);
+
+  const handleResetNorth = useCallback(() => {
+    mapRef.current?.easeTo({ bearing: 0, pitch: 0, duration: 350 });
+  }, []);
+
+  const handleResetTurkeyView = useCallback(() => {
+    setFollowUser(false);
+    mapRef.current?.flyTo({
+      center: TURKEY_DEFAULT_CENTER,
+      zoom: TURKEY_DEFAULT_ZOOM,
+      bearing: 0,
+      pitch: 0,
+      duration: 850,
+    });
+  }, []);
+
+  const handleStartManualDraw = useCallback(() => {
+    onSelectField?.(null);
+    setSplittingField(null);
+    setSplitError(null);
+    setDrawPoints([]);
+    setInteractionMode('draw');
+  }, [onSelectField]);
+
+  const handleStartSplit = useCallback(
+    (field: Field) => {
+      setSplittingField(field);
+      setSplitError(null);
+      setDrawPoints([]);
+      setInteractionMode('split');
+      focusOnField(field);
+    },
+    [focusOnField],
+  );
+
+  const handleCompleteManualDraw = useCallback(() => {
+    if (drawPoints.length < 3) return;
+    const geometry: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [[...drawPoints, drawPoints[0]]],
+    };
+    const parcel: ParsedParcel = {
+      suggestedName: `Yeni Tarla ${fields.length + 1}`,
+      tkgmInfo: {},
+      geometry,
+      calculatedAreaDekar: calculateAreaDekar(geometry),
+      center: calculateCenter(geometry),
+    };
+    setInteractionMode('view');
+    setDrawPoints([]);
+    onFinishManualDraw?.(parcel);
+  }, [drawPoints, fields.length, onFinishManualDraw]);
+
+  const handleCancelInteraction = useCallback(() => {
+    setInteractionMode('view');
+    setDrawPoints([]);
+    setSplittingField(null);
+    setSplitError(null);
+  }, []);
+
+  return (
+    <div
+      data-testid="farm-map-root"
+      data-active-layer={activeLayer}
+      data-color-mode={colorMode}
+      data-interaction-mode={interactionMode}
+      className="relative h-full w-full overflow-hidden bg-stone-900"
+    >
+      {/* Harita Canvas Alanı */}
+      <div
+        ref={containerRef}
+        data-testid="farm-map-canvas"
+        className="h-full w-full"
+        aria-label="TarlaMetri etkileşimli uydu haritası"
+      />
+
+      {/* WebGL Başlatılamazsa Güvenli Bilgilendirme */}
+      {mapInitError && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-emerald-950/90 p-6 text-center text-white">
+          <div className="max-w-md rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur">
+            <p className="text-sm font-semibold text-amber-300">Harita Yüklenemedi</p>
+            <p className="mt-1.5 text-xs leading-relaxed text-emerald-100">
+              {mapInitError}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Üst Orta Bildirim Alanı: Hangi Tarladayım & GPS Hata Uyarısı */}
+      <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-3">
+        <FieldDetectionBanner
+          detectedField={detectedField}
+          onQuickAction={onQuickActionForField}
+        />
+        <LocationErrorToast error={error} onDismiss={clearError} />
+      </div>
+
+      {/* Sol Üst: GeoJSON Tarla Yükle + Elle Çiz Kısayolları */}
+      <div className="absolute left-3 top-3 z-20 flex items-center gap-2">
+        {onOpenImport && (
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-3.5 text-xs font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98]"
+          >
+            <Upload className="h-4 w-4 text-amber-300" aria-hidden="true" />
+            <span className="hidden sm:inline">GeoJSON Tarla Yükle</span>
+            <span className="sm:hidden">Tarla Ekle</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={handleStartManualDraw}
+          aria-label="Haritada elle tarla çiz"
+          title="Haritada Elle Sınır Çiz"
+          className={[
+            'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
+            interactionMode === 'draw'
+              ? 'border-amber-400 bg-amber-400 text-emerald-950'
+              : 'border-stone-200/90 bg-white/95 text-stone-800 hover:bg-white',
+          ].join(' ')}
+        >
+          <PenTool className="h-4 w-4" aria-hidden="true" />
+          <span className="hidden md:inline">Elle Çiz</span>
+        </button>
+      </div>
+
+      {/* Sağ Üst: Ürüne Göre Renklendir & Harita Katman Seçici + Lejand */}
+      <div className="absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              setColorMode((prev) => (prev === 'crop' ? 'custom' : 'crop'))
+            }
+            aria-label="Ürüne göre renklendirme modunu değiştir"
+            aria-pressed={colorMode === 'crop'}
+            title={
+              colorMode === 'crop'
+                ? 'Aktif: Ürüne Göre Renklendir (Özel renge geçmek için tıklayın)'
+                : 'Aktif: Özel Tarla Rengi (Ürüne göre renklendirmek için tıklayın)'
+            }
+            className={[
+              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
+              colorMode === 'crop'
+                ? 'border-amber-300 bg-amber-50/95 text-amber-950 hover:bg-amber-100'
+                : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
+            ].join(' ')}
+          >
+            <Palette className="h-4 w-4 text-amber-600" aria-hidden="true" />
+            <span className="hidden sm:inline">
+              {colorMode === 'crop' ? 'Ürüne Göre' : 'Özel Renk'}
+            </span>
+          </button>
+
+          <LayerSwitcher activeLayer={activeLayer} onSelectLayer={setActiveLayer} />
+        </div>
+
+        {/* Canlı Ürün Renk Lejandı */}
+        {colorMode === 'crop' && cropLegendItems.length > 0 && (
+          <div
+            data-testid="crop-color-legend"
+            className="max-w-[200px] rounded-xl border border-stone-200/80 bg-white/92 p-2.5 shadow-md backdrop-blur"
+          >
+            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+              Ürün Lejandı
+            </p>
+            <ul className="mt-1.5 space-y-1">
+              {cropLegendItems.map((item) => (
+                <li
+                  key={item.label}
+                  className="flex items-center justify-between gap-2 text-[11px]"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
+                      style={{ backgroundColor: item.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  <span className="shrink-0 font-semibold text-stone-600">
+                    {item.totalDekar.toLocaleString('tr-TR')} da
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      {/* Sağ Orta / Alt: Yakınlaştır, Uzaklaştır, Pusula, Türkiye Görünümü & Canlı GPS (Mavi Nokta) */}
+      <div className="absolute bottom-12 right-3 z-20 flex flex-col items-end gap-2.5 sm:bottom-10">
+        <div className="flex flex-col overflow-hidden rounded-xl border border-stone-200/90 bg-white/95 shadow-md backdrop-blur">
+          <button
+            type="button"
+            onClick={handleZoomIn}
+            aria-label="Haritayı yakınlaştır"
+            title="Yakınlaştır (+)"
+            className="flex h-10 w-10 items-center justify-center border-b border-stone-200 text-stone-700 transition hover:bg-stone-100 active:bg-stone-200"
+          >
+            <Plus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleZoomOut}
+            aria-label="Haritayı uzaklaştır"
+            title="Uzaklaştır (-)"
+            className="flex h-10 w-10 items-center justify-center border-b border-stone-200 text-stone-700 transition hover:bg-stone-100 active:bg-stone-200"
+          >
+            <Minus className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleResetNorth}
+            aria-label="Haritayı kuzeye sıfırla"
+            title="Kuzeye Sıfırla (Pusula)"
+            className="flex h-10 w-10 items-center justify-center border-b border-stone-200 text-stone-700 transition hover:bg-stone-100 active:bg-stone-200"
+          >
+            <Compass
+              className="h-4 w-4 transition-transform duration-150"
+              style={{ transform: `rotate(${-bearing}deg)` }}
+            />
+          </button>
+          <button
+            type="button"
+            onClick={handleResetTurkeyView}
+            aria-label="Türkiye genel görünümüne dön"
+            title="Türkiye Genel Görünümü"
+            className="flex h-10 w-10 items-center justify-center text-stone-700 transition hover:bg-stone-100 active:bg-stone-200"
+          >
+            <Maximize2 className="h-4 w-4" />
+          </button>
+        </div>
+
+        <LiveLocationButton
+          status={status}
+          followUser={followUser}
+          position={position}
+          onLocateClick={handleLocateClick}
+        />
+      </div>
+
+      {/* Seçili Tarla Detay Paneli (Normal görünüm modunda) */}
+      {interactionMode === 'view' && selectedField && onUpdateField && onDeleteField && (
+        <FieldDetailSheet
+          field={selectedField}
+          seasons={selectedFieldSeasons}
+          activities={selectedFieldActivities}
+          onClose={() => onSelectField?.(null)}
+          onUpdateField={onUpdateField}
+          onDeleteField={onDeleteField}
+          onFocusField={focusOnField}
+          onStartSplitField={handleStartSplit}
+          onStartNewSeason={onStartNewSeason}
+          onAddActivity={onQuickActionForField}
+        />
+      )}
+
+      {/* Elle Çizim & Tarla Bölme Araç Çubuğu */}
+      <PolygonDrawer
+        mode={interactionMode}
+        points={drawPoints}
+        liveAreaDekar={liveDrawAreaDekar}
+        splittingField={splittingField}
+        splitError={splitError}
+        onUndoPoint={() => setDrawPoints((prev) => prev.slice(0, -1))}
+        onCompleteDraw={handleCompleteManualDraw}
+        onCancel={handleCancelInteraction}
+      />
+
+      {/* Sol Alt (Ölçek çubuğunun üstü): Anlık Koordinat & Zoom Göstergesi */}
+      {!selectedField && interactionMode === 'view' && (
+        <div
+          data-testid="map-coords-readout"
+          className="pointer-events-none absolute bottom-10 left-3 z-10 hidden items-center gap-2 rounded-lg border border-white/15 bg-stone-950/75 px-2.5 py-1 text-[11px] font-medium text-stone-100 shadow-sm backdrop-blur sm:flex"
+        >
+          <span>{formatCoordinatesTR(viewCoords.lng, viewCoords.lat)}</span>
+          <span className="text-stone-400">•</span>
+          <span>Yakınlaştırma: {viewCoords.zoom.toFixed(1)}x</span>
+        </div>
+      )}
+    </div>
+  );
+}

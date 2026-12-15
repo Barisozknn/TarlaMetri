@@ -1,0 +1,102 @@
+@import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    height: 100dvh;
+    width: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+      Oxygen, Ubuntu, Cantarell, sans-serif;
+  }
+}
+
+/* İnce ve modern kaydırma çubuğu */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.55);
+}
+
+/* Canlı GPS Mavi Nokta Animasyonu */
+@keyframes tarlametri-gps-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.8);
+    opacity: 0.75;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.gps-blue-dot-wrapper {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+
+.gps-blue-dot-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background-color: rgba(37, 99, 235, 0.45);
+  animation: tarlametri-gps-pulse 2s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.gps-blue-dot-core {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background-color: #2563eb;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.65);
+}
+
+/* MapLibre ölçek ve atıf kontrollerini mobilde temiz tut */
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(4px);
+  border-radius: 8px 0 0 0;
+}
+
+.maplibregl-ctrl-scale {
+  border-color: rgba(28, 25, 23, 0.75) !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #1c1917 !important;
+  font-weight: 600;
+  font-size: 11px !important;
+  border-radius: 4px;
+  padding: 0 6px !important;
+}

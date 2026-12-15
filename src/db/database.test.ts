@@ -1,0 +1,263 @@
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import type { Field } from '../types';
+import {
+  TarlaMetriDatabase,
+  addFields,
+  deleteCropSeason,
+  deleteFieldCascade,
+  migrateLegacyLocalStorageFields,
+  recordFieldActivities,
+  recordHarvestActivity,
+  startNewCropSeason,
+  updateFieldRecord,
+} from './database';
+
+function makeField(id: string, name: string): Field {
+  return {
+    id,
+    customName: name,
+    ownershipType: 'own',
+    color: '#f59e0b',
+    calculatedAreaDekar: 42.5,
+    geometry: {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.502, 37.87],
+          [32.502, 37.872],
+          [32.5, 37.872],
+          [32.5, 37.87],
+        ],
+      ],
+    },
+    center: [32.501, 37.871],
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+  };
+}
+
+describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () => {
+  let testDb: TarlaMetriDatabase;
+  let dbName: string;
+
+  beforeEach(async () => {
+    dbName = `TarlaMetriTest_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    testDb = new TarlaMetriDatabase(dbName);
+    await testDb.open();
+  });
+
+  afterEach(async () => {
+    await testDb.delete();
+  });
+
+  it('tarla ekleme, güncelleme ve veritabanı yeniden açılışında kalıcılık sağlar', async () => {
+    const field = makeField('f-1', 'Dere Boyu Tarla');
+    await addFields([field], testDb);
+
+    await updateFieldRecord({ ...field, customName: 'Köy Önü Tarla' }, testDb);
+
+    // Kapatıp aynı isimle yeniden açarak kalıcılığı (F5 simülasyonu) doğrula
+    testDb.close();
+    const reopened = new TarlaMetriDatabase(dbName);
+    await reopened.open();
+
+    const stored = await reopened.fields.get('f-1');
+    expect(stored?.customName).toBe('Köy Önü Tarla');
+    expect(stored?.calculatedAreaDekar).toBe(42.5);
+    reopened.close();
+  });
+
+  it('yeni ekim dönemi başlatır, önceki aktif sezonu arşivler ve otomatik ekim işlemi kaydeder', async () => {
+    const field = makeField('f-2', 'Üst Tarla');
+    await addFields([field], testDb);
+
+    const firstSeason = await startNewCropSeason(
+      {
+        fieldId: 'f-2',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        variety: 'Espereria',
+        plantingDate: '2025-10-18',
+        seedAmountKgPerDekar: 22,
+      },
+      testDb,
+    );
+
+    expect(firstSeason.status).toBe('active');
+    let updatedField = await testDb.fields.get('f-2');
+    expect(updatedField?.currentCrop).toBe('Buğday');
+
+    // İkinci sezonu özel ürünle başlat
+    const secondSeason = await startNewCropSeason(
+      {
+        fieldId: 'f-2',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Lavanta',
+        plantingDate: '2026-10-12',
+      },
+      testDb,
+    );
+
+    const reloadedFirst = await testDb.crop_seasons.get(firstSeason.id);
+    expect(reloadedFirst?.status).toBe('harvested');
+    expect(secondSeason.status).toBe('active');
+
+    updatedField = await testDb.fields.get('f-2');
+    expect(updatedField?.currentCrop).toBe('Lavanta');
+
+    // Her iki ekim için otomatik planting aktivitesi oluşmuş olmalı
+    const activities = await testDb.field_activities
+      .where('fieldId')
+      .equals('f-2')
+      .toArray();
+    expect(activities).toHaveLength(2);
+    expect(activities.every((a) => a.activityType === 'planting')).toBe(true);
+  });
+
+  it('tarla silindiğinde bağlı sezon, işlem ve toprak analizlerini atomik olarak temizler', async () => {
+    const field = makeField('f-3', 'Silinecek Tarla');
+    await addFields([field], testDb);
+
+    await startNewCropSeason(
+      {
+        fieldId: 'f-3',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Ayçiçeği',
+        plantingDate: '2026-04-10',
+      },
+      testDb,
+    );
+
+    await testDb.soil_analyses.put({
+      id: 'soil-1',
+      fieldId: 'f-3',
+      analysisDate: '2026-03-01',
+      ph: 7.2,
+      createdAt: '2026-03-01T00:00:00Z',
+      updatedAt: '2026-03-01T00:00:00Z',
+    });
+
+    await deleteFieldCascade('f-3', testDb);
+
+    expect(await testDb.fields.count()).toBe(0);
+    expect(await testDb.crop_seasons.count()).toBe(0);
+    expect(await testDb.field_activities.count()).toBe(0);
+    expect(await testDb.soil_analyses.count()).toBe(0);
+  });
+
+  it('aktif sezon silindiğinde bağlı işlemleri temizler ve tarlanın ekili ürününü sıfırlar', async () => {
+    await addFields([makeField('f-4', 'Test Tarla')], testDb);
+    const season = await startNewCropSeason(
+      {
+        fieldId: 'f-4',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Yonca',
+        plantingDate: '2026-03-15',
+      },
+      testDb,
+    );
+
+    await deleteCropSeason(season.id, testDb);
+
+    expect(await testDb.crop_seasons.count()).toBe(0);
+    expect(await testDb.field_activities.count()).toBe(0);
+    const field = await testDb.fields.get('f-4');
+    expect(field?.currentCrop).toBeUndefined();
+  });
+
+  it('eski localStorage kayıtlarını IndexedDB veritabanına aktarır ve temizler', async () => {
+    window.localStorage.setItem(
+      'tarlametri_fields_v1',
+      JSON.stringify([makeField('legacy-1', 'Eski Tarla')]),
+    );
+
+    const migratedCount = await migrateLegacyLocalStorageFields(testDb);
+    expect(migratedCount).toBe(1);
+    expect(await testDb.fields.get('legacy-1')).toBeDefined();
+    expect(window.localStorage.getItem('tarlametri_fields_v1')).toBeNull();
+  });
+
+  it('Ekim -> Toplu Gübreleme -> İlaçlama -> Hasat yaşam döngüsünü işler ve sezonu arşivler', async () => {
+    const f1 = { ...makeField('life-1', 'Tarla 1'), calculatedAreaDekar: 40 };
+    const f2 = { ...makeField('life-2', 'Tarla 2'), calculatedAreaDekar: 60 };
+    await addFields([f1, f2], testDb);
+
+    // 1. Ekim
+    const season = await startNewCropSeason(
+      {
+        fieldId: 'life-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+      },
+      testDb,
+    );
+
+    // 2. İki tarlaya toplu 2000 kg Üre gübresi dağıtımı (40 da -> 800 kg, 60 da -> 1200 kg)
+    const fertActivities = await recordFieldActivities(
+      {
+        fieldIds: ['life-1', 'life-2'],
+        activityType: 'fertilizer',
+        date: '2026-03-10',
+        cost: 30000,
+        fertilizer: {
+          fertilizerType: 'Üre (%46 N)',
+          applicationStage: 'Üst Gübreleme',
+          amount: 2000,
+          amountMode: 'total',
+          unit: 'kg',
+        },
+      },
+      testDb,
+    );
+    expect(fertActivities).toHaveLength(2);
+    expect(fertActivities[0].fertilizerDetails?.totalAmount).toBe(800);
+    expect(fertActivities[0].fertilizerDetails?.amountPerDekar).toBe(20);
+    expect(fertActivities[1].fertilizerDetails?.totalAmount).toBe(1200);
+    expect(fertActivities[1].cost).toBe(18000);
+
+    // Maliyetli gübreleme kaydı otomatik olarak 2 finans gideri oluşturmuş olmalı
+    const autoFinanceRecords = await testDb.financial_records.toArray();
+    expect(autoFinanceRecords).toHaveLength(2);
+    expect(autoFinanceRecords.reduce((s, r) => s + r.amountTry, 0)).toBe(30000);
+
+    // 3. İlaçlama (PHI 14 gün)
+    const pestActivities = await recordFieldActivities(
+      {
+        fieldIds: ['life-1'],
+        activityType: 'pesticide',
+        date: '2026-05-01',
+        pesticide: {
+          productName: 'Tilt',
+          category: 'Fungusit (Mantar / Pas İlacı)',
+          targetPest: 'Sarı Pas',
+          dosagePerDekar: '50 ml/da',
+          phiDays: 14,
+        },
+      },
+      testDb,
+    );
+    expect(pestActivities[0].pesticideDetails?.phiDays).toBe(14);
+    expect(pestActivities[0].seasonId).toBe(season.id);
+
+    // 4. Hasat -> Sezon otomatik "harvested" olmalı ve 550 kg/da kaydedilmeli
+    const harvestRes = await recordHarvestActivity(
+      {
+        fieldId: 'life-1',
+        harvestDate: '2026-06-25',
+        amount: 22,
+        unit: 'ton',
+        moistureOrQuality: '%12 nem',
+      },
+      testDb,
+    );
+
+    expect(harvestRes).not.toBeNull();
+    expect(harvestRes?.season.id).toBe(season.id);
+    expect(harvestRes?.season.status).toBe('harvested');
+    expect(harvestRes?.season.totalYieldKg).toBe(22000);
+    expect(harvestRes?.season.yieldPerDekarKg).toBe(550);
+    expect(harvestRes?.activity.harvestDetails?.yieldPerDekarKg).toBe(550);
+  });
+});

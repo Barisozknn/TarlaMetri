@@ -1,0 +1,96 @@
+import { describe, it, expect } from 'vitest';
+import type { SoilAnalysis } from '../types';
+import {
+  compareSoilAnalyses,
+  evaluateLime,
+  evaluateOrganicMatter,
+  evaluatePh,
+  evaluatePhosphorus,
+  evaluatePotassium,
+  evaluateSalinity,
+  evaluateSoilAnalysis,
+} from './soilEvaluator';
+
+describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme Testleri', () => {
+  it('pH sınır değerlerini doğru sınıflandırır', () => {
+    expect(evaluatePh(5.2)).toMatchObject({ level: 'critical', statusLabel: 'Kuvvetli Asit' });
+    expect(evaluatePh(6.0)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Asit' });
+    expect(evaluatePh(7.1)).toMatchObject({ level: 'ideal', statusLabel: 'İdeal / Nötr' });
+    expect(evaluatePh(7.9)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Alkali' });
+    expect(evaluatePh(8.6)).toMatchObject({ level: 'critical', statusLabel: 'Kuvvetli Alkali' });
+  });
+
+  it('Organik Madde (%) sınır değerlerini doğru sınıflandırır', () => {
+    expect(evaluateOrganicMatter(0.8)).toMatchObject({ level: 'critical', statusLabel: 'Çok Düşük' });
+    expect(evaluateOrganicMatter(1.4)).toMatchObject({ level: 'warning', statusLabel: 'Düşük' });
+    expect(evaluateOrganicMatter(2.6)).toMatchObject({ level: 'ideal', statusLabel: 'Orta / İyi' });
+    expect(evaluateOrganicMatter(4.3)).toMatchObject({ level: 'ideal', statusLabel: 'Yüksek / İdeal' });
+  });
+
+  it('Fosfor (P₂O₅) ve Potasyum (K₂O) değerlerini doğru sınıflandırır', () => {
+    expect(evaluatePhosphorus(2.2).level).toBe('critical');
+    expect(evaluatePhosphorus(4.8).level).toBe('warning');
+    expect(evaluatePhosphorus(7.5).level).toBe('ideal');
+    expect(evaluatePhosphorus(11.0).statusLabel).toBe('Yüksek');
+
+    expect(evaluatePotassium(12).level).toBe('critical');
+    expect(evaluatePotassium(22).level).toBe('warning');
+    expect(evaluatePotassium(55).level).toBe('ideal');
+    expect(evaluatePotassium(105).statusLabel).toBe('Çok Yüksek');
+  });
+
+  it('Kireç (% CaCO₃) ve Tuzluluk (EC) sınır değerlerini doğru sınıflandırır', () => {
+    expect(evaluateLime(0.7).level).toBe('ideal');
+    expect(evaluateLime(3.2).level).toBe('ideal');
+    expect(evaluateLime(11.5).statusLabel).toBe('Kireçli');
+    expect(evaluateLime(22.0)).toMatchObject({ level: 'warning', statusLabel: 'Fazla Kireçli' });
+    expect(evaluateLime(28.0)).toMatchObject({ level: 'critical', statusLabel: 'Çok Fazla Kireçli' });
+
+    expect(evaluateSalinity(0.9)).toMatchObject({ level: 'ideal', statusLabel: 'Tuzsuz / İdeal' });
+    expect(evaluateSalinity(2.8)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Tuzlu' });
+    expect(evaluateSalinity(5.5)).toMatchObject({ level: 'critical', statusLabel: 'Tuzlu' });
+    expect(evaluateSalinity(9.2)).toMatchObject({ level: 'critical', statusLabel: 'Çok Tuzlu' });
+  });
+
+  it('yıllar arası iki toprak analizini karşılaştırıp iyileşme/kötüleşme yönlerini doğru belirler', () => {
+    const older: SoilAnalysis = {
+      id: 's-2024',
+      fieldId: 'f-1',
+      analysisDate: '2024-03-10',
+      ph: 8.1,
+      organicMatterPercent: 1.1,
+      phosphorus: 3.5,
+      potassium: 40,
+      limePercent: 22,
+      salinityEc: 1.2,
+      createdAt: '2024-03-10T00:00:00Z',
+      updatedAt: '2024-03-10T00:00:00Z',
+    };
+
+    const newer: SoilAnalysis = {
+      id: 's-2026',
+      fieldId: 'f-1',
+      analysisDate: '2026-03-15',
+      ph: 7.4, // 7.0'a yaklaştı -> improved
+      organicMatterPercent: 1.85, // arttı -> improved
+      phosphorus: 6.2, // arttı -> improved
+      potassium: 40, // sabit -> unchanged
+      limePercent: 18, // azaldı -> improved
+      salinityEc: 2.7, // arttı -> worsened
+      createdAt: '2026-03-15T00:00:00Z',
+      updatedAt: '2026-03-15T00:00:00Z',
+    };
+
+    expect(evaluateSoilAnalysis(newer)).toHaveLength(6);
+
+    const rows = compareSoilAnalyses(older, newer);
+    const byKey = new Map(rows.map((r) => [r.key, r]));
+
+    expect(byKey.get('ph')).toMatchObject({ delta: -0.7, trend: 'improved' });
+    expect(byKey.get('organicMatterPercent')).toMatchObject({ delta: 0.75, trend: 'improved' });
+    expect(byKey.get('phosphorus')).toMatchObject({ delta: 2.7, trend: 'improved' });
+    expect(byKey.get('potassium')).toMatchObject({ delta: 0, trend: 'unchanged' });
+    expect(byKey.get('limePercent')).toMatchObject({ delta: -4, trend: 'improved' });
+    expect(byKey.get('salinityEc')).toMatchObject({ delta: 1.5, trend: 'worsened' });
+  });
+});

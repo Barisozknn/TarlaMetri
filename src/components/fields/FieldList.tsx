@@ -1,0 +1,324 @@
+import { useMemo, useState } from 'react';
+import {
+  Upload,
+  PenTool,
+  MapPin,
+  Sprout,
+  Trash2,
+  Map as MapIcon,
+  Layers,
+  Calendar,
+  AlertTriangle,
+} from 'lucide-react';
+import { OWNERSHIP_LABELS } from '../../constants/crops';
+import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
+import { getActivePhiWarning } from '../../utils/activityCalculations';
+
+interface FieldListProps {
+  fields: Field[];
+  seasons?: CropSeason[];
+  activities?: FieldActivity[];
+  searchQuery: string;
+  onOpenImport: () => void;
+  onStartDrawOnMap: () => void;
+  onViewOnMap: (field: Field) => void;
+  onStartNewSeason?: (field: Field) => void;
+  onDeleteField: (fieldId: string) => void;
+}
+
+export function FieldList({
+  fields,
+  seasons = [],
+  activities = [],
+  searchQuery,
+  onOpenImport,
+  onStartDrawOnMap,
+  onViewOnMap,
+  onStartNewSeason,
+  onDeleteField,
+}: FieldListProps) {
+  const [ownershipFilter, setOwnershipFilter] = useState<'all' | OwnershipType>('all');
+
+  const stats = useMemo(() => {
+    const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
+    const neighbors = fields.filter((f) => f.ownershipType === 'neighbor');
+    const totalDekar = ownAndRented.reduce((acc, f) => acc + f.calculatedAreaDekar, 0);
+    return {
+      totalCount: fields.length,
+      ownAndRentedCount: ownAndRented.length,
+      neighborCount: neighbors.length,
+      totalDekar: Math.round(totalDekar * 100) / 100,
+    };
+  }, [fields]);
+
+  const filteredFields = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    return fields.filter((field) => {
+      if (ownershipFilter !== 'all' && field.ownershipType !== ownershipFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = [
+        field.customName,
+        field.currentCrop,
+        field.tkgmInfo?.il,
+        field.tkgmInfo?.ilce,
+        field.tkgmInfo?.mahalle,
+        field.tkgmInfo?.ada,
+        field.tkgmInfo?.parsel,
+        field.tkgmInfo?.mevkii,
+        field.notes,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase('tr-TR');
+      return haystack.includes(q);
+    });
+  }, [fields, ownershipFilter, searchQuery]);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      {/* Üst Özet ve Aksiyon Çubuğu */}
+      <div className="flex flex-col gap-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="grid grid-cols-3 gap-3 sm:flex sm:items-center sm:gap-6">
+          <div>
+            <p className="text-[11px] font-semibold uppercase text-stone-500">
+              İşlenen Alan
+            </p>
+            <p className="text-lg font-bold text-emerald-800 sm:text-xl">
+              {stats.totalDekar.toLocaleString('tr-TR')}{' '}
+              <span className="text-xs font-semibold text-stone-500">Dekar</span>
+            </p>
+          </div>
+          <div className="border-l border-stone-200 pl-3 sm:pl-6">
+            <p className="text-[11px] font-semibold uppercase text-stone-500">
+              Tarlalarım
+            </p>
+            <p className="text-lg font-bold text-stone-900 sm:text-xl">
+              {stats.ownAndRentedCount}
+            </p>
+          </div>
+          <div className="border-l border-stone-200 pl-3 sm:pl-6">
+            <p className="text-[11px] font-semibold uppercase text-stone-500">
+              Komşu Ref.
+            </p>
+            <p className="text-lg font-bold text-stone-600 sm:text-xl">
+              {stats.neighborCount}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenImport}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 sm:flex-none"
+          >
+            <Upload className="h-4 w-4 text-amber-300" />
+            GeoJSON / KML Yükle
+          </button>
+          <button
+            type="button"
+            onClick={onStartDrawOnMap}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-800 transition hover:bg-stone-100 sm:flex-none"
+          >
+            <PenTool className="h-4 w-4 text-emerald-700" />
+            Haritada Elle Çiz
+          </button>
+        </div>
+      </div>
+
+      {/* Sahiplik Tipi Filtreleri */}
+      <div className="flex flex-wrap items-center gap-2">
+        {(
+          [
+            { id: 'all', label: `Tümü (${fields.length})` },
+            { id: 'own', label: 'Kendi Tarlam' },
+            { id: 'rented', label: 'Kiralık' },
+            { id: 'neighbor', label: 'Komşu / Referans' },
+          ] as const
+        ).map((pill) => (
+          <button
+            key={pill.id}
+            type="button"
+            onClick={() => setOwnershipFilter(pill.id)}
+            className={[
+              'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+              ownershipFilter === pill.id
+                ? 'bg-emerald-800 text-white shadow-xs'
+                : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
+            ].join(' ')}
+          >
+            {pill.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tarla Kartları veya Boş Durum */}
+      {filteredFields.length === 0 ? (
+        <div className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-stone-300 bg-white px-6 py-12 text-center">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+            <Layers className="h-7 w-7" />
+          </div>
+          <h2 className="mt-4 text-base font-bold text-stone-900">
+            {fields.length === 0
+              ? 'Henüz kayıtlı tarlanız yok'
+              : 'Filtreye uygun tarla bulunamadı'}
+          </h2>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-stone-500">
+            {fields.length === 0
+              ? "TKGM Parsel Sorgu'dan indirdiğiniz GeoJSON veya KML dosyasını yükleyerek ya da haritada elle çizerek ilk tarlanızı saniyeler içinde ekleyin."
+              : 'Arama kelimesini veya sahiplik filtresini değiştirerek tekrar deneyebilirsiniz.'}
+          </p>
+          {fields.length === 0 && (
+            <div className="mt-5 flex flex-wrap justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Upload className="h-4 w-4 text-amber-300" />
+                İlk Tarlamı Yükle
+              </button>
+              <button
+                type="button"
+                onClick={onStartDrawOnMap}
+                className="inline-flex items-center gap-2 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+              >
+                <PenTool className="h-4 w-4 text-emerald-700" />
+                Haritada Çiz
+              </button>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          {filteredFields.map((field) => {
+            const ownerMeta = OWNERSHIP_LABELS[field.ownershipType];
+            const tkgm = field.tkgmInfo;
+            const loc = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean).join(' / ');
+            const activeSeason = seasons.find(
+              (s) => s.fieldId === field.id && s.status === 'active',
+            );
+            const phiWarning = getActivePhiWarning(
+              activities.filter((a) => a.fieldId === field.id),
+            );
+
+            return (
+              <article
+                key={field.id}
+                data-testid="field-list-card"
+                className="flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-emerald-300 hover:shadow-md"
+              >
+                <div
+                  className="h-1.5 w-full"
+                  style={{ backgroundColor: field.color }}
+                  aria-hidden="true"
+                />
+                <div className="flex flex-1 flex-col p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={[
+                            'rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                            ownerMeta.badgeClass,
+                          ].join(' ')}
+                        >
+                          {ownerMeta.shortLabel}
+                        </span>
+                        {field.currentCrop && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                            <Sprout className="h-3 w-3" />
+                            {field.currentCrop}
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-1.5 truncate text-sm font-bold text-stone-900">
+                        {field.customName}
+                      </h3>
+                    </div>
+
+                    <div className="shrink-0 rounded-xl bg-emerald-50 px-2.5 py-1 text-right">
+                      <span className="block text-sm font-bold text-emerald-900">
+                        {field.calculatedAreaDekar.toLocaleString('tr-TR')}
+                      </span>
+                      <span className="block text-[10px] font-semibold text-emerald-700">
+                        Dekar
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 space-y-1 text-xs text-stone-600">
+                    {tkgm?.ada && tkgm?.parsel && (
+                      <p className="font-medium text-stone-700">
+                        Ada {tkgm.ada} / Parsel {tkgm.parsel}
+                      </p>
+                    )}
+                    {loc && (
+                      <p className="flex items-center gap-1 truncate text-stone-500">
+                        <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                        <span className="truncate">{loc}</span>
+                      </p>
+                    )}
+                    {field.notes && (
+                      <p className="line-clamp-2 text-[11px] text-stone-500">
+                        {field.notes}
+                      </p>
+                    )}
+                    {activeSeason && (
+                      <p className="flex items-center gap-1 pt-0.5 text-[11px] font-medium text-emerald-800">
+                        <Calendar className="h-3 w-3 shrink-0" />
+                        <span>
+                          {activeSeason.seasonLabel} • Ekim:{' '}
+                          {new Date(activeSeason.plantingDate).toLocaleDateString('tr-TR')}
+                        </span>
+                      </p>
+                    )}
+                    {phiWarning && (
+                      <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-950">
+                        <AlertTriangle className="h-3 w-3 shrink-0 text-amber-700" />
+                        <span>
+                          Hasat bekleme: {phiWarning.remainingDays} gün kaldı
+                        </span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex items-center gap-2 border-t border-stone-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => onViewOnMap(field)}
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                    >
+                      <MapIcon className="h-3.5 w-3.5" />
+                      Haritada Gör
+                    </button>
+                    {onStartNewSeason && field.ownershipType !== 'neighbor' && (
+                      <button
+                        type="button"
+                        onClick={() => onStartNewSeason(field)}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
+                      >
+                        <Sprout className="h-3.5 w-3.5" />
+                        Ekim
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onDeleteField(field.id)}
+                      aria-label={`${field.customName} tarlasını sil`}
+                      className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

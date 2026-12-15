@@ -1,0 +1,602 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { X, FlaskConical, ChevronDown, ChevronUp } from 'lucide-react';
+import type { SaveSoilAnalysisInput } from '../../db/database';
+import type { Field } from '../../types';
+import {
+  SOIL_SAMPLE_DEPTHS,
+  SOIL_TEXTURES,
+  evaluateLime,
+  evaluateOrganicMatter,
+  evaluatePh,
+  evaluatePhosphorus,
+  evaluatePotassium,
+  evaluateSalinity,
+  type SoilRatingLevel,
+} from '../../utils/soilEvaluator';
+
+interface SoilAnalysisFormProps {
+  open: boolean;
+  fields: Field[];
+  defaultFieldId?: string | null;
+  onClose: () => void;
+  onSave: (input: SaveSoilAnalysisInput) => Promise<void> | void;
+}
+
+function getTodayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function parseOptionalNumber(val: string): number | undefined {
+  const cleaned = val.trim().replace(',', '.');
+  if (!cleaned) return undefined;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : undefined;
+}
+
+function MiniEvalBadge({
+  level,
+  label,
+}: {
+  level: SoilRatingLevel;
+  label: string;
+}) {
+  const cls =
+    level === 'ideal'
+      ? 'bg-emerald-100 text-emerald-800'
+      : level === 'warning'
+        ? 'bg-amber-100 text-amber-900'
+        : 'bg-red-100 text-red-800';
+  return (
+    <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold ${cls}`}>
+      {label}
+    </span>
+  );
+}
+
+export function SoilAnalysisForm({
+  open,
+  fields,
+  defaultFieldId = null,
+  onClose,
+  onSave,
+}: SoilAnalysisFormProps) {
+  const actionableFields = useMemo(
+    () => fields.filter((f) => f.ownershipType !== 'neighbor'),
+    [fields],
+  );
+
+  const [fieldId, setFieldId] = useState('');
+  const [analysisDate, setAnalysisDate] = useState(getTodayIso());
+  const [labName, setLabName] = useState('');
+  const [sampleDepthCm, setSampleDepthCm] = useState(SOIL_SAMPLE_DEPTHS[0]);
+  const [texture, setTexture] = useState('');
+
+  const [ph, setPh] = useState('');
+  const [organicMatter, setOrganicMatter] = useState('');
+  const [phosphorus, setPhosphorus] = useState('');
+  const [potassium, setPotassium] = useState('');
+  const [lime, setLime] = useState('');
+  const [salinity, setSalinity] = useState('');
+
+  const [showExtras, setShowExtras] = useState(false);
+  const [nitrogen, setNitrogen] = useState('');
+  const [fe, setFe] = useState('');
+  const [zn, setZn] = useState('');
+  const [mn, setMn] = useState('');
+  const [cu, setCu] = useState('');
+  const [recommendations, setRecommendations] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setFieldId(defaultFieldId || actionableFields[0]?.id || '');
+    setAnalysisDate(getTodayIso());
+    setLabName('');
+    setSampleDepthCm(SOIL_SAMPLE_DEPTHS[0]);
+    setTexture('');
+    setPh('');
+    setOrganicMatter('');
+    setPhosphorus('');
+    setPotassium('');
+    setLime('');
+    setSalinity('');
+    setShowExtras(false);
+    setNitrogen('');
+    setFe('');
+    setZn('');
+    setMn('');
+    setCu('');
+    setRecommendations('');
+    setErrorMsg(null);
+    setSubmitting(false);
+  }, [open, defaultFieldId, actionableFields]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const phNum = parseOptionalNumber(ph);
+  const omNum = parseOptionalNumber(organicMatter);
+  const pNum = parseOptionalNumber(phosphorus);
+  const kNum = parseOptionalNumber(potassium);
+  const limeNum = parseOptionalNumber(lime);
+  const ecNum = parseOptionalNumber(salinity);
+
+  const phEval = phNum !== undefined ? evaluatePh(phNum) : null;
+  const omEval = omNum !== undefined ? evaluateOrganicMatter(omNum) : null;
+  const pEval = pNum !== undefined ? evaluatePhosphorus(pNum) : null;
+  const kEval = kNum !== undefined ? evaluatePotassium(kNum) : null;
+  const limeEval = limeNum !== undefined ? evaluateLime(limeNum) : null;
+  const ecEval = ecNum !== undefined ? evaluateSalinity(ecNum) : null;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (!fieldId) {
+      setErrorMsg('Lütfen analiz kaydının ait olduğu tarlayı seçin.');
+      return;
+    }
+
+    const hasAnyValue =
+      phNum !== undefined ||
+      omNum !== undefined ||
+      pNum !== undefined ||
+      kNum !== undefined ||
+      limeNum !== undefined ||
+      ecNum !== undefined ||
+      Boolean(texture);
+
+    if (!hasAnyValue) {
+      setErrorMsg('Lütfen en az bir toprak analizi parametresi (pH, organik madde vb.) girin.');
+      return;
+    }
+
+    const microElements: Record<string, number> = {};
+    const feNum = parseOptionalNumber(fe);
+    const znNum = parseOptionalNumber(zn);
+    const mnNum = parseOptionalNumber(mn);
+    const cuNum = parseOptionalNumber(cu);
+    if (feNum !== undefined) microElements['Fe (Demir)'] = feNum;
+    if (znNum !== undefined) microElements['Zn (Çinko)'] = znNum;
+    if (mnNum !== undefined) microElements['Mn (Mangan)'] = mnNum;
+    if (cuNum !== undefined) microElements['Cu (Bakır)'] = cuNum;
+
+    setSubmitting(true);
+    try {
+      await onSave({
+        fieldId,
+        analysisDate,
+        labName: labName.trim() || undefined,
+        sampleDepthCm,
+        ph: phNum,
+        organicMatterPercent: omNum,
+        phosphorus: pNum,
+        potassium: kNum,
+        limePercent: limeNum,
+        salinityEc: ecNum,
+        texture: texture || undefined,
+        nitrogenPercent: parseOptionalNumber(nitrogen),
+        microElements: Object.keys(microElements).length > 0 ? microElements : undefined,
+        recommendations: recommendations.trim() || undefined,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Toprak analizi kaydedilirken hata oluştu.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="soil-form-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-3 backdrop-blur-xs sm:p-5"
+    >
+      <div className="flex max-h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
+        {/* Başlık */}
+        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800">
+              <FlaskConical className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2
+                id="soil-form-title"
+                className="text-base font-bold text-stone-900 sm:text-lg"
+              >
+                Toprak Analizi Sonucu Ekle
+              </h2>
+              <p className="text-xs text-stone-500">
+                Girilen değerler Türkiye toprak standartlarına göre anında yorumlanır
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Toprak analizi formunu kapat"
+            className="rounded-xl p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            {/* Tarla, Tarih, Laboratuvar */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Tarla
+                </label>
+                <select
+                  aria-label="Analiz tarlası"
+                  value={fieldId}
+                  onChange={(e) => setFieldId(e.target.value)}
+                  required
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                >
+                  {actionableFields.length === 0 && (
+                    <option value="">Önce tarla ekleyin</option>
+                  )}
+                  {actionableFields.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Analiz Tarihi
+                </label>
+                <input
+                  type="date"
+                  aria-label="Analiz tarihi"
+                  value={analysisDate}
+                  onChange={(e) => setAnalysisDate(e.target.value)}
+                  required
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Laboratuvar Adı (Opsiyonel)
+                </label>
+                <input
+                  type="text"
+                  aria-label="Laboratuvar adı"
+                  value={labName}
+                  onChange={(e) => setLabName(e.target.value)}
+                  placeholder="Örn: Konya Ziraat Odası Lab."
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700">
+                    Derinlik
+                  </label>
+                  <select
+                    aria-label="Numune derinliği"
+                    value={sampleDepthCm}
+                    onChange={(e) => setSampleDepthCm(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-2 text-xs focus:border-emerald-600 focus:outline-none"
+                  >
+                    {SOIL_SAMPLE_DEPTHS.map((d) => (
+                      <option key={d} value={d}>
+                        {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-stone-700">
+                    Bünye (Tekstür)
+                  </label>
+                  <select
+                    aria-label="Toprak bünyesi"
+                    value={texture}
+                    onChange={(e) => setTexture(e.target.value)}
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-2 text-xs focus:border-emerald-600 focus:outline-none"
+                  >
+                    <option value="">Seçilmedi</option>
+                    {SOIL_TEXTURES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* 6 Temel Kimyasal Parametre */}
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/35 p-4">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                Standart Toprak Verimlilik Değerleri
+              </p>
+
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">pH</label>
+                    {phEval && (
+                      <MiniEvalBadge level={phEval.level} label={phEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    max="14"
+                    aria-label="Toprak pH değeri"
+                    value={ph}
+                    onChange={(e) => setPh(e.target.value)}
+                    placeholder="Örn: 7.2"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">
+                      Organik Madde (%)
+                    </label>
+                    {omEval && (
+                      <MiniEvalBadge level={omEval.level} label={omEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="Organik madde yüzdesi"
+                    value={organicMatter}
+                    onChange={(e) => setOrganicMatter(e.target.value)}
+                    placeholder="Örn: 1.45"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">
+                      Fosfor P₂O₅ (kg/da)
+                    </label>
+                    {pEval && (
+                      <MiniEvalBadge level={pEval.level} label={pEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="Fosfor miktarı"
+                    value={phosphorus}
+                    onChange={(e) => setPhosphorus(e.target.value)}
+                    placeholder="Örn: 5.4"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">
+                      Potasyum K₂O (kg/da)
+                    </label>
+                    {kEval && (
+                      <MiniEvalBadge level={kEval.level} label={kEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="Potasyum miktarı"
+                    value={potassium}
+                    onChange={(e) => setPotassium(e.target.value)}
+                    placeholder="Örn: 48.0"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">
+                      Kireç % CaCO₃
+                    </label>
+                    {limeEval && (
+                      <MiniEvalBadge level={limeEval.level} label={limeEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="Kireç yüzdesi"
+                    value={lime}
+                    onChange={(e) => setLime(e.target.value)}
+                    placeholder="Örn: 18.5"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-1">
+                    <label className="text-xs font-semibold text-stone-700">
+                      Tuzluluk EC (mS/cm)
+                    </label>
+                    {ecEval && (
+                      <MiniEvalBadge level={ecEval.level} label={ecEval.statusLabel} />
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    aria-label="Tuzluluk EC değeri"
+                    value={salinity}
+                    onChange={(e) => setSalinity(e.target.value)}
+                    placeholder="Örn: 0.85"
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Opsiyonel Mikro Elementler & Azot */}
+            <div className="rounded-2xl border border-stone-200 bg-stone-50/70">
+              <button
+                type="button"
+                onClick={() => setShowExtras((p) => !p)}
+                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-stone-700"
+              >
+                <span>Azot (% N) ve Mikro Elementler (Fe, Zn, Mn, Cu — Opsiyonel)</span>
+                {showExtras ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </button>
+
+              {showExtras && (
+                <div className="grid grid-cols-2 gap-3 border-t border-stone-200 p-4 sm:grid-cols-5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600">
+                      Azot (% N)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={nitrogen}
+                      onChange={(e) => setNitrogen(e.target.value)}
+                      placeholder="0.12"
+                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600">
+                      Fe (ppm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={fe}
+                      onChange={(e) => setFe(e.target.value)}
+                      placeholder="3.5"
+                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600">
+                      Zn (ppm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={zn}
+                      onChange={(e) => setZn(e.target.value)}
+                      placeholder="0.6"
+                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600">
+                      Mn (ppm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={mn}
+                      onChange={(e) => setMn(e.target.value)}
+                      placeholder="6.2"
+                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-stone-600">
+                      Cu (ppm)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={cu}
+                      onChange={(e) => setCu(e.target.value)}
+                      placeholder="1.1"
+                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Laboratuvar Gübre Tavsiyesi */}
+            <div>
+              <label className="block text-xs font-semibold text-stone-700">
+                Laboratuvar Gübre Tavsiyesi / Not (Opsiyonel)
+              </label>
+              <textarea
+                rows={2}
+                aria-label="Laboratuvar gübre tavsiyesi"
+                value={recommendations}
+                onChange={(e) => setRecommendations(e.target.value)}
+                placeholder="Örn: Ekimle 20 kg/da DAP, baharda 25 kg/da Üre önerildi..."
+                className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+
+            {errorMsg && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700"
+              >
+                {errorMsg}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              Vazgeç
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || actionableFields.length === 0}
+              className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-45"
+            >
+              {submitting ? 'Kaydediliyor...' : 'Analizi Kaydet'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

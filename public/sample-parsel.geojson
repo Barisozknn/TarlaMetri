@@ -1,0 +1,55 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "il": "Konya",
+        "ilce": "Çumra",
+        "mahalle": "İçeriçumra",
+        "ada": "142",
+        "parsel": "18",
+        "mevkii": "Dere Boyu",
+        "nitelik": "Tarla",
+        "alan": "42.540,25"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [32.7745, 37.5712],
+            [32.7771, 37.5712],
+            [32.7771, 37.5729],
+            [32.7745, 37.5729],
+            [32.7745, 37.5712]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "il": "Konya",
+        "ilce": "Çumra",
+        "mahalle": "İçeriçumra",
+        "ada": "142",
+        "parsel": "19",
+        "mevkii": "Dere Boyu",
+        "nitelik": "Tarla",
+        "alan": "28.120,00"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [32.7772, 37.5712],
+            [32.7790, 37.5712],
+            [32.7790, 37.5729],
+            [32.7772, 37.5729],
+            [32.7772, 37.5712]
+          ]
+        ]
+      }
+    }
+  ]
+}

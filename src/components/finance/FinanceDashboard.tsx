@@ -1,0 +1,496 @@
+import { useMemo, useState } from 'react';
+import {
+  TrendingDown,
+  TrendingUp,
+  Wallet,
+  Download,
+  Printer,
+  Trash2,
+  Calendar,
+  PieChart,
+  Scale,
+} from 'lucide-react';
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../../constants/finance';
+import type {
+  CropSeason,
+  Field,
+  FinancialRecord,
+  FinancialRecordType,
+} from '../../types';
+import {
+  downloadFinanceCsv,
+  openPrintableFinanceReport,
+} from '../../utils/exportReports';
+import { calculateProfitability } from '../../utils/profitCalculator';
+
+interface FinanceDashboardProps {
+  fields: Field[];
+  seasons: CropSeason[];
+  records: FinancialRecord[];
+  searchQuery: string;
+  onOpenNewRecord: (type: FinancialRecordType, fieldId?: string) => void;
+  onDeleteRecord: (id: string) => void;
+}
+
+export function FinanceDashboard({
+  fields,
+  seasons,
+  records,
+  searchQuery,
+  onOpenNewRecord,
+  onDeleteRecord,
+}: FinanceDashboardProps) {
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [fieldFilter, setFieldFilter] = useState('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | FinancialRecordType>('all');
+  const [categoryFilter, setCategoryFilter] = useState('all');
+
+  const actionableFields = useMemo(
+    () => fields.filter((f) => f.ownershipType !== 'neighbor'),
+    [fields],
+  );
+  const fieldMap = useMemo(
+    () => new Map(fields.map((f) => [f.id, f.customName])),
+    [fields],
+  );
+
+  const allCategories = useMemo(
+    () => [...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES],
+    [],
+  );
+
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
+    return records.filter((rec) => {
+      const recDate = rec.date.slice(0, 10);
+      if (startDate && recDate < startDate) return false;
+      if (endDate && recDate > endDate) return false;
+      if (fieldFilter === 'general' && rec.fieldId) return false;
+      if (
+        fieldFilter !== 'all' &&
+        fieldFilter !== 'general' &&
+        rec.fieldId !== fieldFilter
+      ) {
+        return false;
+      }
+      if (typeFilter !== 'all' && rec.recordType !== typeFilter) return false;
+      if (categoryFilter !== 'all' && rec.category !== categoryFilter) return false;
+      if (q) {
+        const fname = rec.fieldId ? fieldMap.get(rec.fieldId) ?? '' : 'Genel İşletme';
+        const hay = [rec.category, fname, rec.counterparty, rec.notes]
+          .filter(Boolean)
+          .join(' ')
+          .toLocaleLowerCase('tr-TR');
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [
+    records,
+    startDate,
+    endDate,
+    fieldFilter,
+    typeFilter,
+    categoryFilter,
+    searchQuery,
+    fieldMap,
+  ]);
+
+  const report = useMemo(
+    () => calculateProfitability(fields, seasons, filteredRecords),
+    [fields, seasons, filteredRecords],
+  );
+
+  const dateRangeLabel =
+    startDate || endDate
+      ? `${startDate || 'Başlangıç'} — ${endDate || 'Bugün'}`
+      : 'Tüm Zamanlar';
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-5">
+      {/* Üst Aksiyon Çubuğu */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div>
+          <h2 className="text-base font-bold text-stone-900">
+            Gelir - Gider ve Tarla Kârlılık Analizi
+          </h2>
+          <p className="text-xs text-stone-500">
+            Mazot, tohum, gübre, ilaç giderleri ve ürün satış gelirleriyle dekar başı net kazanç
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+          <button
+            type="button"
+            onClick={() => onOpenNewRecord('expense')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
+          >
+            <TrendingDown className="h-4 w-4" />
+            + Gider Ekle
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenNewRecord('income')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800"
+          >
+            <TrendingUp className="h-4 w-4 text-amber-300" />
+            + Gelir Ekle
+          </button>
+          <button
+            type="button"
+            disabled={filteredRecords.length === 0}
+            onClick={() => downloadFinanceCsv(filteredRecords, fields)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-45"
+          >
+            <Download className="h-3.5 w-3.5 text-emerald-700" />
+            Excel/CSV
+          </button>
+          <button
+            type="button"
+            disabled={filteredRecords.length === 0}
+            onClick={() => openPrintableFinanceReport(report, dateRangeLabel)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-45"
+          >
+            <Printer className="h-3.5 w-3.5 text-emerald-700" />
+            PDF Rapor
+          </button>
+        </div>
+      </div>
+
+      {/* Filtre Şeridi */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
+        <div className="flex items-center gap-1.5">
+          <Calendar className="h-3.5 w-3.5 text-stone-400" />
+          <input
+            type="date"
+            aria-label="Finans başlangıç tarihi"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
+          />
+          <span className="text-xs text-stone-400">—</span>
+          <input
+            type="date"
+            aria-label="Finans bitiş tarihi"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
+          />
+        </div>
+
+        <select
+          aria-label="Finans tarla filtresi"
+          value={fieldFilter}
+          onChange={(e) => setFieldFilter(e.target.value)}
+          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+        >
+          <option value="all">Tüm Tarlalar &amp; Genel</option>
+          <option value="general">Sadece Genel İşletme</option>
+          {actionableFields.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.customName}
+            </option>
+          ))}
+        </select>
+
+        <select
+          aria-label="Gelir gider türü filtresi"
+          value={typeFilter}
+          onChange={(e) =>
+            setTypeFilter(e.target.value as 'all' | FinancialRecordType)
+          }
+          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+        >
+          <option value="all">Gelir + Gider</option>
+          <option value="income">Sadece Gelirler</option>
+          <option value="expense">Sadece Giderler</option>
+        </select>
+
+        <select
+          aria-label="Kategori filtresi"
+          value={categoryFilter}
+          onChange={(e) => setCategoryFilter(e.target.value)}
+          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+        >
+          <option value="all">Tüm Kategoriler</option>
+          {allCategories.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* 4 Özet KPI Kartı */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4 shadow-xs">
+          <span className="text-[11px] font-bold uppercase text-emerald-700">
+            Toplam Gelir
+          </span>
+          <p
+            data-testid="finance-kpi-income"
+            className="mt-1 text-xl font-extrabold text-emerald-900 sm:text-2xl"
+          >
+            {report.totalIncomeTry.toLocaleString('tr-TR')}{' '}
+            <span className="text-xs font-semibold">TL</span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-red-200 bg-red-50/50 p-4 shadow-xs">
+          <span className="text-[11px] font-bold uppercase text-red-700">
+            Toplam Gider
+          </span>
+          <p
+            data-testid="finance-kpi-expense"
+            className="mt-1 text-xl font-extrabold text-red-900 sm:text-2xl"
+          >
+            {report.totalExpenseTry.toLocaleString('tr-TR')}{' '}
+            <span className="text-xs font-semibold">TL</span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
+          <span className="text-[11px] font-bold uppercase text-stone-500">
+            Net Kâr / Zarar
+          </span>
+          <p
+            data-testid="finance-kpi-net"
+            className={[
+              'mt-1 text-xl font-extrabold sm:text-2xl',
+              report.netProfitTry >= 0 ? 'text-emerald-800' : 'text-red-700',
+            ].join(' ')}
+          >
+            {report.netProfitTry >= 0 ? '+' : ''}
+            {report.netProfitTry.toLocaleString('tr-TR')}{' '}
+            <span className="text-xs font-semibold">TL</span>
+          </p>
+          {report.profitMarginPercent !== null && (
+            <p className="mt-0.5 text-[11px] font-semibold text-stone-500">
+              Kâr Marjı: %{report.profitMarginPercent.toLocaleString('tr-TR')}
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4 shadow-xs">
+          <span className="text-[11px] font-bold uppercase text-amber-800">
+            Dekara Net Kazanç
+          </span>
+          <p
+            data-testid="finance-kpi-per-dekar"
+            className="mt-1 text-xl font-extrabold text-amber-950 sm:text-2xl"
+          >
+            {report.avgNetProfitPerDekarTry.toLocaleString('tr-TR')}{' '}
+            <span className="text-xs font-semibold">TL/da</span>
+          </p>
+          <p className="mt-0.5 text-[11px] text-amber-900/75">
+            {report.totalTrackedDekar.toLocaleString('tr-TR')} dekar toplam
+          </p>
+        </div>
+      </div>
+
+      {/* Tarla Bazlı Kârlılık Tablosu & Kategori Gider Dağılımı */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <section
+          data-testid="field-profitability-table"
+          className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs lg:col-span-2"
+        >
+          <div className="flex items-center gap-2 border-b border-stone-100 px-4 py-3.5">
+            <Scale className="h-4 w-4 text-emerald-700" />
+            <h3 className="text-sm font-bold text-stone-900">
+              Tarla Bazlı Net Kazanç &amp; 1 kg Başabaş Üretim Maliyeti
+            </h3>
+          </div>
+
+          {report.fieldRows.length === 0 ? (
+            <p className="p-5 text-xs text-stone-500">
+              Tarla bazlı kârlılık tablosunu görmek için tarlalarınıza gider veya satış
+              geliri kaydedin.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[540px] text-left text-xs">
+                <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
+                  <tr>
+                    <th className="px-4 py-2.5">Tarla</th>
+                    <th className="px-3 py-2.5">Gelir</th>
+                    <th className="px-3 py-2.5">Gider</th>
+                    <th className="px-3 py-2.5">Net Kâr</th>
+                    <th className="px-3 py-2.5">TL / Dekar</th>
+                    <th className="px-3 py-2.5">1 kg Maliyet</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {report.fieldRows.map((row) => (
+                    <tr key={row.fieldId} className="hover:bg-stone-50/70">
+                      <td className="px-4 py-2.5">
+                        <p className="font-bold text-stone-900">{row.fieldName}</p>
+                        <p className="text-[11px] text-stone-500">
+                          {row.areaDekar.toLocaleString('tr-TR')} da
+                          {row.cropName ? ` • ${row.cropName}` : ''}
+                        </p>
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-emerald-800">
+                        {row.totalIncomeTry.toLocaleString('tr-TR')} TL
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-red-700">
+                        {row.totalExpenseTry.toLocaleString('tr-TR')} TL
+                      </td>
+                      <td
+                        className={[
+                          'px-3 py-2.5 font-extrabold',
+                          row.netProfitTry >= 0 ? 'text-emerald-800' : 'text-red-700',
+                        ].join(' ')}
+                      >
+                        {row.netProfitTry >= 0 ? '+' : ''}
+                        {row.netProfitTry.toLocaleString('tr-TR')} TL
+                      </td>
+                      <td className="px-3 py-2.5 font-bold text-amber-900">
+                        {row.netProfitPerDekarTry.toLocaleString('tr-TR')} TL/da
+                      </td>
+                      <td className="px-3 py-2.5 font-semibold text-stone-700">
+                        {row.breakevenCostPerKgTry !== null
+                          ? `${row.breakevenCostPerKgTry.toLocaleString('tr-TR')} TL/kg`
+                          : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Kategori Bazlı Gider Dağılımı */}
+        <section
+          data-testid="expense-category-breakdown"
+          className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <PieChart className="h-4 w-4 text-red-600" />
+            Gider Dağılımı
+          </h3>
+
+          {report.expenseByCategory.length === 0 ? (
+            <p className="mt-4 text-xs text-stone-500">
+              Seçilen aralıkta gider kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-3">
+              {report.expenseByCategory.map((cat) => (
+                <div key={cat.category}>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="truncate font-semibold text-stone-800">
+                      {cat.category}
+                    </span>
+                    <span className="shrink-0 font-bold text-stone-900">
+                      {cat.totalTry.toLocaleString('tr-TR')} TL (%{cat.percent})
+                    </span>
+                  </div>
+                  <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-stone-100">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-red-500 to-amber-500"
+                      style={{ width: `${Math.max(6, cat.percent)}%` }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Gelir & Gider Kayıt Listesi */}
+      <section className="rounded-2xl border border-stone-200 bg-white shadow-xs">
+        <div className="border-b border-stone-100 px-4 py-3.5">
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Wallet className="h-4 w-4 text-emerald-700" />
+            Finans Hareketleri ({filteredRecords.length})
+          </h3>
+        </div>
+
+        {filteredRecords.length === 0 ? (
+          <div className="p-8 text-center text-xs text-stone-500">
+            Henüz gelir veya gider hareketi bulunmuyor. Yukarıdan{' '}
+            <strong>+ Gider Ekle</strong> veya <strong>+ Gelir Ekle</strong> ile
+            başlayabilirsiniz.
+          </div>
+        ) : (
+          <div className="divide-y divide-stone-100">
+            {filteredRecords.map((rec) => {
+              const isIncome = rec.recordType === 'income';
+              const fieldLabel = rec.fieldId
+                ? fieldMap.get(rec.fieldId) ?? 'Silinmiş Tarla'
+                : 'Genel İşletme';
+
+              return (
+                <div
+                  key={rec.id}
+                  data-testid="finance-ledger-row"
+                  className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={[
+                          'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                          isIncome
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-red-100 text-red-800',
+                        ].join(' ')}
+                      >
+                        {isIncome ? 'Gelir' : 'Gider'}
+                      </span>
+                      <span className="text-xs font-bold text-stone-900">
+                        {rec.category}
+                      </span>
+                      <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                        {fieldLabel}
+                      </span>
+                      <span className="text-xs text-stone-500">
+                        {new Date(rec.date).toLocaleDateString('tr-TR')}
+                      </span>
+                    </div>
+                    {(rec.quantity || rec.counterparty || rec.notes) && (
+                      <p className="mt-1 text-xs text-stone-500">
+                        {[
+                          rec.quantity && rec.unitPriceTry
+                            ? `${rec.quantity.toLocaleString('tr-TR')} ${rec.unit ?? ''} × ${rec.unitPriceTry.toLocaleString('tr-TR')} TL`
+                            : null,
+                          rec.counterparty,
+                          rec.notes,
+                        ]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 sm:justify-end">
+                    <span
+                      className={[
+                        'text-sm font-extrabold',
+                        isIncome ? 'text-emerald-700' : 'text-red-700',
+                      ].join(' ')}
+                    >
+                      {isIncome ? '+' : '-'}
+                      {rec.amountTry.toLocaleString('tr-TR')} TL
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteRecord(rec.id)}
+                      aria-label="Finans kaydını sil"
+                      className="rounded-lg border border-stone-200 p-1.5 text-stone-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

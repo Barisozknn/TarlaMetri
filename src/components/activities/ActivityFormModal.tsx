@@ -1,0 +1,1009 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  X,
+  Sprout,
+  Droplets,
+  ShieldAlert,
+  Wheat,
+  Tractor,
+  Check,
+  Sparkles,
+  Calendar,
+  AlertTriangle,
+  CloudSun,
+} from 'lucide-react';
+import {
+  FERTILIZER_OPTIONS,
+  FERTILIZER_STAGES,
+  PESTICIDE_CATEGORIES,
+} from '../../constants/fertilizers';
+import type {
+  RecordActivityInput,
+  RecordHarvestInput,
+} from '../../db/database';
+import {
+  fetchFieldWeather,
+  findCurrentHourIndex,
+} from '../../services/weatherService';
+import type { Field } from '../../types';
+import {
+  calculateAmountPerDekar,
+  calculateHarvestYield,
+  calculateTotalFromPerDekar,
+} from '../../utils/activityCalculations';
+import { formatWeatherNoteSnippet } from '../../utils/sprayingAdvisor';
+
+export type FormActivityKind =
+  | 'fertilizer'
+  | 'pesticide'
+  | 'harvest'
+  | 'irrigation'
+  | 'tillage';
+
+interface ActivityFormModalProps {
+  open: boolean;
+  fields: Field[];
+  defaultFieldId?: string | null;
+  defaultType?: FormActivityKind;
+  defaultNote?: string;
+  onClose: () => void;
+  onSaveActivity: (input: RecordActivityInput) => Promise<void> | void;
+  onSaveHarvest: (input: RecordHarvestInput) => Promise<void> | void;
+}
+
+const KIND_TABS: {
+  id: FormActivityKind;
+  label: string;
+  icon: typeof Sprout;
+  activeClass: string;
+}[] = [
+  {
+    id: 'fertilizer',
+    label: 'Gübreleme',
+    icon: Sprout,
+    activeClass: 'bg-emerald-700 text-white border-emerald-700',
+  },
+  {
+    id: 'pesticide',
+    label: 'İlaçlama',
+    icon: ShieldAlert,
+    activeClass: 'bg-rose-600 text-white border-rose-600',
+  },
+  {
+    id: 'harvest',
+    label: 'Hasat & Verim',
+    icon: Wheat,
+    activeClass: 'bg-amber-600 text-white border-amber-600',
+  },
+  {
+    id: 'irrigation',
+    label: 'Sulama',
+    icon: Droplets,
+    activeClass: 'bg-sky-600 text-white border-sky-600',
+  },
+  {
+    id: 'tillage',
+    label: 'İşleme',
+    icon: Tractor,
+    activeClass: 'bg-stone-700 text-white border-stone-700',
+  },
+];
+
+function getTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function ActivityFormModal({
+  open,
+  fields,
+  defaultFieldId = null,
+  defaultType = 'fertilizer',
+  defaultNote = '',
+  onClose,
+  onSaveActivity,
+  onSaveHarvest,
+}: ActivityFormModalProps) {
+  const actionableFields = useMemo(
+    () => fields.filter((f) => f.ownershipType !== 'neighbor'),
+    [fields],
+  );
+
+  const [kind, setKind] = useState<FormActivityKind>(defaultType);
+  const [selectedFieldIds, setSelectedFieldIds] = useState<string[]>([]);
+  const [date, setDate] = useState(getTodayIso());
+  const [cost, setCost] = useState('');
+  const [notes, setNotes] = useState('');
+
+  // Gübreleme alanları
+  const [fertilizerPreset, setFertilizerPreset] = useState(FERTILIZER_OPTIONS[0]);
+  const [isCustomFertilizer, setIsCustomFertilizer] = useState(false);
+  const [customFertilizerName, setCustomFertilizerName] = useState('');
+  const [applicationStage, setApplicationStage] = useState(FERTILIZER_STAGES[1]);
+  const [amountMode, setAmountMode] = useState<'total' | 'perDekar'>('perDekar');
+  const [fertAmount, setFertAmount] = useState('');
+  const [fertUnit, setFertUnit] = useState<'kg' | 'litre' | 'ton'>('kg');
+
+  // İlaçlama alanları
+  const [pesticideName, setPesticideName] = useState('');
+  const [pesticideCategory, setPesticideCategory] = useState(PESTICIDE_CATEGORIES[0]);
+  const [targetPest, setTargetPest] = useState('');
+  const [dosagePerDekar, setDosagePerDekar] = useState('');
+  const [totalWaterLitre, setTotalWaterLitre] = useState('');
+  const [phiDays, setPhiDays] = useState('');
+
+  // Hasat alanları
+  const [harvestAmount, setHarvestAmount] = useState('');
+  const [harvestUnit, setHarvestUnit] = useState<'kg' | 'ton'>('kg');
+  const [moistureOrQuality, setMoistureOrQuality] = useState('');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [fetchingWeatherNote, setFetchingWeatherNote] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setKind(defaultType);
+    const initialIds = defaultFieldId
+      ? [defaultFieldId]
+      : actionableFields.length > 0
+        ? [actionableFields[0].id]
+        : [];
+    setSelectedFieldIds(initialIds);
+    setDate(getTodayIso());
+    setCost('');
+    setNotes(defaultNote);
+    setFertilizerPreset(FERTILIZER_OPTIONS[0]);
+    setIsCustomFertilizer(false);
+    setCustomFertilizerName('');
+    setApplicationStage(FERTILIZER_STAGES[1]);
+    setAmountMode('perDekar');
+    setFertAmount('');
+    setFertUnit('kg');
+    setPesticideName('');
+    setPesticideCategory(PESTICIDE_CATEGORIES[0]);
+    setTargetPest('');
+    setDosagePerDekar('');
+    setTotalWaterLitre('');
+    setPhiDays('');
+    setHarvestAmount('');
+    setHarvestUnit('kg');
+    setMoistureOrQuality('');
+    setErrorMsg(null);
+    setSubmitting(false);
+  }, [open, defaultFieldId, defaultType, defaultNote, actionableFields]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  const selectedFields = useMemo(
+    () => actionableFields.filter((f) => selectedFieldIds.includes(f.id)),
+    [actionableFields, selectedFieldIds],
+  );
+
+  const selectedTotalDekar = useMemo(
+    () =>
+      Math.round(
+        selectedFields.reduce((sum, f) => sum + f.calculatedAreaDekar, 0) * 100,
+      ) / 100,
+    [selectedFields],
+  );
+
+  // Aynı ürüne sahip tarlaları tek tıkla seçmek için grup listesi
+  const cropGroups = useMemo(() => {
+    const counts = new Map<string, string[]>();
+    for (const f of actionableFields) {
+      if (!f.currentCrop) continue;
+      const list = counts.get(f.currentCrop) ?? [];
+      list.push(f.id);
+      counts.set(f.currentCrop, list);
+    }
+    return Array.from(counts.entries()).filter(([, ids]) => ids.length >= 2);
+  }, [actionableFields]);
+
+  if (!open) return null;
+
+  const isHarvest = kind === 'harvest';
+
+  const handleKindChange = (nextKind: FormActivityKind) => {
+    setKind(nextKind);
+    setErrorMsg(null);
+    if (nextKind === 'harvest' && selectedFieldIds.length > 1) {
+      setSelectedFieldIds([selectedFieldIds[0]]);
+    }
+  };
+
+  const toggleFieldSelection = (fieldId: string) => {
+    if (isHarvest) {
+      setSelectedFieldIds([fieldId]);
+      return;
+    }
+    setSelectedFieldIds((prev) =>
+      prev.includes(fieldId) ? prev.filter((id) => id !== fieldId) : [...prev, fieldId],
+    );
+  };
+
+  // Canlı çift yönlü gübre önizlemesi
+  const parsedFertAmount = Number(fertAmount.replace(',', '.'));
+  const fertPreview =
+    kind === 'fertilizer' &&
+    Number.isFinite(parsedFertAmount) &&
+    parsedFertAmount > 0 &&
+    selectedTotalDekar > 0
+      ? amountMode === 'total'
+        ? {
+            label: 'Dekara düşen miktar',
+            value: `${calculateAmountPerDekar(parsedFertAmount, selectedTotalDekar).toLocaleString('tr-TR')} ${fertUnit}/da`,
+          }
+        : {
+            label:
+              selectedFields.length > 1
+                ? `${selectedFields.length} tarla toplamı`
+                : 'Toplam gübre miktarı',
+            value: `${calculateTotalFromPerDekar(parsedFertAmount, selectedTotalDekar).toLocaleString('tr-TR')} ${fertUnit}`,
+          }
+      : null;
+
+  // Canlı hasat verim önizlemesi
+  const parsedHarvestAmount = Number(harvestAmount.replace(',', '.'));
+  const harvestPreview =
+    isHarvest &&
+    Number.isFinite(parsedHarvestAmount) &&
+    parsedHarvestAmount > 0 &&
+    selectedFields[0]
+      ? calculateHarvestYield(
+          parsedHarvestAmount,
+          harvestUnit,
+          selectedFields[0].calculatedAreaDekar,
+        )
+      : null;
+
+  // Canlı PHI hasat bekleme tarihi önizlemesi
+  const parsedPhiDays = Number(phiDays);
+  const phiSafeDateText =
+    kind === 'pesticide' && Number.isFinite(parsedPhiDays) && parsedPhiDays > 0 && date
+      ? (() => {
+          const [y, m, d] = date.split('-').map(Number);
+          if (!y || !m || !d) return null;
+          const safe = new Date(y, m - 1, d);
+          safe.setDate(safe.getDate() + Math.ceil(parsedPhiDays));
+          return safe.toLocaleDateString('tr-TR');
+        })()
+      : null;
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    if (selectedFields.length === 0) {
+      setErrorMsg('Lütfen en az bir tarla seçin.');
+      return;
+    }
+
+    const parsedCost = cost.trim() ? Number(cost.replace(',', '.')) : undefined;
+    const validCost =
+      parsedCost !== undefined && Number.isFinite(parsedCost) && parsedCost > 0
+        ? parsedCost
+        : undefined;
+
+    if (isHarvest) {
+      if (!Number.isFinite(parsedHarvestAmount) || parsedHarvestAmount <= 0) {
+        setErrorMsg('Lütfen geçerli bir hasat verim miktarı girin.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await onSaveHarvest({
+          fieldId: selectedFields[0].id,
+          harvestDate: date,
+          amount: parsedHarvestAmount,
+          unit: harvestUnit,
+          moistureOrQuality: moistureOrQuality.trim() || undefined,
+          cost: validCost,
+          notes: notes.trim() || undefined,
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Hasat kaydedilirken hata oluştu.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (kind === 'fertilizer') {
+      const fertName = isCustomFertilizer
+        ? customFertilizerName.trim()
+        : fertilizerPreset;
+      if (!fertName) {
+        setErrorMsg('Lütfen gübre çeşidini seçin veya yazın.');
+        return;
+      }
+      if (!Number.isFinite(parsedFertAmount) || parsedFertAmount <= 0) {
+        setErrorMsg('Lütfen geçerli bir gübre miktarı girin.');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await onSaveActivity({
+          fieldIds: selectedFields.map((f) => f.id),
+          activityType: 'fertilizer',
+          date,
+          cost: validCost,
+          notes: notes.trim() || undefined,
+          fertilizer: {
+            fertilizerType: fertName,
+            applicationStage,
+            amount: parsedFertAmount,
+            amountMode,
+            unit: fertUnit,
+          },
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Gübreleme kaydedilirken hata oluştu.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (kind === 'pesticide') {
+      if (!pesticideName.trim()) {
+        setErrorMsg('Lütfen uygulanan ilacın adını girin.');
+        return;
+      }
+      const parsedWater = totalWaterLitre.trim()
+        ? Number(totalWaterLitre.replace(',', '.'))
+        : undefined;
+
+      setSubmitting(true);
+      try {
+        await onSaveActivity({
+          fieldIds: selectedFields.map((f) => f.id),
+          activityType: 'pesticide',
+          date,
+          cost: validCost,
+          notes: notes.trim() || undefined,
+          pesticide: {
+            productName: pesticideName.trim(),
+            category: pesticideCategory,
+            targetPest: targetPest.trim() || undefined,
+            dosagePerDekar: dosagePerDekar.trim() || undefined,
+            totalWaterLitre:
+              parsedWater && Number.isFinite(parsedWater) && parsedWater > 0
+                ? parsedWater
+                : undefined,
+            phiDays:
+              Number.isFinite(parsedPhiDays) && parsedPhiDays > 0
+                ? Math.ceil(parsedPhiDays)
+                : undefined,
+          },
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'İlaçlama kaydedilirken hata oluştu.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    // Sulama veya Toprak İşleme
+    setSubmitting(true);
+    try {
+      await onSaveActivity({
+        fieldIds: selectedFields.map((f) => f.id),
+        activityType: kind,
+        date,
+        cost: validCost,
+        notes: notes.trim() || undefined,
+      });
+      onClose();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'İşlem kaydedilirken hata oluştu.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="activity-form-title"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/60 p-3 backdrop-blur-xs sm:p-5"
+    >
+      <div className="flex max-h-[93dvh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
+        {/* Başlık */}
+        <div className="flex items-center justify-between border-b border-stone-200 px-5 py-4">
+          <div>
+            <h2
+              id="activity-form-title"
+              className="text-base font-bold text-stone-900 sm:text-lg"
+            >
+              Yeni Tarımsal İşlem Kaydet
+            </h2>
+            <p className="text-xs text-stone-500">
+              Tek tarlaya veya birden fazla tarlaya toplu işlem girebilirsiniz
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="İşlem formunu kapat"
+            className="rounded-xl p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
+          <div className="flex-1 space-y-4 overflow-y-auto p-5">
+            {/* Büyük İşlem Türü Seçicisi */}
+            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+              {KIND_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = kind === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleKindChange(tab.id)}
+                    aria-pressed={active}
+                    className={[
+                      'flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-xs font-bold transition',
+                      active
+                        ? `${tab.activeClass} shadow-xs`
+                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100',
+                    ].join(' ')}
+                  >
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Tarla Seçimi (Tekli / Çoklu Toplu İşlem) */}
+            <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold text-stone-800">
+                  {isHarvest
+                    ? 'Hasat Edilen Tarla'
+                    : `Tarla Seçimi (${selectedFields.length} tarla • ${selectedTotalDekar.toLocaleString('tr-TR')} Dekar)`}
+                </p>
+
+                {!isHarvest && actionableFields.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedFieldIds(
+                          selectedFieldIds.length === actionableFields.length
+                            ? [actionableFields[0].id]
+                            : actionableFields.map((f) => f.id),
+                        )
+                      }
+                      className="rounded-lg bg-emerald-100 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-200"
+                    >
+                      {selectedFieldIds.length === actionableFields.length
+                        ? 'Tek Tarlaya Dön'
+                        : 'Tümünü Seç (Toplu)'}
+                    </button>
+                    {cropGroups.map(([cropName, ids]) => (
+                      <button
+                        key={cropName}
+                        type="button"
+                        onClick={() => setSelectedFieldIds(ids)}
+                        className="rounded-lg bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-200"
+                      >
+                        Tüm {cropName} ({ids.length})
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {actionableFields.length === 0 ? (
+                <p className="mt-2 text-xs text-amber-800">
+                  İşlem girebilmek için önce &quot;Tarlalarım&quot; veya &quot;Harita&quot;
+                  sekmesinden en az bir tarla ekleyin.
+                </p>
+              ) : (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  {actionableFields.map((field) => {
+                    const checked = selectedFieldIds.includes(field.id);
+                    return (
+                      <button
+                        key={field.id}
+                        type="button"
+                        onClick={() => toggleFieldSelection(field.id)}
+                        aria-pressed={checked}
+                        className={[
+                          'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+                          checked
+                            ? 'border-emerald-700 bg-emerald-700 text-white shadow-xs'
+                            : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-400',
+                        ].join(' ')}
+                      >
+                        {checked && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                        <span>{field.customName}</span>
+                        <span
+                          className={
+                            checked ? 'text-amber-300' : 'text-stone-400'
+                          }
+                        >
+                          ({field.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* GÜBRELEME ALANLARI */}
+            {kind === 'fertilizer' && (
+              <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-semibold text-stone-700">
+                        Gübre Çeşidi
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setIsCustomFertilizer((p) => !p)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {isCustomFertilizer ? 'Listeden Seç' : '+ Özel Gübre'}
+                      </button>
+                    </div>
+                    {!isCustomFertilizer ? (
+                      <select
+                        aria-label="Gübre çeşidi"
+                        value={fertilizerPreset}
+                        onChange={(e) => setFertilizerPreset(e.target.value)}
+                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                      >
+                        {FERTILIZER_OPTIONS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        aria-label="Özel gübre adı"
+                        value={customFertilizerName}
+                        onChange={(e) => setCustomFertilizerName(e.target.value)}
+                        placeholder="Örn: Çinko Sülfat, 18-18-18"
+                        className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Uygulama Şekli
+                    </label>
+                    <select
+                      aria-label="Uygulama şekli"
+                      value={applicationStage}
+                      onChange={(e) => setApplicationStage(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    >
+                      {FERTILIZER_STAGES.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {stage}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Çift Yönlü Miktar Modu */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Giriş Şekli
+                    </label>
+                    <div className="mt-1 grid grid-cols-2 overflow-hidden rounded-xl border border-stone-300 bg-white p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setAmountMode('perDekar')}
+                        className={[
+                          'rounded-lg py-1.5 text-[11px] font-bold transition',
+                          amountMode === 'perDekar'
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-100',
+                        ].join(' ')}
+                      >
+                        Dekara
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAmountMode('total')}
+                        className={[
+                          'rounded-lg py-1.5 text-[11px] font-bold transition',
+                          amountMode === 'total'
+                            ? 'bg-emerald-700 text-white'
+                            : 'text-stone-600 hover:bg-stone-100',
+                        ].join(' ')}
+                      >
+                        Toplam
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      {amountMode === 'perDekar'
+                        ? 'Dekara Miktar'
+                        : 'Toplam Atılan Miktar'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      aria-label="Gübre miktarı"
+                      value={fertAmount}
+                      onChange={(e) => setFertAmount(e.target.value)}
+                      placeholder={amountMode === 'perDekar' ? 'Örn: 25' : 'Örn: 1200'}
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Birim
+                    </label>
+                    <select
+                      aria-label="Gübre birimi"
+                      value={fertUnit}
+                      onChange={(e) =>
+                        setFertUnit(e.target.value as 'kg' | 'litre' | 'ton')
+                      }
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    >
+                      <option value="kg">Kilogram (kg)</option>
+                      <option value="litre">Litre (lt)</option>
+                      <option value="ton">Ton</option>
+                    </select>
+                  </div>
+                </div>
+
+                {fertPreview && (
+                  <div
+                    data-testid="fertilizer-live-calc"
+                    className="flex items-center justify-between rounded-xl bg-emerald-800 px-3.5 py-2 text-xs text-white"
+                  >
+                    <span className="text-emerald-100">{fertPreview.label}:</span>
+                    <strong className="text-sm font-bold text-amber-300">
+                      {fertPreview.value}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* İLAÇLAMA ALANLARI */}
+            {kind === 'pesticide' && (
+              <div className="space-y-3 rounded-2xl border border-rose-200 bg-rose-50/40 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      İlaç Adı
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="İlaç adı"
+                      value={pesticideName}
+                      onChange={(e) => setPesticideName(e.target.value)}
+                      placeholder="Örn: Mustang, Tilt, Decis"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      İlaç Kategorisi
+                    </label>
+                    <select
+                      aria-label="İlaç kategorisi"
+                      value={pesticideCategory}
+                      onChange={(e) => setPesticideCategory(e.target.value)}
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    >
+                      {PESTICIDE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Hedef Zararlı / Hastalık
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Hedef zararlı veya hastalık"
+                      value={targetPest}
+                      onChange={(e) => setTargetPest(e.target.value)}
+                      placeholder="Örn: Süne, Sarı Pas"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Dekara Doz
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Dekara ilaç dozu"
+                      value={dosagePerDekar}
+                      onChange={(e) => setDosagePerDekar(e.target.value)}
+                      placeholder="Örn: 100 ml/da"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Hasat Bekleme (PHI - Gün)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      max="180"
+                      aria-label="Hasat bekleme süresi gün"
+                      value={phiDays}
+                      onChange={(e) => setPhiDays(e.target.value)}
+                      placeholder="Örn: 14"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Toplam Kullanılan Su (Litre - Opsiyonel)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      aria-label="Toplam su miktarı litre"
+                      value={totalWaterLitre}
+                      onChange={(e) => setTotalWaterLitre(e.target.value)}
+                      placeholder="Örn: 800"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-rose-500 focus:outline-none"
+                    />
+                  </div>
+
+                  {phiSafeDateText && (
+                    <div className="flex items-center gap-2 self-end rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
+                      <span>
+                        En erken güvenli hasat: <strong>{phiSafeDateText}</strong>
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* HASAT & VERİM ALANLARI */}
+            {isHarvest && (
+              <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Toplam Alınan Ürün
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="Toplam hasat miktarı"
+                      value={harvestAmount}
+                      onChange={(e) => setHarvestAmount(e.target.value)}
+                      placeholder={harvestUnit === 'ton' ? 'Örn: 24.5' : 'Örn: 24500'}
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-amber-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Birim
+                    </label>
+                    <select
+                      aria-label="Hasat birimi"
+                      value={harvestUnit}
+                      onChange={(e) =>
+                        setHarvestUnit(e.target.value as 'kg' | 'ton')
+                      }
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-amber-600 focus:outline-none"
+                    >
+                      <option value="kg">Kilogram (kg)</option>
+                      <option value="ton">Ton (1.000 kg)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
+                      Nem / Kalite Notu
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="Nem veya kalite notu"
+                      value={moistureOrQuality}
+                      onChange={(e) => setMoistureOrQuality(e.target.value)}
+                      placeholder="Örn: %12.5 nem, 13 protein"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-amber-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                {harvestPreview && (
+                  <div
+                    data-testid="harvest-live-calc"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-700 px-3.5 py-2.5 text-xs text-white"
+                  >
+                    <span>
+                      Toplam: <strong>{harvestPreview.totalYieldKg.toLocaleString('tr-TR')} kg</strong>
+                    </span>
+                    <span className="text-sm font-bold text-amber-200">
+                      Dekara Ortalama Verim: {harvestPreview.yieldPerDekarKg.toLocaleString('tr-TR')} kg/da
+                    </span>
+                  </div>
+                )}
+
+                <p className="text-[11px] text-amber-900/80">
+                  Hasat kaydedildiğinde tarlanın aktif ekim sezonu otomatik olarak{' '}
+                  <strong>Hasat Edildi</strong> durumuna alınıp verim özetiyle arşivlenir.
+                </p>
+              </div>
+            )}
+
+            {/* Ortak Alanlar: Tarih, Maliyet, Not */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="flex items-center gap-1 text-xs font-semibold text-stone-700">
+                  <Calendar className="h-3.5 w-3.5 text-emerald-700" />
+                  İşlem Tarihi
+                </label>
+                <input
+                  type="date"
+                  aria-label="İşlem tarihi"
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                  required
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Maliyet (TL - Opsiyonel)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  aria-label="İşlem maliyeti TL"
+                  value={cost}
+                  onChange={(e) => setCost(e.target.value)}
+                  placeholder="Örn: 18500"
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between gap-1">
+                  <label className="block text-xs font-semibold text-stone-700">
+                    Not / Hava Durumu (Opsiyonel)
+                  </label>
+                  {kind === 'pesticide' && selectedFields[0] && (
+                    <button
+                      type="button"
+                      disabled={fetchingWeatherNote}
+                      onClick={async () => {
+                        const target = selectedFields[0];
+                        if (!target) return;
+                        setFetchingWeatherNote(true);
+                        try {
+                          const [lng, lat] = target.center;
+                          const res = await fetchFieldWeather(target.id, lat, lng);
+                          const idx = findCurrentHourIndex(res.forecast.hourly);
+                          const pt = res.forecast.hourly[idx];
+                          if (pt) {
+                            const snippet = formatWeatherNoteSnippet(pt);
+                            setNotes((prev) =>
+                              prev.trim() ? `${prev.trim()} • ${snippet}` : snippet,
+                            );
+                          }
+                        } catch {
+                          setErrorMsg('Anlık hava durumu alınamadı.');
+                        } finally {
+                          setFetchingWeatherNote(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 hover:text-emerald-800 disabled:opacity-50"
+                    >
+                      <CloudSun className="h-3 w-3" />
+                      {fetchingWeatherNote ? 'Alınıyor...' : 'Hava Ekle'}
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  aria-label="İşlem notu"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Örn: Sabah rüzgarsız havada atıldı"
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {errorMsg && (
+              <p
+                role="alert"
+                className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-medium text-red-700"
+              >
+                {errorMsg}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center justify-end gap-2.5 border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              Vazgeç
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || actionableFields.length === 0}
+              className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              {submitting
+                ? 'Kaydediliyor...'
+                : !isHarvest && selectedFields.length > 1
+                  ? `${selectedFields.length} Tarlaya Toplu Kaydet`
+                  : 'İşlemi Kaydet'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

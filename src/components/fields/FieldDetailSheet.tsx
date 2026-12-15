@@ -1,0 +1,444 @@
+import { useEffect, useState } from 'react';
+import {
+  X,
+  Pencil,
+  Trash2,
+  Scissors,
+  Crosshair,
+  Sprout,
+  Save,
+  MapPin,
+  FileText,
+  Calendar,
+  History,
+  Plus,
+  AlertTriangle,
+  ClipboardPlus,
+} from 'lucide-react';
+import {
+  CROP_OPTIONS,
+  OWNERSHIP_LABELS,
+  getCropColor,
+} from '../../constants/crops';
+import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
+import { getActivePhiWarning } from '../../utils/activityCalculations';
+
+interface FieldDetailSheetProps {
+  field: Field | null;
+  seasons?: CropSeason[];
+  activities?: FieldActivity[];
+  onClose: () => void;
+  onUpdateField: (updated: Field) => void;
+  onDeleteField: (fieldId: string) => void;
+  onFocusField: (field: Field) => void;
+  onStartSplitField: (field: Field) => void;
+  onStartNewSeason?: (field: Field) => void;
+  onAddActivity?: (field: Field) => void;
+}
+
+export function FieldDetailSheet({
+  field,
+  seasons = [],
+  activities = [],
+  onClose,
+  onUpdateField,
+  onDeleteField,
+  onFocusField,
+  onStartSplitField,
+  onStartNewSeason,
+  onAddActivity,
+}: FieldDetailSheetProps) {
+  const [editing, setEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [customName, setCustomName] = useState('');
+  const [ownershipType, setOwnershipType] = useState<OwnershipType>('own');
+  const [currentCrop, setCurrentCrop] = useState('');
+  const [color, setColor] = useState('#f59e0b');
+  const [notes, setNotes] = useState('');
+
+  useEffect(() => {
+    if (!field) return;
+    setEditing(false);
+    setConfirmDelete(false);
+    setCustomName(field.customName);
+    setOwnershipType(field.ownershipType);
+    setCurrentCrop(field.currentCrop ?? '');
+    setColor(field.color);
+    setNotes(field.notes ?? '');
+  }, [field]);
+
+  if (!field) return null;
+
+  const ownershipMeta = OWNERSHIP_LABELS[field.ownershipType];
+  const tkgm = field.tkgmInfo;
+  const locationParts = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean);
+  const fieldSeasons = [...seasons].sort((a, b) =>
+    b.plantingDate.localeCompare(a.plantingDate),
+  );
+  const activeSeason = fieldSeasons.find((s) => s.status === 'active') ?? null;
+  const pastSeasons = fieldSeasons.filter((s) => s.status !== 'active');
+  const phiWarning = getActivePhiWarning(activities);
+
+  const handleSave = () => {
+    onUpdateField({
+      ...field,
+      customName: customName.trim() || field.customName,
+      ownershipType,
+      currentCrop: currentCrop || undefined,
+      color,
+      notes: notes.trim() || undefined,
+      updatedAt: new Date().toISOString(),
+    });
+    setEditing(false);
+  };
+
+  return (
+    <section
+      data-testid="field-detail-sheet"
+      aria-label="Seçili tarla detayları"
+      className="pointer-events-auto absolute inset-x-2 bottom-2 z-30 max-h-[65dvh] overflow-y-auto rounded-2xl border border-stone-200 bg-white/98 p-4 shadow-2xl backdrop-blur sm:inset-x-auto sm:bottom-4 sm:left-4 sm:w-96"
+    >
+      {/* Üst Başlık */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="h-3 w-3 shrink-0 rounded-full ring-2 ring-stone-200"
+              style={{ backgroundColor: field.color }}
+              aria-hidden="true"
+            />
+            <span
+              className={[
+                'rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                ownershipMeta.badgeClass,
+              ].join(' ')}
+            >
+              {ownershipMeta.label}
+            </span>
+            {field.currentCrop && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                <Sprout className="h-3 w-3" />
+                {field.currentCrop}
+              </span>
+            )}
+          </div>
+          <h3 className="mt-1.5 truncate text-base font-bold text-stone-900">
+            {field.customName}
+          </h3>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Tarla detayını kapat"
+          className="rounded-lg p-1.5 text-stone-400 transition hover:bg-stone-100 hover:text-stone-700"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+
+      {!editing ? (
+        <>
+          {/* Alan ve Künye Bilgileri */}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-xl bg-emerald-50 p-2.5">
+              <p className="text-[10px] font-semibold uppercase text-emerald-700">
+                Hesaplanan Alan
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-emerald-950">
+                {field.calculatedAreaDekar.toLocaleString('tr-TR')} Dekar
+              </p>
+              <p className="text-[11px] text-emerald-700/80">
+                {Math.round(field.calculatedAreaDekar * 1000).toLocaleString('tr-TR')} m²
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-stone-100 p-2.5">
+              <p className="text-[10px] font-semibold uppercase text-stone-500">
+                Ada / Parsel
+              </p>
+              <p className="mt-0.5 text-sm font-bold text-stone-900">
+                {tkgm?.ada || tkgm?.parsel
+                  ? `${tkgm.ada ?? '-'} / ${tkgm.parsel ?? '-'}`
+                  : 'Elle Çizim'}
+              </p>
+              {tkgm?.tapuAlanM2 && (
+                <p className="text-[11px] text-stone-500">
+                  Tapu: {tkgm.tapuAlanM2.toLocaleString('tr-TR')} m²
+                </p>
+              )}
+            </div>
+          </div>
+
+          {(locationParts.length > 0 || tkgm?.mevkii || tkgm?.nitelik) && (
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200/80 bg-stone-50 px-3 py-2 text-xs text-stone-700">
+              <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+              <div className="min-w-0">
+                {locationParts.length > 0 && (
+                  <p className="font-medium">{locationParts.join(' / ')}</p>
+                )}
+                {(tkgm?.mevkii || tkgm?.nitelik) && (
+                  <p className="text-[11px] text-stone-500">
+                    {[tkgm?.mevkii, tkgm?.nitelik].filter(Boolean).join(' • ')}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {phiWarning && (
+            <div
+              data-testid="field-detail-phi-warning"
+              className="mt-2.5 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950"
+            >
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div>
+                <p className="font-bold">
+                  Hasada uygunluk için {phiWarning.remainingDays} gün kaldı
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {phiWarning.productName} (PHI {phiWarning.phiDays} gün) • En erken:{' '}
+                  {new Date(phiWarning.safeHarvestDate).toLocaleDateString('tr-TR')}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {field.notes && (
+            <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200/80 bg-amber-50/50 px-3 py-2 text-xs text-stone-700">
+              <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+              <p>{field.notes}</p>
+            </div>
+          )}
+
+          {/* Aktif Ekim Dönemi & Geçmiş Sezon Özeti */}
+          {field.ownershipType !== 'neighbor' && (
+            <div className="mt-2.5 rounded-xl border border-stone-200 bg-stone-50/80 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-stone-600">
+                  <Sprout className="h-3.5 w-3.5 text-emerald-700" />
+                  Ekim Dönemi
+                </span>
+                {onStartNewSeason && (
+                  <button
+                    type="button"
+                    onClick={() => onStartNewSeason(field)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-emerald-800"
+                  >
+                    <Plus className="h-3 w-3" />
+                    Yeni Ekim
+                  </button>
+                )}
+              </div>
+
+              {activeSeason ? (
+                <div className="mt-2 text-xs text-stone-700">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-stone-900">
+                      {activeSeason.cropName}
+                      {activeSeason.variety ? ` (${activeSeason.variety})` : ''}
+                    </span>
+                    <span className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                      {activeSeason.seasonLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 flex items-center gap-1.5 text-[11px] text-stone-500">
+                    <Calendar className="h-3 w-3" />
+                    Ekim: {new Date(activeSeason.plantingDate).toLocaleDateString('tr-TR')}
+                    {activeSeason.seedAmountKgPerDekar
+                      ? ` • ${activeSeason.seedAmountKgPerDekar} kg/da tohum`
+                      : ''}
+                  </p>
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-stone-500">
+                  Henüz aktif ekim dönemi girilmemiş.
+                </p>
+              )}
+
+              {pastSeasons.length > 0 && (
+                <div className="mt-2 border-t border-stone-200/80 pt-2">
+                  <p className="flex items-center gap-1 text-[10px] font-semibold uppercase text-stone-500">
+                    <History className="h-3 w-3" />
+                    Önceki Sezonlar ({pastSeasons.length})
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {pastSeasons.slice(0, 4).map((ps) => (
+                      <span
+                        key={ps.id}
+                        className="rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200"
+                      >
+                        {ps.seasonLabel.replace(' Sezonu', '')}: {ps.cropName}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Hızlı Aksiyon Butonları */}
+          <div className="mt-3.5 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onFocusField(field)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
+            >
+              <Crosshair className="h-3.5 w-3.5" />
+              Odaklan
+            </button>
+            {onAddActivity && field.ownershipType !== 'neighbor' && (
+              <button
+                type="button"
+                onClick={() => onAddActivity(field)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3 py-2 text-xs font-bold text-emerald-950 transition hover:bg-amber-400"
+              >
+                <ClipboardPlus className="h-3.5 w-3.5" />
+                İşlem Ekle
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setEditing(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              Düzenle
+            </button>
+            <button
+              type="button"
+              onClick={() => onStartSplitField(field)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-amber-50 hover:text-amber-900"
+            >
+              <Scissors className="h-3.5 w-3.5" />
+              2'ye Böl
+            </button>
+            {!confirmDelete ? (
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+                aria-label="Tarlayı sil"
+                className="ml-auto inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onDeleteField(field.id)}
+                className="ml-auto inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700"
+              >
+                Silmeyi Onayla
+              </button>
+            )}
+          </div>
+        </>
+      ) : (
+        /* Düzenleme Formu */
+        <div className="mt-3 space-y-2.5">
+          <div>
+            <label className="block text-[11px] font-semibold text-stone-700">
+              Tarla Adı
+            </label>
+            <input
+              type="text"
+              value={customName}
+              onChange={(e) => setCustomName(e.target.value)}
+              className="mt-1 h-9 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-emerald-600 focus:outline-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-700">
+                Tarla Tipi
+              </label>
+              <select
+                value={ownershipType}
+                onChange={(e) => {
+                  const val = e.target.value as OwnershipType;
+                  setOwnershipType(val);
+                  if (val === 'neighbor') {
+                    setColor(OWNERSHIP_LABELS.neighbor.defaultColor);
+                  }
+                }}
+                className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="own">Kendi Tarlam</option>
+                <option value="rented">Kiralık Tarla</option>
+                <option value="neighbor">Komşu / Referans</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-700">
+                Ekili Ürün
+              </label>
+              <select
+                value={currentCrop}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCurrentCrop(val);
+                  const c = getCropColor(val);
+                  if (c && ownershipType !== 'neighbor') setColor(c);
+                }}
+                className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="">Seçilmedi</option>
+                {CROP_OPTIONS.map((crop) => (
+                  <option key={crop.id} value={crop.name}>
+                    {crop.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-end gap-2">
+            <div className="flex-1">
+              <label className="block text-[11px] font-semibold text-stone-700">
+                Not
+              </label>
+              <input
+                type="text"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Tarla notu..."
+                className="mt-1 h-9 w-full rounded-xl border border-stone-300 px-3 text-xs focus:border-emerald-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-stone-700">
+                Renk
+              </label>
+              <input
+                type="color"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="mt-1 h-9 w-11 cursor-pointer rounded-xl border border-stone-300 p-1"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+            >
+              İptal
+            </button>
+            <button
+              type="button"
+              onClick={handleSave}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              <Save className="h-3.5 w-3.5" />
+              Kaydet
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
