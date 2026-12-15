@@ -75,4 +75,19 @@ describe('CropSeasonModal — Ekim Dönemi Başlatma ve Özel Ürün Ekleme', ()
     });
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
+
+  it('Tahıllar kategorisinde Tritikale ve Çavdar seçeneklerini sunar', () => {
+    render(
+      <CropSeasonModal
+        open={true}
+        field={sampleField}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    const cropSelect = screen.getByLabelText('Ekili ürün seçin');
+    expect(cropSelect).toHaveTextContent('Tritikale');
+    expect(cropSelect).toHaveTextContent('Çavdar');
+  });
 });

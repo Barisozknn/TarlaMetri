@@ -22,6 +22,7 @@ export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 export interface SyncResultSummary {
   uploadedCount: number;
   downloadedCount: number;
+  deletedCount?: number;
   syncedAt: string;
 }
 
@@ -162,6 +163,11 @@ export interface CloudSyncAdapter {
     collectionName: FirestoreCollectionName,
     docs: { id: string; data: Record<string, unknown> }[],
   ) => Promise<void>;
+  deleteDocuments?: (
+    userId: string,
+    collectionName: FirestoreCollectionName,
+    docIds: string[],
+  ) => Promise<void>;
   deleteAllUserData: (userId: string) => Promise<void>;
 }
 
@@ -190,6 +196,18 @@ export function createFirestoreSyncAdapter(firestore: Firestore): CloudSyncAdapt
       }
     },
 
+    async deleteDocuments(userId, collectionName, docIds) {
+      for (let i = 0; i < docIds.length; i += FIRESTORE_BATCH_LIMIT) {
+        const chunk = docIds.slice(i, i + FIRESTORE_BATCH_LIMIT);
+        const batch = writeBatch(firestore);
+        for (const docId of chunk) {
+          const docRef = doc(firestore, 'users', userId, collectionName, docId);
+          batch.delete(docRef);
+        }
+        await batch.commit();
+      }
+    },
+
     async deleteAllUserData(userId) {
       for (const colName of FIRESTORE_COLLECTIONS) {
         const colRef = collection(firestore, 'users', userId, colName);
@@ -211,16 +229,71 @@ async function syncCollection<T extends TimestampedRecord>(
   localRecords: T[],
   userId: string,
   adapter: CloudSyncAdapter,
+  targetDb: TarlaMetriDatabase,
   toDoc: (item: T) => Record<string, unknown>,
   fromDoc: (id: string, data: Record<string, unknown>) => T,
   putLocal: (items: T[]) => Promise<void>,
-): Promise<{ uploaded: number; downloaded: number }> {
+): Promise<{ uploaded: number; downloaded: number; deleted: number }> {
   const remoteRaw = await adapter.fetchCollection(userId, collectionName);
   const remoteRecords = remoteRaw.map((r) => fromDoc(r.id, r.data));
 
+  // Yerelde silinmiş kayıtları buluttan temizle (silme zamanı bulut güncellemesinden yeniyse)
+  const pendingDeletes = await targetDb.sync_deletions
+    .where('collectionName')
+    .equals(collectionName)
+    .toArray();
+
+  const localIdsSet = new Set(localRecords.map((r) => r.id));
+  const pendingDeleteMap = new Map(pendingDeletes.map((d) => [d.docId, d]));
+  const toDeleteRemote: string[] = [];
+  const suppressedRemoteIds = new Set<string>();
+  const resolvedDeleteKeys: string[] = [];
+
+  for (const del of pendingDeletes) {
+    if (localIdsSet.has(del.docId)) {
+      resolvedDeleteKeys.push(del.key);
+      continue;
+    }
+
+    const remoteMatch = remoteRecords.find((r) => r.id === del.docId);
+    if (!remoteMatch) {
+      resolvedDeleteKeys.push(del.key);
+      continue;
+    }
+
+    const deletedMs = new Date(del.deletedAt).getTime();
+    const remoteMs = new Date(remoteMatch.updatedAt).getTime();
+
+    if (!Number.isFinite(remoteMs) || !Number.isFinite(deletedMs) || deletedMs >= remoteMs) {
+      toDeleteRemote.push(del.docId);
+      suppressedRemoteIds.add(del.docId);
+      resolvedDeleteKeys.push(del.key);
+    } else {
+      // Başka cihaz silme işleminden daha sonra güncelleme yaptıysa güncel sürümü koru
+      resolvedDeleteKeys.push(del.key);
+    }
+  }
+
+  let deletedCount = 0;
+  if (toDeleteRemote.length > 0 && adapter.deleteDocuments) {
+    await adapter.deleteDocuments(userId, collectionName, toDeleteRemote);
+    deletedCount = toDeleteRemote.length;
+  }
+
+  if (resolvedDeleteKeys.length > 0 && (toDeleteRemote.length === 0 || adapter.deleteDocuments)) {
+    await targetDb.sync_deletions.bulkDelete(resolvedDeleteKeys);
+  }
+
+  const effectiveRemoteRecords =
+    suppressedRemoteIds.size > 0
+      ? remoteRecords.filter((r) => !suppressedRemoteIds.has(r.id))
+      : pendingDeleteMap.size > 0 && !adapter.deleteDocuments
+        ? remoteRecords.filter((r) => !pendingDeleteMap.has(r.id))
+        : remoteRecords;
+
   const { toUpload, toDownload } = mergeRecordsByUpdatedAt(
     localRecords,
-    remoteRecords,
+    effectiveRemoteRecords,
   );
 
   if (toUpload.length > 0) {
@@ -238,7 +311,11 @@ async function syncCollection<T extends TimestampedRecord>(
     await putLocal(toDownload);
   }
 
-  return { uploaded: toUpload.length, downloaded: toDownload.length };
+  return {
+    uploaded: toUpload.length,
+    downloaded: toDownload.length,
+    deleted: deletedCount,
+  };
 }
 
 /**
@@ -257,12 +334,14 @@ export async function syncWithFirebase(
 
   let uploadedCount = 0;
   let downloadedCount = 0;
+  let deletedCount = 0;
 
   const r1 = await syncCollection<Field>(
     'fields',
     await targetDb.fields.toArray(),
     userId,
     adapter,
+    targetDb,
     fieldToFirestoreDoc,
     firestoreDocToField,
     async (items) => {
@@ -271,12 +350,14 @@ export async function syncWithFirebase(
   );
   uploadedCount += r1.uploaded;
   downloadedCount += r1.downloaded;
+  deletedCount += r1.deleted;
 
   const r2 = await syncCollection<CropSeason>(
     'crop_seasons',
     await targetDb.crop_seasons.toArray(),
     userId,
     adapter,
+    targetDb,
     (s) => stripUndefined({ ...s }),
     (id, data) => ({ ...(data as unknown as CropSeason), id }),
     async (items) => {
@@ -285,12 +366,14 @@ export async function syncWithFirebase(
   );
   uploadedCount += r2.uploaded;
   downloadedCount += r2.downloaded;
+  deletedCount += r2.deleted;
 
   const r3 = await syncCollection<FieldActivity>(
     'field_activities',
     await targetDb.field_activities.toArray(),
     userId,
     adapter,
+    targetDb,
     (a) => stripUndefined({ ...a }),
     (id, data) => ({ ...(data as unknown as FieldActivity), id }),
     async (items) => {
@@ -299,12 +382,14 @@ export async function syncWithFirebase(
   );
   uploadedCount += r3.uploaded;
   downloadedCount += r3.downloaded;
+  deletedCount += r3.deleted;
 
   const r4 = await syncCollection<SoilAnalysis>(
     'soil_analyses',
     await targetDb.soil_analyses.toArray(),
     userId,
     adapter,
+    targetDb,
     (s) => stripUndefined({ ...s }),
     (id, data) => ({ ...(data as unknown as SoilAnalysis), id }),
     async (items) => {
@@ -313,12 +398,14 @@ export async function syncWithFirebase(
   );
   uploadedCount += r4.uploaded;
   downloadedCount += r4.downloaded;
+  deletedCount += r4.deleted;
 
   const r5 = await syncCollection<FinancialRecord>(
     'financial_records',
     await targetDb.financial_records.toArray(),
     userId,
     adapter,
+    targetDb,
     (f) => stripUndefined({ ...f }),
     (id, data) => ({ ...(data as unknown as FinancialRecord), id }),
     async (items) => {
@@ -327,10 +414,12 @@ export async function syncWithFirebase(
   );
   uploadedCount += r5.uploaded;
   downloadedCount += r5.downloaded;
+  deletedCount += r5.deleted;
 
   return {
     uploadedCount,
     downloadedCount,
+    deletedCount,
     syncedAt: new Date().toISOString(),
   };
 }

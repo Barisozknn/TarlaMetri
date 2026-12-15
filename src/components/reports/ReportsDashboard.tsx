@@ -8,7 +8,13 @@ import {
   RefreshCw,
   ClipboardList,
   Wallet,
+  ShieldAlert,
+  Droplets,
+  Tractor,
+  FlaskConical,
+  Layers,
 } from 'lucide-react';
+import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import {
   downloadHistoryCsv,
@@ -28,7 +34,7 @@ interface ReportsDashboardProps {
   seasons: CropSeason[];
   activities: FieldActivity[];
   soilAnalyses: SoilAnalysis[];
-  searchQuery: string;
+  searchQuery?: string;
 }
 
 export function ReportsDashboard({
@@ -36,7 +42,7 @@ export function ReportsDashboard({
   seasons,
   activities,
   soilAnalyses,
-  searchQuery,
+  searchQuery = '',
 }: ReportsDashboardProps) {
   const [filterCriteria, setFilterCriteria] = useState<HistoryFilterCriteria>(
     DEFAULT_HISTORY_FILTER,
@@ -70,6 +76,13 @@ export function ReportsDashboard({
     ...analytics.yieldComparisons.map((y) => y.yieldPerDekarKg),
     1,
   );
+  const typeBreakdown = analytics.typeBreakdown ?? [];
+  const pesticideSummary = analytics.pesticideSummary ?? [];
+  const plantingEntries = analytics.plantingEntries ?? [];
+  const irrigationEntries = analytics.irrigationEntries ?? [];
+  const tillageEntries = analytics.tillageEntries ?? [];
+  const soilAnalysisEntries = analytics.soilAnalysisEntries ?? [];
+  const maxTypeCount = Math.max(...typeBreakdown.map((t) => t.count), 1);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -80,7 +93,7 @@ export function ReportsDashboard({
             İstatistik, Verim Karşılaştırması ve Raporlama
           </h2>
           <p className="text-xs text-stone-500">
-            Filtrelenen dönemdeki toplam gübre kullanımı, tarla verimleri ve münavebe özeti
+            Filtrelenen dönemdeki tüm işlemler (ekim, gübre, ilaç, sulama, toprak işleme, hasat, analiz) ve münavebe özeti
           </p>
         </div>
 
@@ -175,6 +188,67 @@ export function ReportsDashboard({
           </p>
         </div>
       </div>
+
+      {/* İşlem Türlerine Göre Dağılım */}
+      <section
+        data-testid="activity-type-breakdown-panel"
+        className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+      >
+        <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+          <Layers className="h-4 w-4 text-emerald-700" />
+          İşlem Türlerine Göre Dağılım
+        </h3>
+
+        {typeBreakdown.length === 0 ? (
+          <p className="mt-3 text-xs text-stone-500">
+            Seçilen tarih ve filtrelere uygun kayıt bulunmuyor.
+          </p>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {typeBreakdown.map((row) => {
+              const dotColor =
+                row.entryType === 'soil_analysis'
+                  ? '#7c3aed'
+                  : ACTIVITY_TYPE_META[row.entryType].dotColor;
+              const widthPct = Math.max(
+                10,
+                Math.round((row.count / maxTypeCount) * 100),
+              );
+              return (
+                <div
+                  key={row.entryType}
+                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 font-bold text-stone-800">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: dotColor }}
+                        aria-hidden="true"
+                      />
+                      {row.label}
+                    </span>
+                    <span className="font-extrabold text-stone-900">
+                      {row.count} kayıt
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-stone-200/80">
+                    <div
+                      className="h-full rounded-full"
+                      style={{ width: `${widthPct}%`, backgroundColor: dotColor }}
+                    />
+                  </div>
+                  {row.totalCostTry > 0 && (
+                    <p className="mt-1.5 text-[11px] font-semibold text-stone-500">
+                      Maliyet: {row.totalCostTry.toLocaleString('tr-TR')} TL
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       {/* Gübre Tüketimi & Verim Karşılaştırması */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
@@ -271,6 +345,228 @@ export function ReportsDashboard({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* İlaçlama & Ekim Özetleri */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* İlaçlama Özeti */}
+        <section
+          data-testid="pesticide-summary-panel"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+            İlaçlama Özeti ({pesticideSummary.reduce((s, r) => s + r.applicationCount, 0)})
+          </h3>
+
+          {pesticideSummary.length === 0 ? (
+            <p className="mt-4 text-xs text-stone-500">
+              Seçilen tarih aralığında ilaçlama kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-2.5">
+              {pesticideSummary.map((row) => (
+                <div
+                  key={`${row.productName}-${row.category}`}
+                  className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-stone-900">
+                      {row.productName}{' '}
+                      <span className="font-normal text-stone-500">
+                        ({row.applicationCount} uygulama)
+                      </span>
+                    </span>
+                    {row.totalCostTry > 0 && (
+                      <span className="shrink-0 font-bold text-rose-800">
+                        {row.totalCostTry.toLocaleString('tr-TR')} TL
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-stone-600">
+                    {row.category}
+                    {row.targetPests.length > 0
+                      ? ` • Hedef: ${row.targetPests.join(', ')}`
+                      : ''}
+                  </p>
+                  <p className="mt-0.5 text-[10px] text-stone-500">
+                    Tarla: {row.fieldNames.join(', ')} • Son:{' '}
+                    {new Date(row.latestDate).toLocaleDateString('tr-TR')}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Ekim Kayıtları Özeti */}
+        <section
+          data-testid="planting-summary-panel"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Sprout className="h-4 w-4 text-lime-700" />
+            Ekim Kayıtları ({plantingEntries.length})
+          </h3>
+
+          {plantingEntries.length === 0 ? (
+            <p className="mt-4 text-xs text-stone-500">
+              Seçilen tarih aralığında ekim kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-2.5">
+              {plantingEntries.map((row) => (
+                <div
+                  key={row.id}
+                  className="rounded-xl border border-lime-200/80 bg-lime-50/40 p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-stone-900">
+                      {row.fieldName}
+                      {row.cropName ? ` — ${row.cropName}` : ''}
+                    </span>
+                    <span className="shrink-0 text-[11px] font-semibold text-stone-500">
+                      {new Date(row.date).toLocaleDateString('tr-TR')}
+                    </span>
+                  </div>
+                  {row.summary && (
+                    <p className="mt-1 text-[11px] text-stone-600">{row.summary}</p>
+                  )}
+                  {row.cost !== undefined && row.cost > 0 && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-lime-900">
+                      Maliyet: {row.cost.toLocaleString('tr-TR')} TL
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Sulama, Toprak İşleme ve Toprak Analizi Özetleri */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {/* Sulama Özeti */}
+        <section
+          data-testid="irrigation-summary-panel"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Droplets className="h-4 w-4 text-sky-600" />
+            Sulama ({irrigationEntries.length})
+          </h3>
+
+          {irrigationEntries.length === 0 ? (
+            <p className="mt-3 text-xs text-stone-500">
+              Seçilen tarih aralığında sulama kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {irrigationEntries.map((row) => (
+                <div
+                  key={row.id}
+                  className="rounded-xl border border-sky-100 bg-sky-50/40 p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-bold text-stone-900">
+                      {row.fieldName}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-stone-500">
+                      {new Date(row.date).toLocaleDateString('tr-TR')}
+                    </span>
+                  </div>
+                  {row.notes && (
+                    <p className="mt-1 text-[11px] text-stone-600">{row.notes}</p>
+                  )}
+                  {row.cost !== undefined && row.cost > 0 && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-sky-900">
+                      {row.cost.toLocaleString('tr-TR')} TL
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Toprak İşleme Özeti */}
+        <section
+          data-testid="tillage-summary-panel"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Tractor className="h-4 w-4 text-stone-700" />
+            Toprak İşleme ({tillageEntries.length})
+          </h3>
+
+          {tillageEntries.length === 0 ? (
+            <p className="mt-3 text-xs text-stone-500">
+              Seçilen tarih aralığında toprak işleme kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {tillageEntries.map((row) => (
+                <div
+                  key={row.id}
+                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-bold text-stone-900">
+                      {row.fieldName}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-stone-500">
+                      {new Date(row.date).toLocaleDateString('tr-TR')}
+                    </span>
+                  </div>
+                  {row.notes && (
+                    <p className="mt-1 text-[11px] text-stone-600">{row.notes}</p>
+                  )}
+                  {row.cost !== undefined && row.cost > 0 && (
+                    <p className="mt-0.5 text-[11px] font-semibold text-stone-700">
+                      {row.cost.toLocaleString('tr-TR')} TL
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Toprak Analizi Özeti */}
+        <section
+          data-testid="soil-summary-panel"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+        >
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <FlaskConical className="h-4 w-4 text-violet-700" />
+            Toprak Analizleri ({soilAnalysisEntries.length})
+          </h3>
+
+          {soilAnalysisEntries.length === 0 ? (
+            <p className="mt-3 text-xs text-stone-500">
+              Seçilen tarih aralığında toprak analizi kaydı bulunmuyor.
+            </p>
+          ) : (
+            <div className="mt-3 space-y-2">
+              {soilAnalysisEntries.map((row) => (
+                <div
+                  key={row.id}
+                  className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-2.5 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-bold text-stone-900">
+                      {row.fieldName}
+                    </span>
+                    <span className="shrink-0 text-[11px] text-stone-500">
+                      {new Date(row.date).toLocaleDateString('tr-TR')}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] text-stone-700">{row.summary}</p>
+                </div>
+              ))}
             </div>
           )}
         </section>

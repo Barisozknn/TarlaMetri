@@ -160,17 +160,9 @@ describe('TarlaMetri — Aşama 1–9 İskelet, Harita, Sidebar, GeoJSON ve Dexi
     expect(mobileSidebar).toHaveAttribute('aria-hidden', 'true');
   });
 
-  it('üst arama alanı çalışır ve temizlenebilir', () => {
+  it('üst çubukta arama kutusu olmadan sade başlık gösterir', () => {
     render(<App />);
-    const searchInput = screen.getByRole('searchbox', {
-      name: 'Tarla, ürün veya işlem ara',
-    });
-    fireEvent.change(searchInput, { target: { value: 'Buğday' } });
-    expect(searchInput).toHaveValue('Buğday');
-
-    const clearBtn = screen.getByRole('button', { name: 'Aramayı temizle' });
-    fireEvent.click(clearBtn);
-    expect(searchInput).toHaveValue('');
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   });
 
   it('GeoJSON yükleme sihirbazı ile örnek parsel ekleyip Dexie üzerinden Tarlalarım sekmesinde listeler', async () => {

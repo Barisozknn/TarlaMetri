@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
+  ActivityType,
   CropSeason,
   Field,
   FieldActivity,
@@ -10,7 +11,10 @@ import type {
 import { getCropColor, getDefaultSeasonLabel } from '../constants/crops';
 import { mapActivityTypeToExpenseCategory } from '../constants/finance';
 import {
+  calculateAmountPerDekar,
+  calculateHarvestRevenue,
   calculateHarvestYield,
+  calculateTotalFromPerDekar,
   distributeBulkApplication,
 } from '../utils/activityCalculations';
 import { distributeSharedFinancialAmount } from '../utils/profitCalculator';
@@ -21,6 +25,20 @@ export interface WeatherCacheEntry {
   payload: unknown;
 }
 
+export type SyncableCollectionName =
+  | 'fields'
+  | 'crop_seasons'
+  | 'field_activities'
+  | 'soil_analyses'
+  | 'financial_records';
+
+export interface SyncDeletionEntry {
+  key: string; // `${collectionName}:${docId}`
+  collectionName: SyncableCollectionName;
+  docId: string;
+  deletedAt: string;
+}
+
 export class TarlaMetriDatabase extends Dexie {
   fields!: EntityTable<Field, 'id'>;
   crop_seasons!: EntityTable<CropSeason, 'id'>;
@@ -28,6 +46,7 @@ export class TarlaMetriDatabase extends Dexie {
   soil_analyses!: EntityTable<SoilAnalysis, 'id'>;
   weather_cache!: EntityTable<WeatherCacheEntry, 'fieldId'>;
   financial_records!: EntityTable<FinancialRecord, 'id'>;
+  sync_deletions!: EntityTable<SyncDeletionEntry, 'key'>;
 
   constructor(dbName = 'TarlaMetriDB') {
     super(dbName);
@@ -46,10 +65,35 @@ export class TarlaMetriDatabase extends Dexie {
       weather_cache: 'fieldId, fetchedAt',
       financial_records: 'id, fieldId, seasonId, activityId, recordType, category, date',
     });
+    this.version(3).stores({
+      fields: 'id, customName, ownershipType, currentCrop, createdAt, updatedAt',
+      crop_seasons: 'id, fieldId, seasonLabel, cropName, status, plantingDate, harvestDate',
+      field_activities: 'id, fieldId, seasonId, activityType, date',
+      soil_analyses: 'id, fieldId, analysisDate',
+      weather_cache: 'fieldId, fetchedAt',
+      financial_records: 'id, fieldId, seasonId, activityId, recordType, category, date',
+      sync_deletions: 'key, collectionName, deletedAt',
+    });
   }
 }
 
 export const db = new TarlaMetriDatabase();
+
+async function queueSyncDeletions(
+  targetDb: TarlaMetriDatabase,
+  collectionName: SyncableCollectionName,
+  docIds: string[],
+  deletedAt = new Date().toISOString(),
+): Promise<void> {
+  if (docIds.length === 0) return;
+  const entries: SyncDeletionEntry[] = docIds.map((docId) => ({
+    key: `${collectionName}:${docId}`,
+    collectionName,
+    docId,
+    deletedAt,
+  }));
+  await targetDb.sync_deletions.bulkPut(entries);
+}
 
 const LEGACY_STORAGE_KEY = 'tarlametri_fields_v1';
 
@@ -111,6 +155,7 @@ export async function deleteFieldCascade(
   fieldId: string,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
+  const deletedAt = new Date().toISOString();
   await targetDb.transaction(
     'rw',
     [
@@ -120,14 +165,34 @@ export async function deleteFieldCascade(
       targetDb.soil_analyses,
       targetDb.weather_cache,
       targetDb.financial_records,
+      targetDb.sync_deletions,
     ],
     async () => {
+      const seasonIds = (
+        await targetDb.crop_seasons.where('fieldId').equals(fieldId).primaryKeys()
+      ) as string[];
+      const activityIds = (
+        await targetDb.field_activities.where('fieldId').equals(fieldId).primaryKeys()
+      ) as string[];
+      const soilIds = (
+        await targetDb.soil_analyses.where('fieldId').equals(fieldId).primaryKeys()
+      ) as string[];
+      const financeIds = (
+        await targetDb.financial_records.where('fieldId').equals(fieldId).primaryKeys()
+      ) as string[];
+
       await targetDb.fields.delete(fieldId);
       await targetDb.crop_seasons.where('fieldId').equals(fieldId).delete();
       await targetDb.field_activities.where('fieldId').equals(fieldId).delete();
       await targetDb.soil_analyses.where('fieldId').equals(fieldId).delete();
       await targetDb.weather_cache.delete(fieldId);
       await targetDb.financial_records.where('fieldId').equals(fieldId).delete();
+
+      await queueSyncDeletions(targetDb, 'fields', [fieldId], deletedAt);
+      await queueSyncDeletions(targetDb, 'crop_seasons', seasonIds, deletedAt);
+      await queueSyncDeletions(targetDb, 'field_activities', activityIds, deletedAt);
+      await queueSyncDeletions(targetDb, 'soil_analyses', soilIds, deletedAt);
+      await queueSyncDeletions(targetDb, 'financial_records', financeIds, deletedAt);
     },
   );
 }
@@ -241,15 +306,28 @@ export async function deleteCropSeason(
   seasonId: string,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
+  const deletedAt = new Date().toISOString();
   await targetDb.transaction(
     'rw',
-    [targetDb.fields, targetDb.crop_seasons, targetDb.field_activities],
+    [
+      targetDb.fields,
+      targetDb.crop_seasons,
+      targetDb.field_activities,
+      targetDb.sync_deletions,
+    ],
     async () => {
       const season = await targetDb.crop_seasons.get(seasonId);
       if (!season) return;
 
+      const activityIds = (
+        await targetDb.field_activities.where('seasonId').equals(seasonId).primaryKeys()
+      ) as string[];
+
       await targetDb.crop_seasons.delete(seasonId);
       await targetDb.field_activities.where('seasonId').equals(seasonId).delete();
+
+      await queueSyncDeletions(targetDb, 'crop_seasons', [seasonId], deletedAt);
+      await queueSyncDeletions(targetDb, 'field_activities', activityIds, deletedAt);
 
       // Silinen aktif sezonsa, tarlanın currentCrop değerini varsa son aktif sezona güncelle
       if (season.status === 'active') {
@@ -314,6 +392,7 @@ export async function recordFieldActivities(
       targetDb.crop_seasons,
       targetDb.field_activities,
       targetDb.financial_records,
+      targetDb.sync_deletions,
     ],
     async () => {
       const targetFields: Field[] = [];
@@ -430,6 +509,7 @@ export interface RecordHarvestInput {
   amount: number;
   unit: 'kg' | 'ton';
   moistureOrQuality?: string;
+  salePricePerKgTry?: number;
   cost?: number;
   notes?: string;
 }
@@ -437,6 +517,7 @@ export interface RecordHarvestInput {
 /**
  * Bir tarlanın hasat ve verim kaydını oluşturur; ilgili aktif sezonu otomatik
  * 'harvested' (Hasat Edildi) durumuna çekerek verim özetiyle arşivler.
+ * Kg satış fiyatı girildiyse otomatik gelir kaydı da oluşturur.
  */
 export async function recordHarvestActivity(
   input: RecordHarvestInput,
@@ -452,6 +533,7 @@ export async function recordHarvestActivity(
       targetDb.crop_seasons,
       targetDb.field_activities,
       targetDb.financial_records,
+      targetDb.sync_deletions,
     ],
     async () => {
       const field = await targetDb.fields.get(input.fieldId);
@@ -462,6 +544,13 @@ export async function recordHarvestActivity(
         input.unit,
         field.calculatedAreaDekar,
       );
+      const salePricePerKgTry =
+        input.salePricePerKgTry !== undefined &&
+        Number.isFinite(input.salePricePerKgTry) &&
+        input.salePricePerKgTry > 0
+          ? Math.round(input.salePricePerKgTry * 100) / 100
+          : undefined;
+      const totalRevenueTry = calculateHarvestRevenue(totalYieldKg, salePricePerKgTry);
 
       let season = await targetDb.crop_seasons
         .where('fieldId')
@@ -477,6 +566,8 @@ export async function recordHarvestActivity(
           totalYieldKg,
           yieldPerDekarKg,
           moistureOrQuality: input.moistureOrQuality?.trim() || season.moistureOrQuality,
+          salePricePerKgTry: salePricePerKgTry ?? season.salePricePerKgTry,
+          totalRevenueTry: totalRevenueTry ?? season.totalRevenueTry,
           updatedAt: now,
         };
       } else {
@@ -490,6 +581,8 @@ export async function recordHarvestActivity(
           totalYieldKg,
           yieldPerDekarKg,
           moistureOrQuality: input.moistureOrQuality?.trim() || undefined,
+          salePricePerKgTry,
+          totalRevenueTry,
           status: 'harvested',
           createdAt: now,
           updatedAt: now,
@@ -508,6 +601,8 @@ export async function recordHarvestActivity(
           totalYieldKg,
           yieldPerDekarKg,
           moistureOrQuality: input.moistureOrQuality?.trim() || undefined,
+          salePricePerKgTry,
+          totalRevenueTry,
         },
         cost: input.cost && input.cost > 0 ? input.cost : undefined,
         notes: input.notes?.trim() || undefined,
@@ -535,6 +630,27 @@ export async function recordHarvestActivity(
         });
       }
 
+      if (totalRevenueTry && totalRevenueTry > 0 && salePricePerKgTry) {
+        await targetDb.financial_records.put({
+          id: createUuid(),
+          fieldId: field.id,
+          seasonId: season.id,
+          activityId: activity.id,
+          recordType: 'income',
+          category: 'Ürün Satışı',
+          date: activity.date,
+          amountTry: totalRevenueTry,
+          quantity: totalYieldKg,
+          unit: 'kg',
+          unitPriceTry: salePricePerKgTry,
+          notes: activity.notes
+            ? `Hasat satışı (${season.cropName}): ${activity.notes}`
+            : `Hasat satışı (${season.cropName}) — Otomatik gelir`,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
       result = { activity, season };
     },
   );
@@ -542,16 +658,294 @@ export async function recordHarvestActivity(
   return result;
 }
 
+export interface UpdateActivityInput {
+  id: string;
+  fieldId: string;
+  activityType: ActivityType;
+  date: string;
+  cost?: number;
+  notes?: string;
+  fertilizer?: {
+    fertilizerType: string;
+    applicationStage?: string;
+    amount: number;
+    amountMode: 'total' | 'perDekar';
+    unit: 'kg' | 'litre' | 'ton';
+  };
+  pesticide?: {
+    productName: string;
+    category: string;
+    targetPest?: string;
+    dosagePerDekar?: string;
+    totalWaterLitre?: number;
+    phiDays?: number;
+  };
+  harvest?: {
+    amount: number;
+    unit: 'kg' | 'ton';
+    moistureOrQuality?: string;
+    salePricePerKgTry?: number;
+  };
+}
+
+/**
+ * Mevcut bir tarımsal işlem kaydını günceller; bağlı sezon verilerini (hasat/ekim)
+ * ve otomatik oluşturulmuş finans (gider/gelir) kayıtlarını senkronize eder.
+ */
+export async function updateFieldActivity(
+  input: UpdateActivityInput,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<FieldActivity | null> {
+  const now = new Date().toISOString();
+  let updatedActivity: FieldActivity | null = null;
+
+  await targetDb.transaction(
+    'rw',
+    [
+      targetDb.fields,
+      targetDb.crop_seasons,
+      targetDb.field_activities,
+      targetDb.financial_records,
+      targetDb.sync_deletions,
+    ],
+    async () => {
+      const existing = await targetDb.field_activities.get(input.id);
+      if (!existing) return;
+
+      const field = await targetDb.fields.get(input.fieldId);
+      if (!field) return;
+
+      let seasonId = existing.seasonId;
+      if (existing.fieldId !== field.id) {
+        const activeSeason = await targetDb.crop_seasons
+          .where('fieldId')
+          .equals(field.id)
+          .filter((s) => s.status === 'active')
+          .first();
+        seasonId = activeSeason?.id;
+      }
+
+      const validCost =
+        input.cost !== undefined && Number.isFinite(input.cost) && input.cost > 0
+          ? Math.round(input.cost * 100) / 100
+          : undefined;
+      const cleanNotes = input.notes?.trim() || undefined;
+
+      let fertilizerDetails = existing.fertilizerDetails;
+      let pesticideDetails = existing.pesticideDetails;
+      let harvestDetails = existing.harvestDetails;
+
+      if (input.activityType === 'fertilizer' && input.fertilizer) {
+        const totalAmount =
+          input.fertilizer.amountMode === 'perDekar'
+            ? calculateTotalFromPerDekar(
+                input.fertilizer.amount,
+                field.calculatedAreaDekar,
+              )
+            : Math.round(input.fertilizer.amount * 100) / 100;
+        const amountPerDekar =
+          input.fertilizer.amountMode === 'perDekar'
+            ? Math.round(input.fertilizer.amount * 100) / 100
+            : calculateAmountPerDekar(totalAmount, field.calculatedAreaDekar);
+
+        fertilizerDetails = {
+          fertilizerType: input.fertilizer.fertilizerType.trim(),
+          applicationStage: input.fertilizer.applicationStage,
+          totalAmount,
+          unit: input.fertilizer.unit,
+          amountPerDekar,
+        };
+        pesticideDetails = undefined;
+        harvestDetails = undefined;
+      } else if (input.activityType === 'pesticide' && input.pesticide) {
+        pesticideDetails = {
+          productName: input.pesticide.productName.trim(),
+          category: input.pesticide.category,
+          targetPest: input.pesticide.targetPest?.trim() || undefined,
+          dosagePerDekar: input.pesticide.dosagePerDekar?.trim() || undefined,
+          totalWaterLitre:
+            input.pesticide.totalWaterLitre && input.pesticide.totalWaterLitre > 0
+              ? Math.round(input.pesticide.totalWaterLitre * 10) / 10
+              : undefined,
+          phiDays:
+            input.pesticide.phiDays && input.pesticide.phiDays > 0
+              ? Math.ceil(input.pesticide.phiDays)
+              : undefined,
+        };
+        fertilizerDetails = undefined;
+        harvestDetails = undefined;
+      } else if (input.activityType === 'harvest' && input.harvest) {
+        const { totalYieldKg, yieldPerDekarKg } = calculateHarvestYield(
+          input.harvest.amount,
+          input.harvest.unit,
+          field.calculatedAreaDekar,
+        );
+        const salePricePerKgTry =
+          input.harvest.salePricePerKgTry !== undefined &&
+          Number.isFinite(input.harvest.salePricePerKgTry) &&
+          input.harvest.salePricePerKgTry > 0
+            ? Math.round(input.harvest.salePricePerKgTry * 100) / 100
+            : undefined;
+        const totalRevenueTry = calculateHarvestRevenue(totalYieldKg, salePricePerKgTry);
+
+        harvestDetails = {
+          totalYieldKg,
+          yieldPerDekarKg,
+          moistureOrQuality: input.harvest.moistureOrQuality?.trim() || undefined,
+          salePricePerKgTry,
+          totalRevenueTry,
+        };
+        fertilizerDetails = undefined;
+        pesticideDetails = undefined;
+
+        if (seasonId) {
+          const season = await targetDb.crop_seasons.get(seasonId);
+          if (season) {
+            await targetDb.crop_seasons.put({
+              ...season,
+              harvestDate: input.date,
+              totalYieldKg,
+              yieldPerDekarKg,
+              moistureOrQuality: input.harvest.moistureOrQuality?.trim() || undefined,
+              salePricePerKgTry,
+              totalRevenueTry,
+              updatedAt: now,
+            });
+          }
+        }
+      } else {
+        fertilizerDetails = undefined;
+        pesticideDetails = undefined;
+        harvestDetails = undefined;
+
+        if (input.activityType === 'planting' && seasonId) {
+          const season = await targetDb.crop_seasons.get(seasonId);
+          if (season && season.plantingDate !== input.date) {
+            await targetDb.crop_seasons.put({
+              ...season,
+              plantingDate: input.date,
+              updatedAt: now,
+            });
+          }
+        }
+      }
+
+      const next: FieldActivity = {
+        ...existing,
+        fieldId: field.id,
+        seasonId,
+        activityType: input.activityType,
+        date: input.date,
+        fertilizerDetails,
+        pesticideDetails,
+        harvestDetails,
+        cost: validCost,
+        notes: cleanNotes,
+        updatedAt: now,
+      };
+
+      await targetDb.field_activities.put(next);
+
+      // İşleme bağlı otomatik finans kayıtlarını (gider + hasat geliri) senkronize et
+      const linkedFin = await targetDb.financial_records
+        .where('activityId')
+        .equals(existing.id)
+        .toArray();
+      const existingExpense = linkedFin.find((r) => r.recordType === 'expense');
+      const existingIncome = linkedFin.find((r) => r.recordType === 'income');
+
+      if (validCost && validCost > 0) {
+        const autoDesc =
+          fertilizerDetails?.fertilizerType ||
+          pesticideDetails?.productName ||
+          cleanNotes;
+        const expenseNotes =
+          next.activityType === 'harvest'
+            ? cleanNotes
+              ? `Hasat maliyeti: ${cleanNotes}`
+              : 'Hasat / Biçerdöver maliyeti (Otomatik)'
+            : autoDesc
+              ? `${autoDesc} (İşlem kaydından otomatik)`
+              : 'İşlem kaydından otomatik maliyet';
+
+        await targetDb.financial_records.put({
+          id: existingExpense?.id ?? createUuid(),
+          fieldId: field.id,
+          seasonId,
+          activityId: next.id,
+          recordType: 'expense',
+          category: mapActivityTypeToExpenseCategory(next.activityType),
+          date: next.date,
+          amountTry: validCost,
+          notes: expenseNotes,
+          createdAt: existingExpense?.createdAt ?? now,
+          updatedAt: now,
+        });
+      } else if (existingExpense) {
+        await targetDb.financial_records.delete(existingExpense.id);
+        await queueSyncDeletions(targetDb, 'financial_records', [existingExpense.id], now);
+      }
+
+      const harvestRevenue = harvestDetails?.totalRevenueTry;
+      const harvestPrice = harvestDetails?.salePricePerKgTry;
+      if (
+        next.activityType === 'harvest' &&
+        harvestDetails &&
+        harvestRevenue &&
+        harvestRevenue > 0 &&
+        harvestPrice
+      ) {
+        const season = seasonId ? await targetDb.crop_seasons.get(seasonId) : undefined;
+        const cropLabel = season?.cropName || field.currentCrop || 'Ürün';
+        await targetDb.financial_records.put({
+          id: existingIncome?.id ?? createUuid(),
+          fieldId: field.id,
+          seasonId,
+          activityId: next.id,
+          recordType: 'income',
+          category: 'Ürün Satışı',
+          date: next.date,
+          amountTry: harvestRevenue,
+          quantity: harvestDetails.totalYieldKg,
+          unit: 'kg',
+          unitPriceTry: harvestPrice,
+          notes: cleanNotes
+            ? `Hasat satışı (${cropLabel}): ${cleanNotes}`
+            : `Hasat satışı (${cropLabel}) — Otomatik gelir`,
+          createdAt: existingIncome?.createdAt ?? now,
+          updatedAt: now,
+        });
+      } else if (existingIncome) {
+        await targetDb.financial_records.delete(existingIncome.id);
+        await queueSyncDeletions(targetDb, 'financial_records', [existingIncome.id], now);
+      }
+
+      updatedActivity = next;
+    },
+  );
+
+  return updatedActivity;
+}
+
 export async function deleteFieldActivity(
   activityId: string,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
+  const deletedAt = new Date().toISOString();
   await targetDb.transaction(
     'rw',
-    [targetDb.field_activities, targetDb.financial_records],
+    [targetDb.field_activities, targetDb.financial_records, targetDb.sync_deletions],
     async () => {
+      const linkedFinanceIds = (
+        await targetDb.financial_records
+          .where('activityId')
+          .equals(activityId)
+          .primaryKeys()
+      ) as string[];
       await targetDb.field_activities.delete(activityId);
       await targetDb.financial_records.where('activityId').equals(activityId).delete();
+      await queueSyncDeletions(targetDb, 'field_activities', [activityId], deletedAt);
+      await queueSyncDeletions(targetDb, 'financial_records', linkedFinanceIds, deletedAt);
     },
   );
 }
@@ -612,7 +1006,15 @@ export async function deleteSoilAnalysis(
   analysisId: string,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
-  await targetDb.soil_analyses.delete(analysisId);
+  const deletedAt = new Date().toISOString();
+  await targetDb.transaction(
+    'rw',
+    [targetDb.soil_analyses, targetDb.sync_deletions],
+    async () => {
+      await targetDb.soil_analyses.delete(analysisId);
+      await queueSyncDeletions(targetDb, 'soil_analyses', [analysisId], deletedAt);
+    },
+  );
 }
 
 export interface SaveFinancialRecordInput {
@@ -722,5 +1124,13 @@ export async function deleteFinancialRecord(
   id: string,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
-  await targetDb.financial_records.delete(id);
+  const deletedAt = new Date().toISOString();
+  await targetDb.transaction(
+    'rw',
+    [targetDb.financial_records, targetDb.sync_deletions],
+    async () => {
+      await targetDb.financial_records.delete(id);
+      await queueSyncDeletions(targetDb, 'financial_records', [id], deletedAt);
+    },
+  );
 }

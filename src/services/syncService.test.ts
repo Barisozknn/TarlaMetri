@@ -1,6 +1,12 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { User } from 'firebase/auth';
-import { TarlaMetriDatabase, addFields } from '../db/database';
+import {
+  TarlaMetriDatabase,
+  addFields,
+  deleteFieldActivity,
+  deleteFieldCascade,
+  recordFieldActivities,
+} from '../db/database';
 import type { Field } from '../types';
 import {
   deleteCloudAccount,
@@ -177,5 +183,73 @@ describe('syncService — Firebase Firestore Çevrimdışı Senkronizasyon & Hes
         vi.fn().mockRejectedValue(recentLoginError),
       ),
     ).rejects.toThrow(/çıkış yapıp tekrar giriş/i);
+  });
+
+  it('yerelde silinen tarla ve işlemleri eşitleme sırasında buluttan da siler ve geri indirmez', async () => {
+    const field = makeField('f-del-sync', 'Silinecek Tarla', '2026-05-01T10:00:00Z');
+    await addFields([field], testDb);
+    const createdActs = await recordFieldActivities(
+      {
+        fieldIds: [field.id],
+        activityType: 'fertilizer',
+        date: '2026-05-02',
+        cost: 5000,
+        fertilizer: {
+          fertilizerType: 'Üre (%46 N)',
+          amount: 20,
+          amountMode: 'perDekar',
+          unit: 'kg',
+        },
+      },
+      testDb,
+    );
+    const act = createdActs[0];
+    const linkedFinance = (await testDb.financial_records.toArray())[0];
+
+    // İşlemi yerelde sil -> hem işlem hem otomatik gider sync_deletions kuyruğuna girmeli
+    await deleteFieldActivity(act.id, testDb);
+
+    // Tarlayı da sil -> tarla da kuyruğa girmeli
+    await deleteFieldCascade(field.id, testDb);
+
+    const deleteDocsSpy = vi.fn().mockResolvedValue(undefined);
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn(async (_uid, colName) => {
+        if (colName === 'fields') {
+          return [{ id: field.id, data: fieldToFirestoreDoc(field) }];
+        }
+        if (colName === 'field_activities') {
+          return [{ id: act.id, data: { ...act } as unknown as Record<string, unknown> }];
+        }
+        if (colName === 'financial_records') {
+          return [
+            {
+              id: linkedFinance.id,
+              data: { ...linkedFinance } as unknown as Record<string, unknown>,
+            },
+          ];
+        }
+        return [];
+      }),
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteDocuments: deleteDocsSpy,
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const res = await syncWithFirebase('uid-del', mockAdapter, testDb);
+
+    expect(res.deletedCount).toBe(3);
+    expect(res.downloadedCount).toBe(0);
+    expect(deleteDocsSpy).toHaveBeenCalledWith('uid-del', 'fields', [field.id]);
+    expect(deleteDocsSpy).toHaveBeenCalledWith('uid-del', 'field_activities', [act.id]);
+    expect(deleteDocsSpy).toHaveBeenCalledWith('uid-del', 'financial_records', [
+      linkedFinance.id,
+    ]);
+
+    // Silinen kayıtlar yerelde geri gelmemiş ve silme kuyruğu temizlenmiş olmalı
+    expect(await testDb.fields.count()).toBe(0);
+    expect(await testDb.field_activities.count()).toBe(0);
+    expect(await testDb.financial_records.count()).toBe(0);
+    expect(await testDb.sync_deletions.count()).toBe(0);
   });
 });

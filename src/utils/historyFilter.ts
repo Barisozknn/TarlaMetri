@@ -40,6 +40,7 @@ export interface UnifiedTimelineEntry {
   title: string;
   summary: string;
   cost?: number;
+  revenue?: number;
   notes?: string;
   rawActivity?: FieldActivity;
   rawSoilAnalysis?: SoilAnalysis;
@@ -128,11 +129,15 @@ export function buildUnifiedTimeline(
         .join(' • ');
     } else if (act.harvestDetails) {
       title = `Hasat & Verim${cropName ? ` — ${cropName}` : ''}`;
-      summary = `Toplam: ${act.harvestDetails.totalYieldKg.toLocaleString('tr-TR')} kg • Dekara: ${act.harvestDetails.yieldPerDekarKg.toLocaleString('tr-TR')} kg/da${
-        act.harvestDetails.moistureOrQuality
-          ? ` • ${act.harvestDetails.moistureOrQuality}`
-          : ''
-      }`;
+      const harvestParts = [
+        `Toplam: ${act.harvestDetails.totalYieldKg.toLocaleString('tr-TR')} kg`,
+        `Dekara: ${act.harvestDetails.yieldPerDekarKg.toLocaleString('tr-TR')} kg/da`,
+        act.harvestDetails.salePricePerKgTry
+          ? `Satış: ${act.harvestDetails.salePricePerKgTry.toLocaleString('tr-TR')} TL/kg`
+          : null,
+        act.harvestDetails.moistureOrQuality || null,
+      ].filter(Boolean);
+      summary = harvestParts.join(' • ');
     } else if (act.activityType === 'planting') {
       title = `Ekim${cropName ? ` — ${cropName}` : ''}`;
     }
@@ -149,6 +154,7 @@ export function buildUnifiedTimeline(
       title,
       summary,
       cost: act.cost,
+      revenue: act.harvestDetails?.totalRevenueTry,
       notes: act.notes,
       rawActivity: act,
     });
@@ -270,6 +276,35 @@ export interface CropRotationSummary {
   }[];
 }
 
+export interface ActivityTypeBreakdownRow {
+  entryType: TimelineEntryType;
+  label: string;
+  count: number;
+  totalCostTry: number;
+}
+
+export interface PesticideSummaryRow {
+  productName: string;
+  category: string;
+  applicationCount: number;
+  totalCostTry: number;
+  latestDate: string;
+  targetPests: string[];
+  fieldNames: string[];
+}
+
+export interface SimpleActivityReportRow {
+  id: string;
+  entryType: TimelineEntryType;
+  date: string;
+  fieldName: string;
+  cropName?: string;
+  title: string;
+  summary: string;
+  cost?: number;
+  notes?: string;
+}
+
 export interface ReportAnalyticsSummary {
   totalRecords: number;
   totalCostTry: number;
@@ -278,6 +313,17 @@ export interface ReportAnalyticsSummary {
   fertilizerSummary: FertilizerSummaryRow[];
   yieldComparisons: YieldComparisonRow[];
   rotations: CropRotationSummary[];
+  typeBreakdown?: ActivityTypeBreakdownRow[];
+  pesticideSummary?: PesticideSummaryRow[];
+  plantingEntries?: SimpleActivityReportRow[];
+  irrigationEntries?: SimpleActivityReportRow[];
+  tillageEntries?: SimpleActivityReportRow[];
+  soilAnalysisEntries?: SimpleActivityReportRow[];
+}
+
+function getTimelineTypeLabel(entryType: TimelineEntryType): string {
+  if (entryType === 'soil_analysis') return 'Toprak Analizi';
+  return ACTIVITY_TYPE_META[entryType].label;
 }
 
 export function computeReportAnalytics(
@@ -287,13 +333,44 @@ export function computeReportAnalytics(
   criteria: HistoryFilterCriteria,
 ): ReportAnalyticsSummary {
   const fertMap = new Map<string, FertilizerSummaryRow>();
+  const pestMap = new Map<
+    string,
+    {
+      productName: string;
+      category: string;
+      applicationCount: number;
+      totalCostTry: number;
+      latestDate: string;
+      targetPests: Set<string>;
+      fieldNames: Set<string>;
+    }
+  >();
+  const typeMap = new Map<TimelineEntryType, ActivityTypeBreakdownRow>();
   const yieldComparisons: YieldComparisonRow[] = [];
+  const plantingEntries: SimpleActivityReportRow[] = [];
+  const irrigationEntries: SimpleActivityReportRow[] = [];
+  const tillageEntries: SimpleActivityReportRow[] = [];
+  const soilAnalysisEntries: SimpleActivityReportRow[] = [];
   let totalCostTry = 0;
   let totalHarvestKg = 0;
 
   for (const entry of filteredEntries) {
-    if (entry.cost && entry.cost > 0) {
-      totalCostTry += entry.cost;
+    const entryCost = entry.cost && entry.cost > 0 ? entry.cost : 0;
+    if (entryCost > 0) {
+      totalCostTry += entryCost;
+    }
+
+    const typeRow = typeMap.get(entry.entryType);
+    if (typeRow) {
+      typeRow.count += 1;
+      typeRow.totalCostTry = Math.round((typeRow.totalCostTry + entryCost) * 100) / 100;
+    } else {
+      typeMap.set(entry.entryType, {
+        entryType: entry.entryType,
+        label: getTimelineTypeLabel(entry.entryType),
+        count: 1,
+        totalCostTry: Math.round(entryCost * 100) / 100,
+      });
     }
 
     const fert = entry.rawActivity?.fertilizerDetails;
@@ -314,6 +391,29 @@ export function computeReportAnalytics(
       }
     }
 
+    const pest = entry.rawActivity?.pesticideDetails;
+    if (pest) {
+      const mapKey = `${pest.productName.toLocaleLowerCase('tr-TR')}__${pest.category}`;
+      const existing = pestMap.get(mapKey);
+      if (existing) {
+        existing.applicationCount += 1;
+        existing.totalCostTry = Math.round((existing.totalCostTry + entryCost) * 100) / 100;
+        if (entry.date > existing.latestDate) existing.latestDate = entry.date;
+        if (pest.targetPest) existing.targetPests.add(pest.targetPest);
+        existing.fieldNames.add(entry.fieldName);
+      } else {
+        pestMap.set(mapKey, {
+          productName: pest.productName,
+          category: pest.category,
+          applicationCount: 1,
+          totalCostTry: Math.round(entryCost * 100) / 100,
+          latestDate: entry.date,
+          targetPests: new Set(pest.targetPest ? [pest.targetPest] : []),
+          fieldNames: new Set([entry.fieldName]),
+        });
+      }
+    }
+
     const harvest = entry.rawActivity?.harvestDetails;
     if (harvest) {
       totalHarvestKg += harvest.totalYieldKg;
@@ -326,6 +426,28 @@ export function computeReportAnalytics(
         yieldPerDekarKg: harvest.yieldPerDekarKg,
         areaDekar: entry.fieldAreaDekar,
       });
+    }
+
+    const simpleRow: SimpleActivityReportRow = {
+      id: entry.id,
+      entryType: entry.entryType,
+      date: entry.date,
+      fieldName: entry.fieldName,
+      cropName: entry.cropName,
+      title: entry.title,
+      summary: entry.summary,
+      cost: entry.cost,
+      notes: entry.notes,
+    };
+
+    if (entry.entryType === 'planting') {
+      plantingEntries.push(simpleRow);
+    } else if (entry.entryType === 'irrigation') {
+      irrigationEntries.push(simpleRow);
+    } else if (entry.entryType === 'tillage') {
+      tillageEntries.push(simpleRow);
+    } else if (entry.entryType === 'soil_analysis') {
+      soilAnalysisEntries.push(simpleRow);
     }
   }
 
@@ -366,6 +488,22 @@ export function computeReportAnalytics(
     })
     .filter((r) => r.steps.length > 0);
 
+  const pesticideSummary: PesticideSummaryRow[] = Array.from(pestMap.values())
+    .map((row) => ({
+      productName: row.productName,
+      category: row.category,
+      applicationCount: row.applicationCount,
+      totalCostTry: row.totalCostTry,
+      latestDate: row.latestDate,
+      targetPests: Array.from(row.targetPests),
+      fieldNames: Array.from(row.fieldNames),
+    }))
+    .sort((a, b) => b.applicationCount - a.applicationCount || b.latestDate.localeCompare(a.latestDate));
+
+  const typeBreakdown = Array.from(typeMap.values()).sort(
+    (a, b) => b.count - a.count || b.totalCostTry - a.totalCostTry,
+  );
+
   return {
     totalRecords: filteredEntries.length,
     totalCostTry: Math.round(totalCostTry * 100) / 100,
@@ -376,5 +514,11 @@ export function computeReportAnalytics(
     ),
     yieldComparisons,
     rotations,
+    typeBreakdown,
+    pesticideSummary,
+    plantingEntries,
+    irrigationEntries,
+    tillageEntries,
+    soilAnalysisEntries,
   };
 }

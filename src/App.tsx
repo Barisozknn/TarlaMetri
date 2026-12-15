@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
@@ -32,12 +32,14 @@ import {
   recordHarvestActivity,
   saveSoilAnalysis,
   startNewCropSeason,
+  updateFieldActivity,
   updateFieldRecord,
   type RecordActivityInput,
   type RecordHarvestInput,
   type SaveFinancialRecordInput,
   type SaveSoilAnalysisInput,
   type StartCropSeasonInput,
+  type UpdateActivityInput,
 } from './db/database';
 import {
   getFirebaseServices,
@@ -49,7 +51,7 @@ import {
   syncWithFirebase,
   type SyncState,
 } from './services/syncService';
-import type { Field, FinancialRecordType, TabId } from './types';
+import type { Field, FieldActivity, FinancialRecordType, TabId } from './types';
 import type { PolygonGeometry } from './types/geojson';
 import { calculateAreaDekar, calculateCenter } from './utils/geoCalculations';
 import type { ParsedParcel } from './utils/tkgmParser';
@@ -63,7 +65,6 @@ function createSplitId(): string {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('map');
-  const [searchQuery, setSearchQuery] = useState('');
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [startDrawSignal, setStartDrawSignal] = useState(0);
@@ -72,9 +73,11 @@ export function App() {
   const [manualDrawDraft, setManualDrawDraft] = useState<ParsedParcel[] | undefined>(
     undefined,
   );
+  const [seasonModalOpen, setSeasonModalOpen] = useState(false);
   const [seasonModalField, setSeasonModalField] = useState<Field | null>(null);
 
   const [activityModalOpen, setActivityModalOpen] = useState(false);
+  const [editingActivity, setEditingActivity] = useState<FieldActivity | null>(null);
   const [activityDefaultKind, setActivityDefaultKind] =
     useState<FormActivityKind>('fertilizer');
   const [activityDefaultFieldId, setActivityDefaultFieldId] = useState<string | null>(
@@ -95,6 +98,12 @@ export function App() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  const firebaseUserRef = useRef<User | null>(null);
+  firebaseUserRef.current = firebaseUser;
+  const syncInFlightRef = useRef(false);
+  const syncQueuedRef = useRef(false);
+  const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const firebaseConfigured = isFirebaseConfigured();
 
   // İlk açılışta eski localStorage kayıtları varsa IndexedDB'ye aktar
@@ -102,31 +111,60 @@ export function App() {
     void migrateLegacyLocalStorageFields();
   }, []);
 
-  const runCloudSync = useCallback(
-    async (uid?: string) => {
-      const services = getFirebaseServices();
-      const targetUserId = uid ?? firebaseUser?.uid;
-      if (!services || !targetUserId) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        setSyncState('offline');
-        return;
-      }
+  const clearAutoSyncTimer = useCallback(() => {
+    if (autoSyncTimerRef.current !== null) {
+      clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
+  }, []);
 
-      setSyncState('syncing');
-      setSyncError(null);
-      try {
-        const result = await syncWithFirebase(targetUserId, services.firestore);
-        setSyncState('synced');
-        setLastSyncedAt(result.syncedAt);
-      } catch (err) {
-        setSyncState('error');
-        setSyncError(
-          err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız oldu.',
-        );
+  const runCloudSync = useCallback(async (uid?: string) => {
+    const services = getFirebaseServices();
+    const targetUserId = uid ?? firebaseUserRef.current?.uid;
+    if (!services || !targetUserId) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState('offline');
+      return;
+    }
+
+    if (syncInFlightRef.current) {
+      syncQueuedRef.current = true;
+      return;
+    }
+
+    syncInFlightRef.current = true;
+    setSyncState('syncing');
+    setSyncError(null);
+    try {
+      const result = await syncWithFirebase(targetUserId, services.firestore);
+      setSyncState('synced');
+      setLastSyncedAt(result.syncedAt);
+    } catch (err) {
+      setSyncState('error');
+      setSyncError(
+        err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız oldu.',
+      );
+    } finally {
+      syncInFlightRef.current = false;
+      if (syncQueuedRef.current) {
+        syncQueuedRef.current = false;
+        void runCloudSync();
       }
-    },
-    [firebaseUser?.uid],
-  );
+    }
+  }, []);
+
+  const scheduleAutoSync = useCallback(() => {
+    if (!firebaseUserRef.current?.uid) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      setSyncState('offline');
+      return;
+    }
+    clearAutoSyncTimer();
+    autoSyncTimerRef.current = setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      void runCloudSync();
+    }, 1200);
+  }, [clearAutoSyncTimer, runCloudSync]);
 
   // Firebase Auth oturum dinleyicisi & yeniden çevrimiçi olunca otomatik senkronizasyon
   useEffect(() => {
@@ -136,9 +174,12 @@ export function App() {
     const unsubscribe = onAuthStateChanged(services.auth, (user) => {
       if (user) {
         setFirebaseUser(user);
+        firebaseUserRef.current = user;
         void runCloudSync(user.uid);
       } else {
+        clearAutoSyncTimer();
         setFirebaseUser(null);
+        firebaseUserRef.current = null;
         setSyncState('idle');
         setLastSyncedAt(null);
       }
@@ -150,10 +191,11 @@ export function App() {
     window.addEventListener('online', handleOnline);
 
     return () => {
+      clearAutoSyncTimer();
       unsubscribe();
       window.removeEventListener('online', handleOnline);
     };
-  }, [runCloudSync]);
+  }, [clearAutoSyncTimer, runCloudSync]);
 
   const fields =
     useLiveQuery(() => db.fields.orderBy('createdAt').reverse().toArray(), []) ?? [];
@@ -183,22 +225,34 @@ export function App() {
     setImportModalOpen(true);
   }, []);
 
-  const handleSaveFields = useCallback(async (newFields: Field[]) => {
-    if (newFields.length === 0) return;
-    setActiveTab('map');
-    setSelectedFieldId(newFields[0].id);
-    await addFields(newFields);
-    setFocusNonce((n) => n + 1);
-  }, []);
+  const handleSaveFields = useCallback(
+    async (newFields: Field[]) => {
+      if (newFields.length === 0) return;
+      setActiveTab('map');
+      setSelectedFieldId(newFields[0].id);
+      await addFields(newFields);
+      setFocusNonce((n) => n + 1);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
-  const handleUpdateField = useCallback(async (updated: Field) => {
-    await updateFieldRecord(updated);
-  }, []);
+  const handleUpdateField = useCallback(
+    async (updated: Field) => {
+      await updateFieldRecord(updated);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
-  const handleDeleteField = useCallback(async (fieldId: string) => {
-    await deleteFieldCascade(fieldId);
-    setSelectedFieldId((prev) => (prev === fieldId ? null : prev));
-  }, []);
+  const handleDeleteField = useCallback(
+    async (fieldId: string) => {
+      await deleteFieldCascade(fieldId);
+      setSelectedFieldId((prev) => (prev === fieldId ? null : prev));
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
   const handleSplitField = useCallback(
     async (
@@ -232,8 +286,9 @@ export function App() {
       await deleteFieldCascade(originalField.id);
       setSelectedFieldId(fieldA.id);
       setFocusNonce((n) => n + 1);
+      scheduleAutoSync();
     },
-    [],
+    [scheduleAutoSync],
   );
 
   const handleFinishManualDraw = useCallback((parcel: ParsedParcel) => {
@@ -254,14 +309,25 @@ export function App() {
 
   const handleOpenSeasonModal = useCallback((field: Field) => {
     setSeasonModalField(field);
+    setSeasonModalOpen(true);
   }, []);
 
-  const handleCreateSeason = useCallback(async (input: StartCropSeasonInput) => {
-    await startNewCropSeason(input);
+  const handleOpenNewPlantingFromTimeline = useCallback(() => {
+    setSeasonModalField(null);
+    setSeasonModalOpen(true);
   }, []);
+
+  const handleCreateSeason = useCallback(
+    async (input: StartCropSeasonInput) => {
+      await startNewCropSeason(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
   const handleOpenActivityModal = useCallback(
     (kind: FormActivityKind = 'fertilizer', fieldId?: string, note = '') => {
+      setEditingActivity(null);
       setActivityDefaultKind(kind);
       setActivityDefaultFieldId(fieldId ?? null);
       setActivityDefaultNote(note);
@@ -270,7 +336,13 @@ export function App() {
     [],
   );
 
+  const handleEditActivity = useCallback((activity: FieldActivity) => {
+    setEditingActivity(activity);
+    setActivityModalOpen(true);
+  }, []);
+
   const handleQuickActionForField = useCallback((field: Field) => {
+    setEditingActivity(null);
     setActivityDefaultKind('fertilizer');
     setActivityDefaultFieldId(field.id);
     setActivityDefaultNote('');
@@ -284,17 +356,37 @@ export function App() {
     [handleOpenActivityModal],
   );
 
-  const handleSaveActivity = useCallback(async (input: RecordActivityInput) => {
-    await recordFieldActivities(input);
-  }, []);
+  const handleSaveActivity = useCallback(
+    async (input: RecordActivityInput) => {
+      await recordFieldActivities(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
-  const handleSaveHarvest = useCallback(async (input: RecordHarvestInput) => {
-    await recordHarvestActivity(input);
-  }, []);
+  const handleSaveHarvest = useCallback(
+    async (input: RecordHarvestInput) => {
+      await recordHarvestActivity(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
-  const handleDeleteActivity = useCallback(async (activityId: string) => {
-    await deleteFieldActivity(activityId);
-  }, []);
+  const handleUpdateActivity = useCallback(
+    async (input: UpdateActivityInput) => {
+      await updateFieldActivity(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleDeleteActivity = useCallback(
+    async (activityId: string) => {
+      await deleteFieldActivity(activityId);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
   const handleOpenSoilForm = useCallback((fieldId?: string) => {
     setSoilDefaultFieldId(fieldId ?? null);
@@ -304,13 +396,18 @@ export function App() {
   const handleSaveSoilAnalysis = useCallback(
     async (input: SaveSoilAnalysisInput) => {
       await saveSoilAnalysis(input);
+      scheduleAutoSync();
     },
-    [],
+    [scheduleAutoSync],
   );
 
-  const handleDeleteSoilAnalysis = useCallback(async (id: string) => {
-    await deleteSoilAnalysis(id);
-  }, []);
+  const handleDeleteSoilAnalysis = useCallback(
+    async (id: string) => {
+      await deleteSoilAnalysis(id);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
   const handleOpenFinanceModal = useCallback(
     (type: FinancialRecordType = 'expense', fieldId?: string) => {
@@ -321,37 +418,50 @@ export function App() {
     [],
   );
 
-  const handleSaveFinance = useCallback(async (input: SaveFinancialRecordInput) => {
-    await recordFinancialEntries(input);
-  }, []);
+  const handleSaveFinance = useCallback(
+    async (input: SaveFinancialRecordInput) => {
+      await recordFinancialEntries(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
-  const handleDeleteFinance = useCallback(async (id: string) => {
-    await deleteFinancialRecord(id);
-  }, []);
+  const handleDeleteFinance = useCallback(
+    async (id: string) => {
+      await deleteFinancialRecord(id);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
 
   const handleSignOut = useCallback(async () => {
     const services = getFirebaseServices();
     if (!services) return;
+    clearAutoSyncTimer();
     await signOut(services.auth);
     setFirebaseUser(null);
+    firebaseUserRef.current = null;
     setSyncState('idle');
-  }, []);
+  }, [clearAutoSyncTimer]);
 
   const handleDeleteAccountData = useCallback(async () => {
     const services = getFirebaseServices();
     if (!services || !firebaseUser) return;
+    clearAutoSyncTimer();
     await deleteCloudAccountData(firebaseUser.uid, services.firestore);
     setLastSyncedAt(new Date().toISOString());
-  }, [firebaseUser]);
+  }, [clearAutoSyncTimer, firebaseUser]);
 
   const handleDeleteAccount = useCallback(async () => {
     const services = getFirebaseServices();
     if (!services || !firebaseUser) return;
+    clearAutoSyncTimer();
     await deleteCloudAccount(firebaseUser, services.firestore);
     setFirebaseUser(null);
+    firebaseUserRef.current = null;
     setSyncState('idle');
     setLastSyncedAt(null);
-  }, [firebaseUser]);
+  }, [clearAutoSyncTimer, firebaseUser]);
 
   const activeSeasonForModal = seasonModalField
     ? seasons.find(
@@ -364,8 +474,6 @@ export function App() {
       <AppShell
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
         syncState={syncState}
         userEmail={firebaseUser?.email ?? null}
       >
@@ -391,7 +499,6 @@ export function App() {
             fields={fields}
             seasons={seasons}
             activities={activities}
-            searchQuery={searchQuery}
             onOpenImport={handleOpenImport}
             onStartDrawOnMap={handleStartDrawFromList}
             onViewOnMap={handleViewOnMap}
@@ -404,8 +511,9 @@ export function App() {
             seasons={seasons}
             activities={activities}
             soilAnalyses={soilAnalyses}
-            searchQuery={searchQuery}
             onOpenNewActivity={handleOpenActivityModal}
+            onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
+            onEditActivity={handleEditActivity}
             onDeleteActivity={(id) => void handleDeleteActivity(id)}
             onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
           />
@@ -413,7 +521,6 @@ export function App() {
           <SoilAnalysisView
             fields={fields}
             analyses={soilAnalyses}
-            searchQuery={searchQuery}
             onOpenAddForm={handleOpenSoilForm}
             onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
           />
@@ -427,7 +534,6 @@ export function App() {
             fields={fields}
             seasons={seasons}
             records={financialRecords}
-            searchQuery={searchQuery}
             onOpenNewRecord={handleOpenFinanceModal}
             onDeleteRecord={(id) => void handleDeleteFinance(id)}
           />
@@ -437,7 +543,6 @@ export function App() {
             seasons={seasons}
             activities={activities}
             soilAnalyses={soilAnalyses}
-            searchQuery={searchQuery}
           />
         ) : (
           <BackupManager
@@ -455,6 +560,7 @@ export function App() {
             syncError={syncError}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSyncNow={() => void runCloudSync()}
+            onDataRestored={scheduleAutoSync}
             onSignOut={handleSignOut}
             onDeleteAccountData={handleDeleteAccountData}
             onDeleteAccount={handleDeleteAccount}
@@ -478,10 +584,15 @@ export function App() {
       />
 
       <CropSeasonModal
-        open={Boolean(seasonModalField)}
+        open={seasonModalOpen}
         field={seasonModalField}
+        fields={fields}
+        seasons={seasons}
         activeSeason={activeSeasonForModal}
-        onClose={() => setSeasonModalField(null)}
+        onClose={() => {
+          setSeasonModalOpen(false);
+          setSeasonModalField(null);
+        }}
         onSubmit={handleCreateSeason}
       />
 
@@ -491,9 +602,14 @@ export function App() {
         defaultFieldId={activityDefaultFieldId}
         defaultType={activityDefaultKind}
         defaultNote={activityDefaultNote}
-        onClose={() => setActivityModalOpen(false)}
+        editingActivity={editingActivity}
+        onClose={() => {
+          setActivityModalOpen(false);
+          setEditingActivity(null);
+        }}
         onSaveActivity={handleSaveActivity}
         onSaveHarvest={handleSaveHarvest}
+        onUpdateActivity={handleUpdateActivity}
       />
 
       <SoilAnalysisForm

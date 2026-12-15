@@ -46,9 +46,10 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
     expect(
       screen.getByRole('button', { name: /Yedek Dosyası Seç/i }),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('pwa-install-card')).toHaveTextContent(
-      /Telefona Uygulama Olarak Kur/i,
-    );
+    expect(screen.queryByText(/IndexedDB/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Firebase Bulut Veritabanı/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Telefona Uygulama Olarak Kur/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ücretsiz HTTPS Yayınlama/i)).not.toBeInTheDocument();
 
     // Tüm Verileri Sil çift onay akışı
     fireEvent.click(screen.getByRole('button', { name: 'Tüm Verileri Sil' }));

@@ -28,6 +28,8 @@ export const CROP_OPTIONS: CropOption[] = [
   { id: 'misir', name: 'Mısır', category: 'Tahıllar', color: '#f59e0b', emoji: '🌽' },
   { id: 'celtik', name: 'Çeltik', category: 'Tahıllar', color: '#84cc16', emoji: '🌾' },
   { id: 'yulaf', name: 'Yulaf', category: 'Tahıllar', color: '#d97706', emoji: '🌾' },
+  { id: 'tritikale', name: 'Tritikale', category: 'Tahıllar', color: '#b45309', emoji: '🌾' },
+  { id: 'cavdar', name: 'Çavdar', category: 'Tahıllar', color: '#854d0e', emoji: '🌾' },
 
   // Endüstri & Yağlı Tohum
   {

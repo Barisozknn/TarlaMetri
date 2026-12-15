@@ -46,6 +46,7 @@ export function buildHistoryCsv(entries: UnifiedTimelineEntry[]): string {
     'Başlık',
     'Detay',
     'Maliyet (TL)',
+    'Gelir (TL)',
     'Not',
   ];
 
@@ -60,6 +61,7 @@ export function buildHistoryCsv(entries: UnifiedTimelineEntry[]): string {
       e.title,
       e.summary,
       e.cost !== undefined ? e.cost.toLocaleString('tr-TR') : '',
+      e.revenue !== undefined ? e.revenue.toLocaleString('tr-TR') : '',
       e.notes ?? '',
     ]
       .map(escapeCsvCell)

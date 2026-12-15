@@ -18,7 +18,7 @@ interface FieldListProps {
   fields: Field[];
   seasons?: CropSeason[];
   activities?: FieldActivity[];
-  searchQuery: string;
+  searchQuery?: string;
   onOpenImport: () => void;
   onStartDrawOnMap: () => void;
   onViewOnMap: (field: Field) => void;
@@ -30,7 +30,7 @@ export function FieldList({
   fields,
   seasons = [],
   activities = [],
-  searchQuery,
+  searchQuery = '',
   onOpenImport,
   onStartDrawOnMap,
   onViewOnMap,

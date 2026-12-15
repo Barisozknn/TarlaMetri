@@ -100,4 +100,87 @@ describe('ReportsDashboard — İstatistik, Verim Karşılaştırması ve Filtre
     expect(screen.getByTestId('kpi-total-records')).toHaveTextContent('1');
     expect(screen.getByTestId('kpi-total-harvest')).toHaveTextContent('0');
   });
+
+  it('ilaçlama, ekim, sulama, toprak işleme ve toprak analizi özet panellerini gösterir', () => {
+    const extendedActivities: FieldActivity[] = [
+      ...activities,
+      {
+        id: 'a-plant',
+        fieldId: 'f1',
+        seasonId: 's1',
+        activityType: 'planting',
+        date: '2025-10-15',
+        notes: 'Buğday ekimi (2025-2026 Sezonu) • 22 kg/da tohum',
+        createdAt: '2025-10-15T00:00:00Z',
+        updatedAt: '2025-10-15T00:00:00Z',
+      },
+      {
+        id: 'a-pest',
+        fieldId: 'f1',
+        seasonId: 's1',
+        activityType: 'pesticide',
+        date: '2026-04-05',
+        cost: 3200,
+        pesticideDetails: {
+          productName: 'Mustang',
+          category: 'Herbisit (Yabancı Ot İlacı)',
+          targetPest: 'Geniş yapraklı otlar',
+        },
+        createdAt: '2026-04-05T00:00:00Z',
+        updatedAt: '2026-04-05T00:00:00Z',
+      },
+      {
+        id: 'a-irr',
+        fieldId: 'f1',
+        seasonId: 's1',
+        activityType: 'irrigation',
+        date: '2026-05-10',
+        cost: 2500,
+        notes: 'Yağmurlama 6 saat',
+        createdAt: '2026-05-10T00:00:00Z',
+        updatedAt: '2026-05-10T00:00:00Z',
+      },
+      {
+        id: 'a-till',
+        fieldId: 'f1',
+        seasonId: 's1',
+        activityType: 'tillage',
+        date: '2025-09-20',
+        cost: 4100,
+        notes: 'Pulluk ile derin sürüm',
+        createdAt: '2025-09-20T00:00:00Z',
+        updatedAt: '2025-09-20T00:00:00Z',
+      },
+    ];
+
+    const extendedSoil: SoilAnalysis[] = [
+      {
+        id: 'soil-1',
+        fieldId: 'f1',
+        analysisDate: '2025-09-01',
+        labName: 'Konya Ziraat Lab',
+        ph: 7.4,
+        organicMatterPercent: 1.9,
+        createdAt: '2025-09-01T00:00:00Z',
+        updatedAt: '2025-09-01T00:00:00Z',
+      },
+    ];
+
+    render(
+      <ReportsDashboard
+        fields={fields}
+        seasons={seasons}
+        activities={extendedActivities}
+        soilAnalyses={extendedSoil}
+        searchQuery=""
+      />,
+    );
+
+    expect(screen.getByTestId('activity-type-breakdown-panel')).toHaveTextContent('İlaçlama');
+    expect(screen.getByTestId('pesticide-summary-panel')).toHaveTextContent('Mustang');
+    expect(screen.getByTestId('planting-summary-panel')).toHaveTextContent('Buğday ekimi');
+    expect(screen.getByTestId('irrigation-summary-panel')).toHaveTextContent('Yağmurlama 6 saat');
+    expect(screen.getByTestId('tillage-summary-panel')).toHaveTextContent('Pulluk ile derin sürüm');
+    expect(screen.getByTestId('soil-summary-panel')).toHaveTextContent('pH: 7.4');
+  });
 });

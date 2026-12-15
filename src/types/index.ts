@@ -52,6 +52,8 @@ export interface CropSeason {
   totalYieldKg?: number;
   yieldPerDekarKg?: number;
   moistureOrQuality?: string;
+  salePricePerKgTry?: number;
+  totalRevenueTry?: number;
   status: SeasonStatus;
   createdAt: string;
   updatedAt: string;
@@ -86,6 +88,8 @@ export interface HarvestDetails {
   totalYieldKg: number;
   yieldPerDekarKg: number;
   moistureOrQuality?: string;
+  salePricePerKgTry?: number;
+  totalRevenueTry?: number;
 }
 
 export interface FieldActivity {

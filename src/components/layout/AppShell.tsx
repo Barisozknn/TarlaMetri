@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Menu, Search, X } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { NAV_ITEMS } from '../../constants/navigation';
 import type { SyncState } from '../../services/syncService';
 import type { TabId } from '../../types';
@@ -8,8 +8,6 @@ import { Sidebar } from './Sidebar';
 interface AppShellProps {
   activeTab: TabId;
   onSelectTab: (tab: TabId) => void;
-  searchQuery: string;
-  onSearchChange: (value: string) => void;
   syncState?: SyncState;
   userEmail?: string | null;
   children: ReactNode;
@@ -18,8 +16,6 @@ interface AppShellProps {
 export function AppShell({
   activeTab,
   onSelectTab,
-  searchQuery,
-  onSearchChange,
   syncState = 'idle',
   userEmail = null,
   children,
@@ -79,34 +75,6 @@ export function AppShell({
               <p className="hidden truncate text-xs text-stone-500 sm:block">
                 {currentNav.description}
               </p>
-            </div>
-          </div>
-
-          {/* Hızlı Arama Alanı */}
-          <div className="flex items-center gap-2">
-            <div className="relative w-36 sm:w-64 md:w-72">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="Tarla, ürün, işlem ara..."
-                aria-label="Tarla, ürün veya işlem ara"
-                className="h-9 w-full rounded-xl border border-stone-200 bg-stone-50 pl-9 pr-8 text-sm text-stone-800 placeholder:text-stone-400 transition focus:border-emerald-600 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
-              />
-              {searchQuery && (
-                <button
-                  type="button"
-                  onClick={() => onSearchChange('')}
-                  aria-label="Aramayı temizle"
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-0.5 text-stone-400 hover:text-stone-700"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              )}
             </div>
           </div>
         </header>

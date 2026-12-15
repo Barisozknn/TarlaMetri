@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   Download,
   Upload,
-  Smartphone,
   Cloud,
   CheckCircle2,
   AlertCircle,
   Trash2,
-  Globe,
-  ShieldCheck,
   RefreshCw,
   LogIn,
   LogOut,
@@ -22,11 +19,6 @@ import {
   restoreDatabaseBackup,
   type RestoreSummary,
 } from '../../utils/backupService';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 interface BackupManagerProps {
   counts: {
@@ -43,6 +35,7 @@ interface BackupManagerProps {
   syncError?: string | null;
   onOpenAuth?: () => void;
   onSyncNow?: () => Promise<void> | void;
+  onDataRestored?: () => void;
   onSignOut?: () => Promise<void> | void;
   onDeleteAccountData?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
@@ -57,6 +50,7 @@ export function BackupManager({
   syncError = null,
   onOpenAuth,
   onSyncNow,
+  onDataRestored,
   onSignOut,
   onDeleteAccountData,
   onDeleteAccount,
@@ -69,30 +63,6 @@ export function BackupManager({
   const [confirmDeleteCloudData, setConfirmDeleteCloudData] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-
-  const [installPrompt, setInstallPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalledStandalone, setIsInstalledStandalone] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-
-    const standalone =
-      (typeof window.matchMedia === 'function' &&
-        window.matchMedia('(display-mode: standalone)').matches) ||
-      Boolean((navigator as { standalone?: boolean }).standalone);
-    setIsInstalledStandalone(standalone);
-
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-    };
-  }, []);
 
   const handleDownloadBackup = async () => {
     setErrorMessage(null);
@@ -115,6 +85,7 @@ export function BackupManager({
     try {
       const text = await file.text();
       const summary: RestoreSummary = await restoreDatabaseBackup(text, restoreMode);
+      onDataRestored?.();
       setStatusMessage(
         `Yedek başarıyla geri yüklendi (${summary.mode === 'replace' ? 'Üzerine Yazıldı' : 'Birleştirildi'}): ${summary.fieldsCount} tarla, ${summary.seasonsCount} sezon, ${summary.activitiesCount} işlem, ${summary.soilAnalysesCount} toprak analizi, ${summary.financialRecordsCount} finans kaydı.`,
       );
@@ -171,34 +142,17 @@ export function BackupManager({
     }
   };
 
-  const handleInstallPwa = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice;
-    if (choice.outcome === 'accepted') {
-      setInstallPrompt(null);
-      setStatusMessage('TarlaMetri cihazınıza uygulama olarak eklendi.');
-    }
-  };
-
   return (
     <div className="mx-auto max-w-5xl space-y-5">
       {/* Cihazdaki Yerel Veri Özeti */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-bold text-stone-900">
-              Cihaz İçi Çevrimdışı Depolama (IndexedDB)
-            </h2>
-            <p className="text-xs text-stone-500">
-              Tüm verileriniz ücretsiz olarak bu cihazda saklanır; tarlada internet
-              yokken bile erişebilirsiniz.
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-            <ShieldCheck className="h-4 w-4" />
-            %100 Ücretsiz &amp; Çevrimdışı
-          </span>
+        <div>
+          <h2 className="text-base font-bold text-stone-900">
+            Kayıtlı Veri Özeti
+          </h2>
+          <p className="text-xs text-stone-500">
+            Verileriniz bu cihazda saklanır; internet bağlantısı olmadan da erişebilirsiniz.
+          </p>
         </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
@@ -295,7 +249,7 @@ export function BackupManager({
             </div>
             <div>
               <h3 className="text-sm font-bold text-stone-900">
-                Firebase Bulut Veritabanı (Firestore &amp; Auth) — Ücretsiz Spark Plan
+                Bulut Senkronizasyonu
               </h3>
               {userEmail ? (
                 <div className="mt-1 space-y-0.5 text-xs text-stone-700">
@@ -320,39 +274,14 @@ export function BackupManager({
                 </div>
               ) : firebaseConfigured ? (
                 <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  Firebase bağlantısı hazır. Ücretsiz hesap oluşturup giriş yaparak
-                  telefon ve bilgisayarınız arasında tüm tarla ve işlemlerinizi otomatik
-                  eşitleyebilirsiniz.
+                  Hesap oluşturup giriş yaparak telefon ve bilgisayarınız arasında tüm
+                  tarla ve işlemlerinizi otomatik eşitleyebilirsiniz.
                 </p>
               ) : (
-                <div className="mt-1.5 space-y-1 text-xs leading-relaxed text-stone-600">
-                  <p>
-                    Firebase bulut senkronizasyonunu aktifleştirmek için 3 adım (Tamamen Ücretsiz):
-                  </p>
-                  <ol className="list-decimal space-y-0.5 pl-4 text-[11px]">
-                    <li>
-                      Firebase Console&apos;da <strong>Authentication (Email/Password)</strong> ve{' '}
-                      <strong>Cloud Firestore</strong> veritabanını açın;{' '}
-                      <code className="rounded bg-white px-1 py-0.5 font-mono">
-                        firebase/firestore.rules
-                      </code>{' '}
-                      kurallarını <strong>Rules</strong> sekmesine yapıştırıp yayınlayın.
-                    </li>
-                    <li>
-                      <code className="rounded bg-white px-1 py-0.5 font-mono">
-                        .env.example
-                      </code>{' '}
-                      dosyasını{' '}
-                      <code className="rounded bg-white px-1 py-0.5 font-mono">
-                        .env.local
-                      </code>{' '}
-                      olarak kopyalayıp Firebase Web App bilgilerinizi girin.
-                    </li>
-                    <li>
-                      Geliştirme sunucusunu yeniden başlatın ve buradan giriş yapın.
-                    </li>
-                  </ol>
-                </div>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  Bulut senkronizasyonu şu an aktif değil. Verileriniz cihazınızda yerel
+                  olarak saklanır.
+                </p>
               )}
             </div>
           </div>
@@ -487,76 +416,6 @@ export function BackupManager({
         </div>
       </section>
 
-      {/* PWA Telefona Kurulum & Ücretsiz Yayınlama */}
-      <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div
-          data-testid="pwa-install-card"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-5 shadow-xs"
-        >
-          <h3 className="flex items-center gap-2 text-sm font-bold text-emerald-950">
-            <Smartphone className="h-4 w-4 text-emerald-700" />
-            Telefona Uygulama Olarak Kur (PWA — 0 TL)
-          </h3>
-          {isInstalledStandalone ? (
-            <p className="mt-2 text-xs font-semibold text-emerald-800">
-              TarlaMetri şu an cihazınızda tam ekran uygulama (PWA) modunda çalışıyor.
-            </p>
-          ) : (
-            <div className="mt-2 space-y-2 text-xs leading-relaxed text-stone-700">
-              {installPrompt ? (
-                <button
-                  type="button"
-                  onClick={() => void handleInstallPwa()}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800"
-                >
-                  <Smartphone className="h-4 w-4 text-amber-300" />
-                  TarlaMetri&apos;yi Cihaza Kur
-                </button>
-              ) : (
-                <>
-                  <p>
-                    <strong>Android (Chrome):</strong> Sağ üst üç nokta menüsünden{' '}
-                    <strong>&quot;Uygulamayı yükle / Ana ekrana ekle&quot;</strong> seçin.
-                  </p>
-                  <p>
-                    <strong>iPhone (Safari):</strong> Alt ortadaki{' '}
-                    <strong>Paylaş</strong> simgesine dokunup{' '}
-                    <strong>&quot;Ana Ekrana Ekle&quot;</strong> seçin.
-                  </p>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
-          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-            <Globe className="h-4 w-4 text-emerald-700" />
-            Ücretsiz HTTPS Yayınlama (Cloudflare Pages / Vercel)
-          </h3>
-          <ol className="mt-2 space-y-1.5 text-xs leading-relaxed text-stone-600">
-            <li>
-              <strong>1.</strong> Projeyi ücretsiz bir GitHub deposuna yükleyin.
-            </li>
-            <li>
-              <strong>2.</strong> Cloudflare Pages veya Vercel&apos;de{' '}
-              <code className="rounded bg-stone-100 px-1 py-0.5 font-mono text-[11px]">
-                npm run build
-              </code>{' '}
-              ve çıktı klasörü{' '}
-              <code className="rounded bg-stone-100 px-1 py-0.5 font-mono text-[11px]">
-                dist
-              </code>{' '}
-              ile bağlayın.
-            </li>
-            <li>
-              <strong>3.</strong> Otomatik ücretsiz HTTPS ile telefon GPS&apos;i ve PWA
-              kurulumu anında aktif olur.
-            </li>
-          </ol>
-        </div>
-      </section>
-
       {/* Tehlikeli İşlemler: Tüm Verileri Sil + (Giriş Yapıldıysa) Hesap Verilerimi Sil & Hesabı Sil */}
       <section
         data-testid="danger-zone-section"
@@ -617,8 +476,8 @@ export function BackupManager({
                   Hesap Verilerimi Sil (Bulut + Cihaz)
                 </h4>
                 <p className="mt-0.5 text-xs text-red-900/75">
-                  Firebase hesabınızı açık tutar ancak Firestore bulutundaki ve bu cihazdaki tüm
-                  tarla, sezon, işlem, analiz ve finans verilerinizi siler.
+                  Hesabınızı açık tutar ancak buluttaki ve bu cihazdaki tüm tarla, sezon,
+                  işlem, analiz ve finans verilerinizi siler.
                 </p>
               </div>
 

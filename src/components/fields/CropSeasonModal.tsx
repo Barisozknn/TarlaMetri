@@ -12,6 +12,8 @@ import type { CropSeason, Field } from '../../types';
 interface CropSeasonModalProps {
   open: boolean;
   field: Field | null;
+  fields?: Field[];
+  seasons?: CropSeason[];
   activeSeason?: CropSeason | null;
   onClose: () => void;
   onSubmit: (input: StartCropSeasonInput) => Promise<void> | void;
@@ -28,10 +30,14 @@ function getTodayIsoDate(): string {
 export function CropSeasonModal({
   open,
   field,
+  fields = [],
+  seasons = [],
   activeSeason,
   onClose,
   onSubmit,
 }: CropSeasonModalProps) {
+  const actionableFields = fields.filter((f) => f.ownershipType !== 'neighbor');
+  const [selectedFieldId, setSelectedFieldId] = useState<string>('');
   const [selectedPreset, setSelectedPreset] = useState<string>('Buğday');
   const [isCustomCrop, setIsCustomCrop] = useState(false);
   const [customCropName, setCustomCropName] = useState('');
@@ -43,10 +49,29 @@ export function CropSeasonModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const allowFieldSwitch = !field && actionableFields.length > 0;
+  const targetField: Field | null =
+    field ??
+    actionableFields.find((f) => f.id === selectedFieldId) ??
+    actionableFields[0] ??
+    null;
+
+  const effectiveActiveSeason =
+    field !== null
+      ? activeSeason ?? null
+      : targetField
+        ? seasons.find(
+            (s) => s.fieldId === targetField.id && s.status === 'active',
+          ) ?? null
+        : null;
+
   useEffect(() => {
-    if (!open || !field) return;
+    if (!open) return;
+    const initialField = field ?? fields.find((f) => f.ownershipType !== 'neighbor') ?? null;
+    if (!initialField) return;
     const today = getTodayIsoDate();
-    setSelectedPreset(field.currentCrop || 'Buğday');
+    setSelectedFieldId(initialField.id);
+    setSelectedPreset(initialField.currentCrop || 'Buğday');
     setIsCustomCrop(false);
     setCustomCropName('');
     setVariety('');
@@ -67,13 +92,13 @@ export function CropSeasonModal({
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
 
-  if (!open || !field) return null;
+  if (!open) return null;
 
   const effectiveCropName = isCustomCrop ? customCropName.trim() : selectedPreset;
   const parsedSeed = seedPerDekar.trim() ? Number(seedPerDekar.replace(',', '.')) : undefined;
   const totalSeedKg =
-    parsedSeed && Number.isFinite(parsedSeed) && parsedSeed > 0
-      ? Math.round(parsedSeed * field.calculatedAreaDekar * 10) / 10
+    targetField && parsedSeed && Number.isFinite(parsedSeed) && parsedSeed > 0
+      ? Math.round(parsedSeed * targetField.calculatedAreaDekar * 10) / 10
       : null;
 
   const handlePlantingDateChange = (nextDate: string) => {
@@ -85,6 +110,10 @@ export function CropSeasonModal({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!targetField) {
+      setErrorMsg('Ekim kaydedebilmek için önce en az bir tarla ekleyin.');
+      return;
+    }
     if (!effectiveCropName) {
       setErrorMsg('Lütfen ekili ürün adını seçin veya yazın.');
       return;
@@ -98,7 +127,7 @@ export function CropSeasonModal({
     setErrorMsg(null);
     try {
       await onSubmit({
-        fieldId: field.id,
+        fieldId: targetField.id,
         seasonLabel: seasonLabel.trim() || getDefaultSeasonLabel(plantingDate),
         cropName: effectiveCropName,
         variety: variety.trim() || undefined,
@@ -141,8 +170,9 @@ export function CropSeasonModal({
                 Yeni Ekim Dönemi Başlat
               </h2>
               <p className="text-xs text-stone-500">
-                {field.customName} • {field.calculatedAreaDekar.toLocaleString('tr-TR')}{' '}
-                Dekar
+                {targetField
+                  ? `${targetField.customName} • ${targetField.calculatedAreaDekar.toLocaleString('tr-TR')} Dekar`
+                  : 'Önce en az bir tarla ekleyin'}
               </p>
             </div>
           </div>
@@ -159,12 +189,46 @@ export function CropSeasonModal({
         {/* Form */}
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 overflow-y-auto p-5">
-            {activeSeason && (
+            {allowFieldSwitch && (
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Ekim Yapılacak Tarla
+                </label>
+                <select
+                  aria-label="Ekim yapılacak tarla"
+                  value={targetField?.id ?? ''}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedFieldId(nextId);
+                    const nextField = actionableFields.find((f) => f.id === nextId);
+                    if (nextField?.currentCrop) {
+                      setSelectedPreset(nextField.currentCrop);
+                    }
+                  }}
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
+                >
+                  {actionableFields.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {!targetField && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                Ekim kaydı oluşturmak için önce &quot;Harita&quot; veya &quot;Tarlalarım&quot;
+                sekmesinden en az bir tarla ekleyin.
+              </div>
+            )}
+
+            {effectiveActiveSeason && (
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
                 <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <span>
-                  Mevcut aktif sezon (<strong>{activeSeason.cropName}</strong> —{' '}
-                  {activeSeason.seasonLabel}) otomatik olarak geçmiş sezonlara
+                  Mevcut aktif sezon (<strong>{effectiveActiveSeason.cropName}</strong> —{' '}
+                  {effectiveActiveSeason.seasonLabel}) otomatik olarak geçmiş sezonlara
                   arşivlenecektir.
                 </span>
               </div>
@@ -336,7 +400,7 @@ export function CropSeasonModal({
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || !targetField}
               className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
             >
               {submitting ? 'Kaydediliyor...' : 'Ekim Dönemini Kaydet'}

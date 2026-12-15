@@ -103,7 +103,7 @@ export function Sidebar({
               : 'Bulut Bağlı'
         : 'Çevrimiçi Hazır';
 
-    const syncSubLabel = userEmail ? userEmail : 'Yerel Depolama • Ücretsiz';
+    const syncSubLabel = userEmail ? userEmail : 'Yerel Depolama';
 
     return (
       <div className="border-t border-emerald-900/80 p-3">

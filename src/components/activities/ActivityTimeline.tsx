@@ -6,11 +6,13 @@ import {
   Wheat,
   Droplets,
   Trash2,
+  Pencil,
   Calendar,
   AlertTriangle,
   ClipboardList,
   FlaskConical,
   Download,
+  FileText,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
@@ -21,8 +23,10 @@ import {
   buildUnifiedTimeline,
   filterTimelineEntries,
   type HistoryFilterCriteria,
+  type UnifiedTimelineEntry,
 } from '../../utils/historyFilter';
 import { FilterBar } from '../reports/FilterBar';
+import { ActivityDetailModal } from './ActivityDetailModal';
 import type { FormActivityKind } from './ActivityFormModal';
 
 interface ActivityTimelineProps {
@@ -30,8 +34,10 @@ interface ActivityTimelineProps {
   seasons?: CropSeason[];
   activities: FieldActivity[];
   soilAnalyses?: SoilAnalysis[];
-  searchQuery: string;
+  searchQuery?: string;
   onOpenNewActivity: (kind: FormActivityKind, fieldId?: string) => void;
+  onOpenNewPlanting?: () => void;
+  onEditActivity?: (activity: FieldActivity) => void;
   onDeleteActivity: (activityId: string) => void;
   onDeleteSoilAnalysis?: (analysisId: string) => void;
 }
@@ -41,14 +47,17 @@ export function ActivityTimeline({
   seasons = [],
   activities,
   soilAnalyses = [],
-  searchQuery,
+  searchQuery = '',
   onOpenNewActivity,
+  onOpenNewPlanting,
+  onEditActivity,
   onDeleteActivity,
   onDeleteSoilAnalysis,
 }: ActivityTimelineProps) {
   const [filterCriteria, setFilterCriteria] = useState<HistoryFilterCriteria>(
     DEFAULT_HISTORY_FILTER,
   );
+  const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
 
   // Aktif PHI (ilaç-hasat arası bekleme) uyarısı olan tarlalar
   const activePhiWarnings = useMemo(() => {
@@ -88,6 +97,13 @@ export function ActivityTimeline({
     [allEntries, effectiveCriteria],
   );
 
+  const selectedEntry: UnifiedTimelineEntry | null = useMemo(() => {
+    if (!selectedEntryKey) return null;
+    return (
+      allEntries.find((e) => `${e.entryType}-${e.id}` === selectedEntryKey) ?? null
+    );
+  }, [allEntries, selectedEntryKey]);
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Hızlı İşlem Ekleme Çubuğu */}
@@ -103,6 +119,16 @@ export function ActivityTimeline({
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            {onOpenNewPlanting && (
+              <button
+                type="button"
+                onClick={onOpenNewPlanting}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-lime-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-lime-800"
+              >
+                <Sprout className="h-4 w-4 text-lime-200" />
+                + Ekim
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenNewActivity('fertilizer')}
@@ -222,11 +248,32 @@ export function ActivityTimeline({
             const dotColor = activityMeta ? activityMeta.dotColor : '#7c3aed';
             const typeLabel = activityMeta ? activityMeta.label : 'Toprak Analizi';
 
+            const entryKey = `${entry.entryType}-${entry.id}`;
+            const showNoteChip = Boolean(
+              entry.notes &&
+                entry.notes.trim() &&
+                (entry.entryType !== 'planting' || entry.notes !== entry.summary),
+            );
+            const showSummaryLine = Boolean(
+              entry.summary &&
+                (!showNoteChip || entry.summary !== entry.notes),
+            );
+
             return (
               <article
-                key={`${entry.entryType}-${entry.id}`}
+                key={entryKey}
                 data-testid="activity-timeline-card"
-                className="relative flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs transition hover:border-emerald-300 sm:flex-row sm:items-start sm:justify-between"
+                onClick={() => setSelectedEntryKey(entryKey)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSelectedEntryKey(entryKey);
+                  }
+                }}
+                tabIndex={0}
+                role="button"
+                aria-label={`${entry.title} detaylarını aç`}
+                className="relative flex cursor-pointer flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-xs transition hover:border-emerald-400 hover:shadow-sm focus:border-emerald-600 focus:outline-none sm:flex-row sm:items-start sm:justify-between"
               >
                 {/* Zaman çizelgesi noktası */}
                 <span
@@ -258,41 +305,86 @@ export function ActivityTimeline({
                       <Calendar className="h-3.5 w-3.5" />
                       {new Date(entry.date).toLocaleDateString('tr-TR')}
                     </span>
-                    {entry.cost && (
+                    {entry.cost !== undefined && entry.cost > 0 && (
                       <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
                         {entry.cost.toLocaleString('tr-TR')} TL
+                      </span>
+                    )}
+                    {entry.revenue !== undefined && entry.revenue > 0 && (
+                      <span className="rounded-lg bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                        +{entry.revenue.toLocaleString('tr-TR')} TL Gelir
                       </span>
                     )}
                   </div>
 
                   <p className="mt-2 text-sm font-bold text-stone-900">{entry.title}</p>
-                  {entry.summary && (
+                  {showSummaryLine && (
                     <p className="mt-0.5 text-xs text-stone-700">{entry.summary}</p>
                   )}
-                  {entry.notes && entry.notes !== entry.summary && (
-                    <p className="mt-1 text-xs text-stone-500">{entry.notes}</p>
+                  {showNoteChip && (
+                    <p
+                      data-testid="activity-card-note"
+                      className="mt-1.5 inline-flex max-w-full items-start gap-1.5 rounded-xl border border-amber-200/80 bg-amber-50/70 px-2.5 py-1 text-xs text-stone-700"
+                    >
+                      <FileText
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700"
+                        aria-hidden="true"
+                      />
+                      <span className="line-clamp-2">
+                        <strong className="font-semibold text-stone-800">Not:</strong>{' '}
+                        {entry.notes}
+                      </span>
+                    </p>
                   )}
                 </div>
 
-                {(!isSoil || onDeleteSoilAnalysis) && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      isSoil
-                        ? onDeleteSoilAnalysis?.(entry.id)
-                        : onDeleteActivity(entry.id)
-                    }
-                    aria-label="Kaydı sil"
-                    className="self-end rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:self-start"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 self-end sm:self-start">
+                  {!isSoil && entry.rawActivity && onEditActivity && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onEditActivity(entry.rawActivity!);
+                      }}
+                      aria-label="Kaydı düzenle"
+                      title="Düzenle"
+                      className="rounded-xl border border-stone-200 p-2 text-stone-500 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                    >
+                      <Pencil className="h-4 w-4" />
+                    </button>
+                  )}
+                  {(!isSoil || onDeleteSoilAnalysis) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isSoil) {
+                          onDeleteSoilAnalysis?.(entry.id);
+                        } else {
+                          onDeleteActivity(entry.id);
+                        }
+                      }}
+                      aria-label="Kaydı sil"
+                      title="Sil"
+                      className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })}
         </div>
       )}
+
+      <ActivityDetailModal
+        entry={selectedEntry}
+        onClose={() => setSelectedEntryKey(null)}
+        onEditActivity={onEditActivity}
+        onDeleteActivity={onDeleteActivity}
+        onDeleteSoilAnalysis={onDeleteSoilAnalysis}
+      />
     </div>
   );
 }

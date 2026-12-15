@@ -27,7 +27,7 @@ interface FinanceDashboardProps {
   fields: Field[];
   seasons: CropSeason[];
   records: FinancialRecord[];
-  searchQuery: string;
+  searchQuery?: string;
   onOpenNewRecord: (type: FinancialRecordType, fieldId?: string) => void;
   onDeleteRecord: (id: string) => void;
 }
@@ -36,7 +36,7 @@ export function FinanceDashboard({
   fields,
   seasons,
   records,
-  searchQuery,
+  searchQuery = '',
   onOpenNewRecord,
   onDeleteRecord,
 }: FinanceDashboardProps) {

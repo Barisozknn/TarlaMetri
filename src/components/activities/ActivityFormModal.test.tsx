@@ -105,9 +105,13 @@ describe('ActivityFormModal — Gübreleme, İlaçlama, Hasat ve Toplu İşlem F
     fireEvent.change(screen.getByLabelText('Toplam hasat miktarı'), {
       target: { value: '22' },
     });
+    fireEvent.change(screen.getByLabelText('Ürün kg satış fiyatı TL'), {
+      target: { value: '12.5' },
+    });
 
-    // 22 ton / 40 dekar = 550 kg/da
+    // 22 ton / 40 dekar = 550 kg/da; 22000 kg * 12.5 TL/kg = 275.000 TL gelir
     expect(screen.getByTestId('harvest-live-calc')).toHaveTextContent('550 kg/da');
+    expect(screen.getByTestId('harvest-live-revenue')).toHaveTextContent('275.000 TL');
 
     fireEvent.click(screen.getByRole('button', { name: 'İşlemi Kaydet' }));
 
@@ -117,6 +121,71 @@ describe('ActivityFormModal — Gübreleme, İlaçlama, Hasat ve Toplu İşlem F
           fieldId: 'f-1',
           amount: 22,
           unit: 'ton',
+          salePricePerKgTry: 12.5,
+        }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('mevcut işlemi düzenleme modunda önceden doldurur ve değişiklikleri kaydeder', async () => {
+    const onUpdateActivity = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <ActivityFormModal
+        open={true}
+        fields={fields}
+        editingActivity={{
+          id: 'act-edit-1',
+          fieldId: 'f-1',
+          activityType: 'fertilizer',
+          date: '2026-03-10',
+          cost: 6000,
+          notes: 'Sabah rüzgarsız havada',
+          fertilizerDetails: {
+            fertilizerType: 'Üre (%46 N)',
+            applicationStage: 'Üst Gübreleme',
+            totalAmount: 800,
+            unit: 'kg',
+            amountPerDekar: 20,
+          },
+          createdAt: '2026-03-10T08:00:00Z',
+          updatedAt: '2026-03-10T08:00:00Z',
+        }}
+        onClose={onClose}
+        onSaveActivity={vi.fn()}
+        onSaveHarvest={vi.fn()}
+        onUpdateActivity={onUpdateActivity}
+      />,
+    );
+
+    expect(screen.getByText('Tarımsal İşlemi Düzenle')).toBeInTheDocument();
+    expect(screen.getByLabelText('İşlem notu')).toHaveValue('Sabah rüzgarsız havada');
+    expect(screen.getByLabelText('İşlem maliyeti TL')).toHaveValue(6000);
+
+    fireEvent.change(screen.getByLabelText('İşlem notu'), {
+      target: { value: 'Yağmur öncesi uygulandı' },
+    });
+    fireEvent.change(screen.getByLabelText('İşlem maliyeti TL'), {
+      target: { value: '7500' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Değişiklikleri Kaydet' }));
+
+    await waitFor(() => {
+      expect(onUpdateActivity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'act-edit-1',
+          fieldId: 'f-1',
+          activityType: 'fertilizer',
+          cost: 7500,
+          notes: 'Yağmur öncesi uygulandı',
+          fertilizer: expect.objectContaining({
+            fertilizerType: 'Üre (%46 N)',
+            amount: 20,
+            amountMode: 'perDekar',
+          }),
         }),
       );
     });

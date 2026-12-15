@@ -44,6 +44,25 @@ export function calculateHarvestYield(
   return { totalYieldKg, yieldPerDekarKg };
 }
 
+/**
+ * Toplam hasat miktarı (kg) ve kg satış fiyatından (TL/kg) toplam hasat gelirini hesaplar.
+ */
+export function calculateHarvestRevenue(
+  totalYieldKg: number,
+  salePricePerKgTry?: number,
+): number | undefined {
+  if (
+    !Number.isFinite(totalYieldKg) ||
+    totalYieldKg <= 0 ||
+    salePricePerKgTry === undefined ||
+    !Number.isFinite(salePricePerKgTry) ||
+    salePricePerKgTry <= 0
+  ) {
+    return undefined;
+  }
+  return round2(totalYieldKg * salePricePerKgTry);
+}
+
 export interface BulkDistributionItem {
   fieldId: string;
   totalAmount: number;

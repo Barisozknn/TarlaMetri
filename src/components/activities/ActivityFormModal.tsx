@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   X,
   Sprout,
@@ -13,6 +13,7 @@ import {
   CloudSun,
 } from 'lucide-react';
 import {
+  ACTIVITY_TYPE_META,
   FERTILIZER_OPTIONS,
   FERTILIZER_STAGES,
   PESTICIDE_CATEGORIES,
@@ -20,14 +21,16 @@ import {
 import type {
   RecordActivityInput,
   RecordHarvestInput,
+  UpdateActivityInput,
 } from '../../db/database';
 import {
   fetchFieldWeather,
   findCurrentHourIndex,
 } from '../../services/weatherService';
-import type { Field } from '../../types';
+import type { ActivityType, Field, FieldActivity } from '../../types';
 import {
   calculateAmountPerDekar,
+  calculateHarvestRevenue,
   calculateHarvestYield,
   calculateTotalFromPerDekar,
 } from '../../utils/activityCalculations';
@@ -46,9 +49,11 @@ interface ActivityFormModalProps {
   defaultFieldId?: string | null;
   defaultType?: FormActivityKind;
   defaultNote?: string;
+  editingActivity?: FieldActivity | null;
   onClose: () => void;
   onSaveActivity: (input: RecordActivityInput) => Promise<void> | void;
   onSaveHarvest: (input: RecordHarvestInput) => Promise<void> | void;
+  onUpdateActivity?: (input: UpdateActivityInput) => Promise<void> | void;
 }
 
 const KIND_TABS: {
@@ -103,16 +108,21 @@ export function ActivityFormModal({
   defaultFieldId = null,
   defaultType = 'fertilizer',
   defaultNote = '',
+  editingActivity = null,
   onClose,
   onSaveActivity,
   onSaveHarvest,
+  onUpdateActivity,
 }: ActivityFormModalProps) {
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
     [fields],
   );
+  const actionableFieldsRef = useRef(actionableFields);
+  actionableFieldsRef.current = actionableFields;
 
-  const [kind, setKind] = useState<FormActivityKind>(defaultType);
+  const isEditMode = Boolean(editingActivity);
+  const [kind, setKind] = useState<ActivityType>(defaultType);
   const [selectedFieldIds, setSelectedFieldIds] = useState<string[]>([]);
   const [date, setDate] = useState(getTodayIso());
   const [cost, setCost] = useState('');
@@ -139,6 +149,7 @@ export function ActivityFormModal({
   const [harvestAmount, setHarvestAmount] = useState('');
   const [harvestUnit, setHarvestUnit] = useState<'kg' | 'ton'>('kg');
   const [moistureOrQuality, setMoistureOrQuality] = useState('');
+  const [salePricePerKg, setSalePricePerKg] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [fetchingWeatherNote, setFetchingWeatherNote] = useState(false);
@@ -146,11 +157,98 @@ export function ActivityFormModal({
 
   useEffect(() => {
     if (!open) return;
+
+    const currentFields = actionableFieldsRef.current;
+
+    if (editingActivity) {
+      setKind(editingActivity.activityType);
+      setSelectedFieldIds([editingActivity.fieldId]);
+      setDate(editingActivity.date.slice(0, 10));
+      setCost(editingActivity.cost !== undefined ? String(editingActivity.cost) : '');
+      setNotes(editingActivity.notes ?? '');
+
+      if (editingActivity.fertilizerDetails) {
+        const fert = editingActivity.fertilizerDetails;
+        const inPreset = FERTILIZER_OPTIONS.includes(fert.fertilizerType);
+        setIsCustomFertilizer(!inPreset);
+        setFertilizerPreset(inPreset ? fert.fertilizerType : FERTILIZER_OPTIONS[0]);
+        setCustomFertilizerName(inPreset ? '' : fert.fertilizerType);
+        setApplicationStage(
+          fert.applicationStage && FERTILIZER_STAGES.includes(fert.applicationStage)
+            ? fert.applicationStage
+            : FERTILIZER_STAGES[1],
+        );
+        const field = currentFields.find((f) => f.id === editingActivity.fieldId);
+        const recomputedTotal =
+          field && fert.amountPerDekar > 0
+            ? calculateTotalFromPerDekar(fert.amountPerDekar, field.calculatedAreaDekar)
+            : -1;
+        if (fert.amountPerDekar > 0 && Math.abs(recomputedTotal - fert.totalAmount) <= 0.05) {
+          setAmountMode('perDekar');
+          setFertAmount(String(fert.amountPerDekar));
+        } else {
+          setAmountMode('total');
+          setFertAmount(String(fert.totalAmount));
+        }
+        setFertUnit(fert.unit);
+      } else {
+        setFertilizerPreset(FERTILIZER_OPTIONS[0]);
+        setIsCustomFertilizer(false);
+        setCustomFertilizerName('');
+        setApplicationStage(FERTILIZER_STAGES[1]);
+        setAmountMode('perDekar');
+        setFertAmount('');
+        setFertUnit('kg');
+      }
+
+      if (editingActivity.pesticideDetails) {
+        const pest = editingActivity.pesticideDetails;
+        setPesticideName(pest.productName);
+        setPesticideCategory(
+          PESTICIDE_CATEGORIES.includes(pest.category)
+            ? pest.category
+            : PESTICIDE_CATEGORIES[0],
+        );
+        setTargetPest(pest.targetPest ?? '');
+        setDosagePerDekar(pest.dosagePerDekar ?? '');
+        setTotalWaterLitre(
+          pest.totalWaterLitre !== undefined ? String(pest.totalWaterLitre) : '',
+        );
+        setPhiDays(pest.phiDays !== undefined ? String(pest.phiDays) : '');
+      } else {
+        setPesticideName('');
+        setPesticideCategory(PESTICIDE_CATEGORIES[0]);
+        setTargetPest('');
+        setDosagePerDekar('');
+        setTotalWaterLitre('');
+        setPhiDays('');
+      }
+
+      if (editingActivity.harvestDetails) {
+        const harv = editingActivity.harvestDetails;
+        setHarvestAmount(String(harv.totalYieldKg));
+        setHarvestUnit('kg');
+        setMoistureOrQuality(harv.moistureOrQuality ?? '');
+        setSalePricePerKg(
+          harv.salePricePerKgTry !== undefined ? String(harv.salePricePerKgTry) : '',
+        );
+      } else {
+        setHarvestAmount('');
+        setHarvestUnit('kg');
+        setMoistureOrQuality('');
+        setSalePricePerKg('');
+      }
+
+      setErrorMsg(null);
+      setSubmitting(false);
+      return;
+    }
+
     setKind(defaultType);
     const initialIds = defaultFieldId
       ? [defaultFieldId]
-      : actionableFields.length > 0
-        ? [actionableFields[0].id]
+      : currentFields.length > 0
+        ? [currentFields[0].id]
         : [];
     setSelectedFieldIds(initialIds);
     setDate(getTodayIso());
@@ -172,9 +270,10 @@ export function ActivityFormModal({
     setHarvestAmount('');
     setHarvestUnit('kg');
     setMoistureOrQuality('');
+    setSalePricePerKg('');
     setErrorMsg(null);
     setSubmitting(false);
-  }, [open, defaultFieldId, defaultType, defaultNote, actionableFields]);
+  }, [open, defaultFieldId, defaultType, defaultNote, editingActivity]);
 
   useEffect(() => {
     if (!open) return;
@@ -213,8 +312,10 @@ export function ActivityFormModal({
   if (!open) return null;
 
   const isHarvest = kind === 'harvest';
+  const isSingleFieldMode = isHarvest || isEditMode;
 
   const handleKindChange = (nextKind: FormActivityKind) => {
+    if (isEditMode) return;
     setKind(nextKind);
     setErrorMsg(null);
     if (nextKind === 'harvest' && selectedFieldIds.length > 1) {
@@ -223,7 +324,7 @@ export function ActivityFormModal({
   };
 
   const toggleFieldSelection = (fieldId: string) => {
-    if (isHarvest) {
+    if (isSingleFieldMode) {
       setSelectedFieldIds([fieldId]);
       return;
     }
@@ -253,8 +354,18 @@ export function ActivityFormModal({
           }
       : null;
 
-  // Canlı hasat verim önizlemesi
+  // Canlı hasat verim ve gelir önizlemesi
   const parsedHarvestAmount = Number(harvestAmount.replace(',', '.'));
+  const parsedSalePricePerKg = salePricePerKg.trim()
+    ? Number(salePricePerKg.replace(',', '.'))
+    : undefined;
+  const validSalePricePerKg =
+    parsedSalePricePerKg !== undefined &&
+    Number.isFinite(parsedSalePricePerKg) &&
+    parsedSalePricePerKg > 0
+      ? parsedSalePricePerKg
+      : undefined;
+
   const harvestPreview =
     isHarvest &&
     Number.isFinite(parsedHarvestAmount) &&
@@ -266,6 +377,16 @@ export function ActivityFormModal({
           selectedFields[0].calculatedAreaDekar,
         )
       : null;
+
+  const harvestRevenuePreview =
+    harvestPreview && validSalePricePerKg
+      ? calculateHarvestRevenue(harvestPreview.totalYieldKg, validSalePricePerKg)
+      : undefined;
+
+  const harvestRevenuePerDekar =
+    harvestRevenuePreview && selectedFields[0] && selectedFields[0].calculatedAreaDekar > 0
+      ? Math.round((harvestRevenuePreview / selectedFields[0].calculatedAreaDekar) * 100) / 100
+      : undefined;
 
   // Canlı PHI hasat bekleme tarihi önizlemesi
   const parsedPhiDays = Number(phiDays);
@@ -295,6 +416,144 @@ export function ActivityFormModal({
         ? parsedCost
         : undefined;
 
+    if (isEditMode && editingActivity && onUpdateActivity) {
+      if (isHarvest) {
+        if (!Number.isFinite(parsedHarvestAmount) || parsedHarvestAmount <= 0) {
+          setErrorMsg('Lütfen geçerli bir hasat verim miktarı girin.');
+          return;
+        }
+        setSubmitting(true);
+        try {
+          await onUpdateActivity({
+            id: editingActivity.id,
+            fieldId: selectedFields[0].id,
+            activityType: 'harvest',
+            date,
+            cost: validCost,
+            notes: notes.trim() || undefined,
+            harvest: {
+              amount: parsedHarvestAmount,
+              unit: harvestUnit,
+              moistureOrQuality: moistureOrQuality.trim() || undefined,
+              salePricePerKgTry: validSalePricePerKg,
+            },
+          });
+          onClose();
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Hasat güncellenirken hata oluştu.',
+          );
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+
+      if (kind === 'fertilizer') {
+        const fertName = isCustomFertilizer
+          ? customFertilizerName.trim()
+          : fertilizerPreset;
+        if (!fertName) {
+          setErrorMsg('Lütfen gübre çeşidini seçin veya yazın.');
+          return;
+        }
+        if (!Number.isFinite(parsedFertAmount) || parsedFertAmount <= 0) {
+          setErrorMsg('Lütfen geçerli bir gübre miktarı girin.');
+          return;
+        }
+        setSubmitting(true);
+        try {
+          await onUpdateActivity({
+            id: editingActivity.id,
+            fieldId: selectedFields[0].id,
+            activityType: 'fertilizer',
+            date,
+            cost: validCost,
+            notes: notes.trim() || undefined,
+            fertilizer: {
+              fertilizerType: fertName,
+              applicationStage,
+              amount: parsedFertAmount,
+              amountMode,
+              unit: fertUnit,
+            },
+          });
+          onClose();
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Gübreleme güncellenirken hata oluştu.',
+          );
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+
+      if (kind === 'pesticide') {
+        if (!pesticideName.trim()) {
+          setErrorMsg('Lütfen uygulanan ilacın adını girin.');
+          return;
+        }
+        const parsedWater = totalWaterLitre.trim()
+          ? Number(totalWaterLitre.replace(',', '.'))
+          : undefined;
+        setSubmitting(true);
+        try {
+          await onUpdateActivity({
+            id: editingActivity.id,
+            fieldId: selectedFields[0].id,
+            activityType: 'pesticide',
+            date,
+            cost: validCost,
+            notes: notes.trim() || undefined,
+            pesticide: {
+              productName: pesticideName.trim(),
+              category: pesticideCategory,
+              targetPest: targetPest.trim() || undefined,
+              dosagePerDekar: dosagePerDekar.trim() || undefined,
+              totalWaterLitre:
+                parsedWater && Number.isFinite(parsedWater) && parsedWater > 0
+                  ? parsedWater
+                  : undefined,
+              phiDays:
+                Number.isFinite(parsedPhiDays) && parsedPhiDays > 0
+                  ? Math.ceil(parsedPhiDays)
+                  : undefined,
+            },
+          });
+          onClose();
+        } catch (err) {
+          setErrorMsg(
+            err instanceof Error ? err.message : 'İlaçlama güncellenirken hata oluştu.',
+          );
+        } finally {
+          setSubmitting(false);
+        }
+        return;
+      }
+
+      // Sulama, Toprak İşleme veya Ekim
+      setSubmitting(true);
+      try {
+        await onUpdateActivity({
+          id: editingActivity.id,
+          fieldId: selectedFields[0].id,
+          activityType: kind,
+          date,
+          cost: validCost,
+          notes: notes.trim() || undefined,
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'İşlem güncellenirken hata oluştu.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
     if (isHarvest) {
       if (!Number.isFinite(parsedHarvestAmount) || parsedHarvestAmount <= 0) {
         setErrorMsg('Lütfen geçerli bir hasat verim miktarı girin.');
@@ -308,6 +567,7 @@ export function ActivityFormModal({
           amount: parsedHarvestAmount,
           unit: harvestUnit,
           moistureOrQuality: moistureOrQuality.trim() || undefined,
+          salePricePerKgTry: validSalePricePerKg,
           cost: validCost,
           notes: notes.trim() || undefined,
         });
@@ -406,22 +666,24 @@ export function ActivityFormModal({
     }
 
     // Sulama veya Toprak İşleme
-    setSubmitting(true);
-    try {
-      await onSaveActivity({
-        fieldIds: selectedFields.map((f) => f.id),
-        activityType: kind,
-        date,
-        cost: validCost,
-        notes: notes.trim() || undefined,
-      });
-      onClose();
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'İşlem kaydedilirken hata oluştu.',
-      );
-    } finally {
-      setSubmitting(false);
+    if (kind === 'irrigation' || kind === 'tillage') {
+      setSubmitting(true);
+      try {
+        await onSaveActivity({
+          fieldIds: selectedFields.map((f) => f.id),
+          activityType: kind,
+          date,
+          cost: validCost,
+          notes: notes.trim() || undefined,
+        });
+        onClose();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'İşlem kaydedilirken hata oluştu.',
+        );
+      } finally {
+        setSubmitting(false);
+      }
     }
   };
 
@@ -440,10 +702,12 @@ export function ActivityFormModal({
               id="activity-form-title"
               className="text-base font-bold text-stone-900 sm:text-lg"
             >
-              Yeni Tarımsal İşlem Kaydet
+              {isEditMode ? 'Tarımsal İşlemi Düzenle' : 'Yeni Tarımsal İşlem Kaydet'}
             </h2>
             <p className="text-xs text-stone-500">
-              Tek tarlaya veya birden fazla tarlaya toplu işlem girebilirsiniz
+              {isEditMode
+                ? 'İşlem bilgilerini, maliyetini, satış fiyatını veya notunu güncelleyebilirsiniz'
+                : 'Tek tarlaya veya birden fazla tarlaya toplu işlem girebilirsiniz'}
             </p>
           </div>
           <button
@@ -458,30 +722,44 @@ export function ActivityFormModal({
 
         <form onSubmit={handleSubmit} className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 overflow-y-auto p-5">
-            {/* Büyük İşlem Türü Seçicisi */}
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
-              {KIND_TABS.map((tab) => {
-                const Icon = tab.icon;
-                const active = kind === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => handleKindChange(tab.id)}
-                    aria-pressed={active}
-                    className={[
-                      'flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-xs font-bold transition',
-                      active
-                        ? `${tab.activeClass} shadow-xs`
-                        : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100',
-                    ].join(' ')}
-                  >
-                    <Icon className="h-4 w-4" aria-hidden="true" />
-                    <span>{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {/* Büyük İşlem Türü Seçicisi (Yeni kayıtta seçilebilir, düzenlemede bilgi rozeti) */}
+            {isEditMode ? (
+              <div className="flex items-center gap-2 rounded-2xl border border-stone-200 bg-stone-50 px-3.5 py-2.5">
+                <span className="text-xs font-semibold text-stone-500">İşlem Türü:</span>
+                <span
+                  className={[
+                    'inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold',
+                    ACTIVITY_TYPE_META[kind].badgeClass,
+                  ].join(' ')}
+                >
+                  {ACTIVITY_TYPE_META[kind].label}
+                </span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                {KIND_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = kind === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => handleKindChange(tab.id)}
+                      aria-pressed={active}
+                      className={[
+                        'flex flex-col items-center justify-center gap-1 rounded-2xl border px-2 py-2.5 text-xs font-bold transition',
+                        active
+                          ? `${tab.activeClass} shadow-xs`
+                          : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100',
+                      ].join(' ')}
+                    >
+                      <Icon className="h-4 w-4" aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             {/* Tarla Seçimi (Tekli / Çoklu Toplu İşlem) */}
             <div className="rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5">
@@ -489,10 +767,12 @@ export function ActivityFormModal({
                 <p className="text-xs font-bold text-stone-800">
                   {isHarvest
                     ? 'Hasat Edilen Tarla'
-                    : `Tarla Seçimi (${selectedFields.length} tarla • ${selectedTotalDekar.toLocaleString('tr-TR')} Dekar)`}
+                    : isEditMode
+                      ? 'İşlem Yapılan Tarla'
+                      : `Tarla Seçimi (${selectedFields.length} tarla • ${selectedTotalDekar.toLocaleString('tr-TR')} Dekar)`}
                 </p>
 
-                {!isHarvest && actionableFields.length > 1 && (
+                {!isSingleFieldMode && actionableFields.length > 1 && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -821,7 +1101,7 @@ export function ActivityFormModal({
             {/* HASAT & VERİM ALANLARI */}
             {isHarvest && (
               <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-semibold text-stone-700">
                       Toplam Alınan Ürün
@@ -857,6 +1137,22 @@ export function ActivityFormModal({
 
                   <div>
                     <label className="block text-xs font-semibold text-stone-700">
+                      Ürün Kg Satış Fiyatı (TL/kg - Opsiyonel)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="Ürün kg satış fiyatı TL"
+                      value={salePricePerKg}
+                      onChange={(e) => setSalePricePerKg(e.target.value)}
+                      placeholder="Örn: 11.50"
+                      className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-stone-700">
                       Nem / Kalite Notu
                     </label>
                     <input
@@ -873,20 +1169,41 @@ export function ActivityFormModal({
                 {harvestPreview && (
                   <div
                     data-testid="harvest-live-calc"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-700 px-3.5 py-2.5 text-xs text-white"
+                    className="space-y-1.5 rounded-xl bg-amber-700 px-3.5 py-2.5 text-xs text-white"
                   >
-                    <span>
-                      Toplam: <strong>{harvestPreview.totalYieldKg.toLocaleString('tr-TR')} kg</strong>
-                    </span>
-                    <span className="text-sm font-bold text-amber-200">
-                      Dekara Ortalama Verim: {harvestPreview.yieldPerDekarKg.toLocaleString('tr-TR')} kg/da
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        Toplam: <strong>{harvestPreview.totalYieldKg.toLocaleString('tr-TR')} kg</strong>
+                      </span>
+                      <span className="text-sm font-bold text-amber-200">
+                        Dekara Ortalama Verim: {harvestPreview.yieldPerDekarKg.toLocaleString('tr-TR')} kg/da
+                      </span>
+                    </div>
+                    {harvestRevenuePreview !== undefined && (
+                      <div
+                        data-testid="harvest-live-revenue"
+                        className="flex flex-wrap items-center justify-between gap-2 border-t border-amber-500/50 pt-1.5"
+                      >
+                        <span className="text-emerald-200">
+                          Hesaplanan Gelir ({validSalePricePerKg?.toLocaleString('tr-TR')} TL/kg):
+                        </span>
+                        <span className="text-sm font-extrabold text-emerald-200">
+                          {harvestRevenuePreview.toLocaleString('tr-TR')} TL
+                          {harvestRevenuePerDekar !== undefined && (
+                            <span className="ml-1.5 text-[11px] font-semibold text-amber-100">
+                              ({harvestRevenuePerDekar.toLocaleString('tr-TR')} TL/da)
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
                 <p className="text-[11px] text-amber-900/80">
-                  Hasat kaydedildiğinde tarlanın aktif ekim sezonu otomatik olarak{' '}
-                  <strong>Hasat Edildi</strong> durumuna alınıp verim özetiyle arşivlenir.
+                  {isEditMode
+                    ? 'Hasat bilgileri ve varsa otomatik ürün satışı gelir kaydı güncellenecektir.'
+                    : 'Hasat kaydedildiğinde aktif ekim sezonu arşivlenir; kg satış fiyatı girilirse Gelir & Gider sekmesine otomatik ürün satışı geliri eklenir.'}
                 </p>
               </div>
             )}
@@ -996,10 +1313,14 @@ export function ActivityFormModal({
               className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"
             >
               {submitting
-                ? 'Kaydediliyor...'
-                : !isHarvest && selectedFields.length > 1
-                  ? `${selectedFields.length} Tarlaya Toplu Kaydet`
-                  : 'İşlemi Kaydet'}
+                ? isEditMode
+                  ? 'Güncelleniyor...'
+                  : 'Kaydediliyor...'
+                : isEditMode
+                  ? 'Değişiklikleri Kaydet'
+                  : !isHarvest && selectedFields.length > 1
+                    ? `${selectedFields.length} Tarlaya Toplu Kaydet`
+                    : 'İşlemi Kaydet'}
             </button>
           </div>
         </form>

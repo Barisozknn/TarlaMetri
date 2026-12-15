@@ -9,6 +9,7 @@ import {
   recordFieldActivities,
   recordHarvestActivity,
   startNewCropSeason,
+  updateFieldActivity,
   updateFieldRecord,
 } from './database';
 
@@ -259,5 +260,89 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     expect(harvestRes?.season.totalYieldKg).toBe(22000);
     expect(harvestRes?.season.yieldPerDekarKg).toBe(550);
     expect(harvestRes?.activity.harvestDetails?.yieldPerDekarKg).toBe(550);
+  });
+
+  it('hasat kg satış fiyatı girildiğinde otomatik gelir oluşturur ve düzenlemede senkronize eder', async () => {
+    const f1 = { ...makeField('rev-1', 'Tosba Çayırı'), calculatedAreaDekar: 10, currentCrop: 'Buğday' };
+    await addFields([f1], testDb);
+
+    await startNewCropSeason(
+      {
+        fieldId: 'rev-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-20',
+      },
+      testDb,
+    );
+
+    const res = await recordHarvestActivity(
+      {
+        fieldId: 'rev-1',
+        harvestDate: '2026-07-10',
+        amount: 5000,
+        unit: 'kg',
+        salePricePerKgTry: 11.5,
+        cost: 4000,
+        notes: 'TMO teslim edildi',
+      },
+      testDb,
+    );
+
+    expect(res).not.toBeNull();
+    expect(res?.activity.harvestDetails?.salePricePerKgTry).toBe(11.5);
+    expect(res?.activity.harvestDetails?.totalRevenueTry).toBe(57500);
+    expect(res?.season.totalRevenueTry).toBe(57500);
+
+    // Hem gider (4000 TL) hem gelir (57500 TL) finans kaydı otomatik oluşmalı
+    const finBefore = await testDb.financial_records
+      .where('activityId')
+      .equals(res!.activity.id)
+      .toArray();
+    expect(finBefore).toHaveLength(2);
+    const incomeBefore = finBefore.find((r) => r.recordType === 'income');
+    const expenseBefore = finBefore.find((r) => r.recordType === 'expense');
+    expect(incomeBefore?.amountTry).toBe(57500);
+    expect(incomeBefore?.unitPriceTry).toBe(11.5);
+    expect(expenseBefore?.amountTry).toBe(4000);
+
+    // İşlemi düzenle: miktarı 6000 kg, fiyatı 12 TL/kg, notu güncelle, maliyeti kaldır
+    const updated = await updateFieldActivity(
+      {
+        id: res!.activity.id,
+        fieldId: 'rev-1',
+        activityType: 'harvest',
+        date: '2026-07-12',
+        notes: 'Peşin satıldı',
+        harvest: {
+          amount: 6000,
+          unit: 'kg',
+          salePricePerKgTry: 12,
+          moistureOrQuality: '%11 nem',
+        },
+      },
+      testDb,
+    );
+
+    expect(updated?.harvestDetails?.totalYieldKg).toBe(6000);
+    expect(updated?.harvestDetails?.yieldPerDekarKg).toBe(600);
+    expect(updated?.harvestDetails?.totalRevenueTry).toBe(72000);
+    expect(updated?.notes).toBe('Peşin satıldı');
+    expect(updated?.cost).toBeUndefined();
+
+    // Finans kayıtları: gider silinmiş, gelir aynı id ile 72000 TL olarak güncellenmiş olmalı
+    const finAfter = await testDb.financial_records
+      .where('activityId')
+      .equals(res!.activity.id)
+      .toArray();
+    expect(finAfter).toHaveLength(1);
+    expect(finAfter[0].id).toBe(incomeBefore?.id);
+    expect(finAfter[0].amountTry).toBe(72000);
+    expect(finAfter[0].unitPriceTry).toBe(12);
+
+    // Bağlı sezon da güncellenmiş olmalı
+    const updatedSeason = await testDb.crop_seasons.get(res!.season.id);
+    expect(updatedSeason?.totalYieldKg).toBe(6000);
+    expect(updatedSeason?.totalRevenueTry).toBe(72000);
   });
 });

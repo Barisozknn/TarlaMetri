@@ -14,7 +14,7 @@ import { SoilScoreCard } from './SoilScoreCard';
 interface SoilAnalysisViewProps {
   fields: Field[];
   analyses: SoilAnalysis[];
-  searchQuery: string;
+  searchQuery?: string;
   onOpenAddForm: (fieldId?: string) => void;
   onDeleteAnalysis: (id: string) => void;
 }
@@ -22,7 +22,7 @@ interface SoilAnalysisViewProps {
 export function SoilAnalysisView({
   fields,
   analyses,
-  searchQuery,
+  searchQuery = '',
   onOpenAddForm,
   onDeleteAnalysis,
 }: SoilAnalysisViewProps) {

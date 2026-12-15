@@ -195,6 +195,7 @@ export async function restoreDatabaseBackup(
       targetDb.field_activities,
       targetDb.soil_analyses,
       targetDb.financial_records,
+      targetDb.sync_deletions,
     ],
     async () => {
       if (mode === 'replace') {
@@ -203,6 +204,18 @@ export async function restoreDatabaseBackup(
         await targetDb.field_activities.clear();
         await targetDb.soil_analyses.clear();
         await targetDb.financial_records.clear();
+        await targetDb.sync_deletions.clear();
+      } else {
+        const restoredKeys = [
+          ...fields.map((f) => `fields:${f.id}`),
+          ...crop_seasons.map((s) => `crop_seasons:${s.id}`),
+          ...field_activities.map((a) => `field_activities:${a.id}`),
+          ...soil_analyses.map((s) => `soil_analyses:${s.id}`),
+          ...financial_records.map((r) => `financial_records:${r.id}`),
+        ];
+        if (restoredKeys.length > 0) {
+          await targetDb.sync_deletions.bulkDelete(restoredKeys);
+        }
       }
 
       if (fields.length > 0) await targetDb.fields.bulkPut(fields);
@@ -241,6 +254,7 @@ export async function clearAllLocalData(
       targetDb.soil_analyses,
       targetDb.weather_cache,
       targetDb.financial_records,
+      targetDb.sync_deletions,
     ],
     async () => {
       await targetDb.fields.clear();
@@ -249,6 +263,7 @@ export async function clearAllLocalData(
       await targetDb.soil_analyses.clear();
       await targetDb.weather_cache.clear();
       await targetDb.financial_records.clear();
+      await targetDb.sync_deletions.clear();
     },
   );
 }
