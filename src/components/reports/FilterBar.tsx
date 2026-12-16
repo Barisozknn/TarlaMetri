@@ -31,6 +31,7 @@ const ENTRY_TYPE_OPTIONS: { id: TimelineEntryType; label: string }[] = [
   { id: 'pesticide', label: 'İlaçlama' },
   { id: 'harvest', label: 'Hasat & Verim' },
   { id: 'planting', label: 'Ekim' },
+  { id: 'observation', label: 'Gözlem & Fotoğraf' },
   { id: 'soil_analysis', label: 'Toprak Analizi' },
   { id: 'irrigation', label: 'Sulama' },
   { id: 'tillage', label: 'Toprak İşleme' },

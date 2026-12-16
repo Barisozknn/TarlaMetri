@@ -17,6 +17,7 @@ import { getFirebaseServices } from '../../lib/firebaseClient';
 
 interface AuthModalProps {
   open: boolean;
+  isFirstLaunch?: boolean;
   onClose: () => void;
   onAuthenticated: () => void;
 }
@@ -47,7 +48,12 @@ function mapFirebaseAuthError(err: unknown): string {
   }
 }
 
-export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
+export function AuthModal({
+  open,
+  isFirstLaunch = false,
+  onClose,
+  onAuthenticated,
+}: AuthModalProps) {
   const [mode, setMode] = useState<AuthMode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -131,14 +137,18 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             </div>
             <div>
               <h2 id="auth-modal-title" className="text-base font-bold text-stone-900">
-                {mode === 'login'
-                  ? 'Firebase Bulut Girişi'
-                  : mode === 'signup'
-                    ? 'Ücretsiz Bulut Hesabı Oluştur'
-                    : 'Şifre Sıfırlama'}
+                {isFirstLaunch && mode !== 'reset'
+                  ? "TarlaMetri'ye Hoş Geldiniz"
+                  : mode === 'login'
+                    ? 'Hesabına Giriş Yap'
+                    : mode === 'signup'
+                      ? 'Hesap Oluştur'
+                      : 'Şifre Sıfırlama'}
               </h2>
               <p className="text-xs text-stone-500">
-                Telefon ve bilgisayar arasında tarlalarınızı eşitleyin
+                {isFirstLaunch && mode !== 'reset'
+                  ? 'Verilerinizi tüm cihazlarınızda eşitlemek için giriş yapın veya kayıt olun'
+                  : 'Telefon ve bilgisayar arasında tarlalarınızı eşitleyin'}
               </p>
             </div>
           </div>
@@ -177,7 +187,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                   : 'text-stone-600 hover:text-stone-900',
               ].join(' ')}
             >
-              Ücretsiz Kayıt Ol
+              Kayıt Ol
             </button>
           </div>
 
@@ -250,7 +260,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               {mode === 'login'
                 ? 'Giriş Yap ve Eşitle'
                 : mode === 'signup'
-                  ? 'Ücretsiz Hesap Oluştur'
+                  ? 'Hesap Oluştur'
                   : 'Sıfırlama Bağlantısı Gönder'}
             </span>
           </button>
@@ -274,6 +284,21 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               </button>
             )}
           </div>
+
+          {isFirstLaunch && (
+            <div className="border-t border-stone-200 pt-3.5 text-center">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-10 w-full items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+              >
+                Kayıt Olmadan Devam Et
+              </button>
+              <p className="mt-1.5 text-[11px] text-stone-400">
+                Dilediğiniz zaman Ayarlar &amp; Bulut sekmesinden giriş yapabilirsiniz.
+              </p>
+            </div>
+          )}
         </form>
       </div>
     </div>

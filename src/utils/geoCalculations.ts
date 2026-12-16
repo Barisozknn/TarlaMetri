@@ -104,6 +104,85 @@ export function createAccuracyCirclePolygon(
   };
 }
 
+export interface PolygonEdgeMeasurement {
+  index: number;
+  midpoint: [number, number];
+  lengthMeters: number;
+  label: string;
+}
+
+/**
+ * İki WGS84 koordinatı ([boylam, enlem]) arasındaki mesafeyi Haversine formülü ile
+ * metre cinsinden hesaplar.
+ */
+export function calculateDistanceMeters(
+  p1: [number, number],
+  p2: [number, number],
+): number {
+  const [lng1, lat1] = p1;
+  const [lng2, lat2] = p2;
+  const R = 6371000;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLng / 2) *
+      Math.sin(dLng / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 10) / 10;
+}
+
+export function formatDistanceLabelTR(meters: number): string {
+  if (meters >= 1000) {
+    return `${(Math.round((meters / 1000) * 100) / 100).toLocaleString('tr-TR')} km`;
+  }
+  return `${Math.round(meters).toLocaleString('tr-TR')} m`;
+}
+
+/**
+ * Çizilen köşe noktaları arasındaki kenar uzunluklarını (metre), orta noktalarını
+ * ve toplam çevre uzunluğunu hesaplar.
+ */
+export function calculatePolygonEdges(
+  points: [number, number][],
+  closed = true,
+): { edges: PolygonEdgeMeasurement[]; totalPerimeterMeters: number } {
+  if (points.length < 2) {
+    return { edges: [], totalPerimeterMeters: 0 };
+  }
+
+  const edges: PolygonEdgeMeasurement[] = [];
+  let total = 0;
+
+  const pushEdge = (a: [number, number], b: [number, number], index: number) => {
+    const lengthMeters = calculateDistanceMeters(a, b);
+    total += lengthMeters;
+    edges.push({
+      index,
+      midpoint: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2],
+      lengthMeters,
+      label: formatDistanceLabelTR(lengthMeters),
+    });
+  };
+
+  for (let i = 0; i < points.length - 1; i++) {
+    pushEdge(points[i], points[i + 1], i);
+  }
+
+  if (closed && points.length >= 3) {
+    pushEdge(points[points.length - 1], points[0], points.length - 1);
+  }
+
+  return {
+    edges,
+    totalPerimeterMeters: Math.round(total * 10) / 10,
+  };
+}
+
 /**
  * Koordinatı okunaklı Türkiye formatına dönüştürür (Örn: 38.96370° K, 35.24330° D).
  */

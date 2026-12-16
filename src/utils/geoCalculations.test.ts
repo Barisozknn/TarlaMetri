@@ -6,9 +6,12 @@ import {
   calculateAreaM2,
   calculateBbox,
   calculateCenter,
+  calculateDistanceMeters,
+  calculatePolygonEdges,
   createAccuracyCirclePolygon,
   findFieldContainingPoint,
   formatCoordinatesTR,
+  formatDistanceLabelTR,
   splitPolygonByLine,
 } from './geoCalculations';
 
@@ -153,5 +156,35 @@ describe('geoCalculations — Alan, Merkez ve "Hangi Tarlamdayım?" Testleri', (
   it('poligon dışından geçen kesme çizgisinde bölme yapmaz (null döndürür)', () => {
     const split = splitPolygonByLine(samplePolygon, [32.4, 37.86], [32.4, 37.88]);
     expect(split).toBeNull();
+  });
+
+  it('iki nokta arasındaki mesafeyi metre olarak hesaplar ve Türkçe biçimlendirir', () => {
+    const dist = calculateDistanceMeters([32.5, 37.87], [32.50114, 37.87]);
+    expect(dist).toBeGreaterThan(95);
+    expect(dist).toBeLessThan(105);
+
+    expect(formatDistanceLabelTR(142.4)).toBe('142 m');
+    expect(formatDistanceLabelTR(1250)).toBe('1,25 km');
+  });
+
+  it('elle çizilen poligon kenar uzunluklarını, orta noktalarını ve toplam çevreyi hesaplar', () => {
+    const triangle: [number, number][] = [
+      [32.5, 37.87],
+      [32.50114, 37.87],
+      [32.50114, 37.8709],
+    ];
+
+    const open = calculatePolygonEdges(triangle, false);
+    expect(open.edges).toHaveLength(2);
+    expect(open.totalPerimeterMeters).toBeGreaterThan(190);
+    expect(open.totalPerimeterMeters).toBeLessThan(210);
+
+    const closed = calculatePolygonEdges(triangle, true);
+    expect(closed.edges).toHaveLength(3);
+    expect(closed.edges[0].midpoint[0]).toBeCloseTo(32.50057, 5);
+    expect(closed.edges[0].midpoint[1]).toBeCloseTo(37.87, 5);
+    expect(closed.edges[0].label).toMatch(/^\d+ m$/);
+    expect(closed.totalPerimeterMeters).toBeGreaterThan(330);
+    expect(closed.totalPerimeterMeters).toBeLessThan(355);
   });
 });

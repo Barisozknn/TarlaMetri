@@ -14,14 +14,28 @@ import {
   Plus,
   AlertTriangle,
   ClipboardPlus,
+  Handshake,
+  Camera,
 } from 'lucide-react';
 import {
   CROP_OPTIONS,
+  LAND_USE_LABELS,
   OWNERSHIP_LABELS,
   getCropColor,
+  getFieldLandUse,
+  isNonCropLandUse,
 } from '../../constants/crops';
-import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
+import type {
+  CropSeason,
+  Field,
+  FieldActivity,
+  FieldLeaseInfo,
+  LandUseType,
+  OwnershipType,
+} from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
+import { formatLeaseSummary } from '../../utils/leaseCalculator';
+import { LeaseConfigFields } from './LeaseConfigFields';
 
 interface FieldDetailSheetProps {
   field: Field | null;
@@ -34,6 +48,7 @@ interface FieldDetailSheetProps {
   onStartSplitField: (field: Field) => void;
   onStartNewSeason?: (field: Field) => void;
   onAddActivity?: (field: Field) => void;
+  onOpenPhotos?: (field: Field) => void;
 }
 
 export function FieldDetailSheet({
@@ -47,11 +62,14 @@ export function FieldDetailSheet({
   onStartSplitField,
   onStartNewSeason,
   onAddActivity,
+  onOpenPhotos,
 }: FieldDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [customName, setCustomName] = useState('');
   const [ownershipType, setOwnershipType] = useState<OwnershipType>('own');
+  const [landUseType, setLandUseType] = useState<LandUseType>('cropland');
+  const [leaseInfo, setLeaseInfo] = useState<FieldLeaseInfo | undefined>(undefined);
   const [currentCrop, setCurrentCrop] = useState('');
   const [color, setColor] = useState('#f59e0b');
   const [notes, setNotes] = useState('');
@@ -62,6 +80,8 @@ export function FieldDetailSheet({
     setConfirmDelete(false);
     setCustomName(field.customName);
     setOwnershipType(field.ownershipType);
+    setLandUseType(getFieldLandUse(field));
+    setLeaseInfo(field.leaseInfo);
     setCurrentCrop(field.currentCrop ?? '');
     setColor(field.color);
     setNotes(field.notes ?? '');
@@ -70,6 +90,9 @@ export function FieldDetailSheet({
   if (!field) return null;
 
   const ownershipMeta = OWNERSHIP_LABELS[field.ownershipType];
+  const currentLandUse = getFieldLandUse(field);
+  const nonCropLand = isNonCropLandUse(currentLandUse);
+  const leaseSummary = formatLeaseSummary(field);
   const tkgm = field.tkgmInfo;
   const locationParts = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean);
   const fieldSeasons = [...seasons].sort((a, b) =>
@@ -78,13 +101,29 @@ export function FieldDetailSheet({
   const activeSeason = fieldSeasons.find((s) => s.status === 'active') ?? null;
   const pastSeasons = fieldSeasons.filter((s) => s.status !== 'active');
   const phiWarning = getActivePhiWarning(activities);
+  const photoCount = activities.reduce(
+    (sum, a) => sum + (a.photos?.length ?? 0),
+    0,
+  );
 
   const handleSave = () => {
+    const cleanedLease: FieldLeaseInfo | undefined =
+      ownershipType === 'rented' && leaseInfo
+        ? {
+            ...leaseInfo,
+            landlordName: leaseInfo.landlordName?.trim() || undefined,
+          }
+        : undefined;
+
     onUpdateField({
       ...field,
       customName: customName.trim() || field.customName,
       ownershipType,
-      currentCrop: currentCrop || undefined,
+      landUseType,
+      leaseInfo: cleanedLease,
+      currentCrop: isNonCropLandUse(landUseType)
+        ? undefined
+        : currentCrop || undefined,
       color,
       notes: notes.trim() || undefined,
       updatedAt: new Date().toISOString(),
@@ -115,11 +154,23 @@ export function FieldDetailSheet({
             >
               {ownershipMeta.label}
             </span>
-            {field.currentCrop && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+            {nonCropLand ? (
+              <span
+                className={[
+                  'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                  LAND_USE_LABELS[currentLandUse].badgeClass,
+                ].join(' ')}
+              >
                 <Sprout className="h-3 w-3" />
-                {field.currentCrop}
+                {LAND_USE_LABELS[currentLandUse].label}
               </span>
+            ) : (
+              field.currentCrop && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                  <Sprout className="h-3 w-3" />
+                  {field.currentCrop}
+                </span>
+              )
             )}
           </div>
           <h3 className="mt-1.5 truncate text-base font-bold text-stone-900">
@@ -204,6 +255,13 @@ export function FieldDetailSheet({
             </div>
           )}
 
+          {leaseSummary && (
+            <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-900">
+              <Handshake className="h-3.5 w-3.5 shrink-0 text-sky-700" />
+              <span>{leaseSummary}</span>
+            </div>
+          )}
+
           {field.notes && (
             <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200/80 bg-amber-50/50 px-3 py-2 text-xs text-stone-700">
               <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
@@ -211,8 +269,23 @@ export function FieldDetailSheet({
             </div>
           )}
 
-          {/* Aktif Ekim Dönemi & Geçmiş Sezon Özeti */}
-          {field.ownershipType !== 'neighbor' && (
+          {/* Aktif Ekim Dönemi veya Çayır/Mera Bilgisi */}
+          {field.ownershipType !== 'neighbor' && nonCropLand && (
+            <div className="mt-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-950">
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-emerald-800">
+                <Sprout className="h-3.5 w-3.5 text-emerald-700" />
+                {LAND_USE_LABELS[currentLandUse].label} Alanı
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed text-emerald-900/85">
+                Bu parsel ürün ekimi yerine{' '}
+                <strong>{LAND_USE_LABELS[currentLandUse].label.toLocaleLowerCase('tr-TR')}</strong>{' '}
+                olarak işaretli. Gübreleme, bakım, biçim/hasat, gözlem ve fotoğraf kayıtları
+                ekleyebilirsiniz.
+              </p>
+            </div>
+          )}
+
+          {field.ownershipType !== 'neighbor' && !nonCropLand && (
             <div className="mt-2.5 rounded-xl border border-stone-200 bg-stone-50/80 p-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-stone-600">
@@ -297,6 +370,16 @@ export function FieldDetailSheet({
                 İşlem Ekle
               </button>
             )}
+            {onOpenPhotos && field.ownershipType !== 'neighbor' && (
+              <button
+                type="button"
+                onClick={() => onOpenPhotos(field)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 transition hover:bg-teal-100"
+              >
+                <Camera className="h-3.5 w-3.5 text-teal-700" />
+                Fotoğraflar{photoCount > 0 ? ` (${photoCount})` : ''}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setEditing(true)}
@@ -348,10 +431,57 @@ export function FieldDetailSheet({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div>
+            <span className="block text-[11px] font-semibold text-stone-700">
+              Arazi Kullanımı
+            </span>
+            <div
+              role="group"
+              aria-label="Arazi kullanımı"
+              className="mt-1 grid grid-cols-3 gap-1 rounded-xl border border-stone-200 bg-stone-50 p-1"
+            >
+              {(['cropland', 'meadow', 'pasture'] as const).map((useType) => {
+                const active = landUseType === useType;
+                return (
+                  <button
+                    key={useType}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => {
+                      setLandUseType(useType);
+                      if (isNonCropLandUse(useType)) {
+                        setCurrentCrop('');
+                        if (ownershipType !== 'neighbor') {
+                          setColor(LAND_USE_LABELS[useType].defaultColor);
+                        }
+                      } else if (ownershipType !== 'neighbor') {
+                        setColor(
+                          currentCrop
+                            ? getCropColor(currentCrop)
+                            : OWNERSHIP_LABELS[ownershipType].defaultColor,
+                        );
+                      }
+                    }}
+                    className={[
+                      'rounded-lg px-2 py-1 text-[11px] font-semibold transition',
+                      active
+                        ? useType === 'pasture'
+                          ? 'bg-lime-600 text-white shadow-xs'
+                          : 'bg-emerald-700 text-white shadow-xs'
+                        : 'text-stone-600 hover:bg-white hover:text-stone-900',
+                    ].join(' ')}
+                  >
+                    {LAND_USE_LABELS[useType].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className={isNonCropLandUse(landUseType) ? 'grid grid-cols-1 gap-2' : 'grid grid-cols-2 gap-2'}>
             <div>
               <label className="block text-[11px] font-semibold text-stone-700">
-                Tarla Tipi
+                Mülkiyet Durumu
               </label>
               <select
                 value={ownershipType}
@@ -360,39 +490,51 @@ export function FieldDetailSheet({
                   setOwnershipType(val);
                   if (val === 'neighbor') {
                     setColor(OWNERSHIP_LABELS.neighbor.defaultColor);
+                  } else if (isNonCropLandUse(landUseType)) {
+                    setColor(LAND_USE_LABELS[landUseType].defaultColor);
                   }
                 }}
                 className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs focus:border-emerald-600 focus:outline-none"
               >
-                <option value="own">Kendi Tarlam</option>
-                <option value="rented">Kiralık Tarla</option>
+                <option value="own">Kendi Arazim</option>
+                <option value="rented">Kiralık</option>
                 <option value="neighbor">Komşu / Referans</option>
               </select>
             </div>
 
-            <div>
-              <label className="block text-[11px] font-semibold text-stone-700">
-                Ekili Ürün
-              </label>
-              <select
-                value={currentCrop}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setCurrentCrop(val);
-                  const c = getCropColor(val);
-                  if (c && ownershipType !== 'neighbor') setColor(c);
-                }}
-                className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs focus:border-emerald-600 focus:outline-none"
-              >
-                <option value="">Seçilmedi</option>
-                {CROP_OPTIONS.map((crop) => (
-                  <option key={crop.id} value={crop.name}>
-                    {crop.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {!isNonCropLandUse(landUseType) && (
+              <div>
+                <label className="block text-[11px] font-semibold text-stone-700">
+                  Ekili Ürün
+                </label>
+                <select
+                  value={currentCrop}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCurrentCrop(val);
+                    const c = getCropColor(val);
+                    if (c && ownershipType !== 'neighbor') setColor(c);
+                  }}
+                  className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="">Seçilmedi</option>
+                  {CROP_OPTIONS.map((crop) => (
+                    <option key={crop.id} value={crop.name}>
+                      {crop.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
+
+          {ownershipType === 'rented' && (
+            <LeaseConfigFields
+              value={leaseInfo}
+              areaDekar={field.calculatedAreaDekar}
+              onChange={setLeaseInfo}
+            />
+          )}
 
           <div className="flex items-end gap-2">
             <div className="flex-1">

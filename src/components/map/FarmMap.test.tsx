@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import type { Field } from '../../types';
 import { FarmMap } from './FarmMap';
 
@@ -17,12 +17,26 @@ const mockMarkerAddTo = vi.fn();
 const mockMarkerRemove = vi.fn();
 
 let loadCallback: (() => void) | null = null;
+let clickCallback: ((e: { lngLat: { lng: number; lat: number }; point: { x: number; y: number } }) => void) | null = null;
+
+interface CreatedMarkerRecord {
+  element?: HTMLElement;
+  draggable?: boolean;
+  lngLat: [number, number];
+  listeners: Record<string, () => void>;
+}
+let createdMarkers: CreatedMarkerRecord[] = [];
 
 vi.mock('maplibre-gl', () => {
   class MockMap {
-    on(event: string, cb: () => void) {
+    on(event: string, cb: (...args: unknown[]) => void) {
       if (event === 'load') {
-        loadCallback = cb;
+        loadCallback = cb as () => void;
+      } else if (event === 'click') {
+        clickCallback = cb as (e: {
+          lngLat: { lng: number; lat: number };
+          point: { x: number; y: number };
+        }) => void;
       }
       return this;
     }
@@ -90,8 +104,28 @@ vi.mock('maplibre-gl', () => {
   }
 
   class MockMarker {
-    setLngLat(...args: unknown[]) {
-      mockMarkerSetLngLat(...args);
+    private record: CreatedMarkerRecord;
+
+    constructor(options?: { element?: HTMLElement; draggable?: boolean }) {
+      this.record = {
+        element: options?.element,
+        draggable: options?.draggable,
+        lngLat: [0, 0],
+        listeners: {},
+      };
+      createdMarkers.push(this.record);
+    }
+
+    setLngLat(coords: [number, number]) {
+      this.record.lngLat = coords;
+      mockMarkerSetLngLat(coords);
+      return this;
+    }
+    getLngLat() {
+      return { lng: this.record.lngLat[0], lat: this.record.lngLat[1] };
+    }
+    on(event: string, cb: () => void) {
+      this.record.listeners[event] = cb;
       return this;
     }
     addTo(...args: unknown[]) {
@@ -155,6 +189,8 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
   beforeEach(() => {
     vi.clearAllMocks();
     loadCallback = null;
+    clickCallback = null;
+    createdMarkers = [];
     watchSuccessCb = null;
     watchErrorCb = null;
 
@@ -165,6 +201,10 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
         clearWatch: mockClearWatch,
       },
     });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('varsayılan Hibrit Uydu katmanıyla açılır ve Saf Uydu / Sokak katmanlarına geçer', () => {
@@ -379,5 +419,127 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     );
     expect(mapRoot).toHaveAttribute('data-color-mode', 'custom');
     expect(screen.queryByTestId('crop-color-legend')).not.toBeInTheDocument();
+  });
+
+  it('köy/ilçe arayıp seçildiğinde haritayı ilgili konuma götürür', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          place_id: 555,
+          lat: '41.55',
+          lon: '26.82',
+          name: 'Havsa',
+          display_name: 'Havsa, Edirne, Türkiye',
+          boundingbox: ['41.50', '41.60', '26.75', '26.90'],
+          address: { province: 'Edirne', town: 'Havsa' },
+        },
+      ],
+    } as Response);
+
+    render(<FarmMap fields={[testField]} />);
+    act(() => {
+      loadCallback?.();
+    });
+
+    fireEvent.click(screen.getByTestId('map-place-search-trigger'));
+    const input = screen.getByLabelText('Haritada köy, mahalle veya ilçe ara');
+    fireEvent.change(input, { target: { value: 'Havsa' } });
+    fireEvent.submit(input.closest('form')!);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('map-place-search-results')).toHaveTextContent('Havsa');
+    });
+
+    fireEvent.click(screen.getByRole('option', { name: /Havsa/i }));
+    expect(mockFitBounds).toHaveBeenCalledWith(
+      [
+        [26.75, 41.5],
+        [26.9, 41.6],
+      ],
+      expect.objectContaining({ maxZoom: 15 }),
+    );
+  });
+
+  it('tarla etiketlerini açıp kapatabilir ve elle çizimde kenar uzunlukları ile sürüklenebilir köşe tutamaçlarını üretir', () => {
+    render(<FarmMap fields={[testField]} />);
+    act(() => {
+      loadCallback?.();
+    });
+
+    const mapRoot = screen.getByTestId('farm-map-root');
+    expect(mapRoot).toHaveAttribute('data-show-labels', 'true');
+
+    // Tarla etiketlerini gizle
+    const labelToggle = screen.getByRole('button', {
+      name: 'Tarla etiketlerini göster veya gizle',
+    });
+    fireEvent.click(labelToggle);
+    expect(mapRoot).toHaveAttribute('data-show-labels', 'false');
+
+    // Elle çizim moduna geç ve 3 köşe ekle
+    fireEvent.click(screen.getByRole('button', { name: 'Haritada elle tarla çiz' }));
+    act(() => {
+      clickCallback?.({ lngLat: { lng: 32.5, lat: 37.87 }, point: { x: 10, y: 10 } });
+    });
+    act(() => {
+      clickCallback?.({ lngLat: { lng: 32.50114, lat: 37.87 }, point: { x: 20, y: 10 } });
+    });
+    act(() => {
+      clickCallback?.({ lngLat: { lng: 32.50114, lat: 37.8709 }, point: { x: 20, y: 20 } });
+    });
+
+    // Çevre rozeti görünmeli
+    expect(screen.getByTestId('draw-perimeter-badge')).toHaveTextContent(/Çevre:/);
+
+    // Sürüklenebilir köşe tutamaçları ve kenar uzunluğu etiketleri oluşturulmuş olmalı
+    const draggableVertices = createdMarkers.filter(
+      (m) => m.draggable === true && m.element?.dataset.testid === 'draw-vertex-handle',
+    );
+    const edgeLabels = createdMarkers.filter(
+      (m) => m.element?.dataset.testid === 'draw-edge-length-label',
+    );
+    expect(draggableVertices.length).toBeGreaterThanOrEqual(3);
+    expect(edgeLabels.length).toBeGreaterThanOrEqual(3);
+
+    // Son oluşturulan köşe tutamacını sürükleyip bırakmayı simüle et
+    const lastVertex = draggableVertices[draggableVertices.length - 1];
+    lastVertex.lngLat = [32.502, 37.8715];
+    act(() => {
+      lastVertex.listeners.dragend?.();
+    });
+    expect(screen.getByTestId('draw-perimeter-badge')).toHaveTextContent(/Çevre:/);
+  });
+
+  it('Çayır ve Mera parsellerini harita lejandında ayrı gösterir ve detay panelinde ekim yerine çayır/mera bilgisi sunar', () => {
+    const meadowField: Field = {
+      ...testField,
+      id: 'cayir-1',
+      customName: 'Dere Kenarı Çayırı',
+      landUseType: 'meadow',
+      currentCrop: undefined,
+      color: '#22c55e',
+    };
+
+    render(
+      <FarmMap
+        fields={[meadowField]}
+        selectedFieldId={meadowField.id}
+        onUpdateField={vi.fn()}
+        onDeleteField={vi.fn()}
+        onStartNewSeason={vi.fn()}
+      />,
+    );
+    act(() => {
+      loadCallback?.();
+    });
+
+    const legend = screen.getByTestId('crop-color-legend');
+    expect(legend).toHaveTextContent('Çayır');
+    expect(legend).toHaveTextContent('42,5 da');
+
+    const sheet = screen.getByTestId('field-detail-sheet');
+    expect(sheet).toHaveTextContent('Çayır Alanı');
+    expect(screen.queryByRole('button', { name: /Yeni Ekim/i })).not.toBeInTheDocument();
   });
 });

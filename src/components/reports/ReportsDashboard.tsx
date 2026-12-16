@@ -13,6 +13,8 @@ import {
   Tractor,
   FlaskConical,
   Layers,
+  AlertTriangle,
+  CheckCircle2,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
@@ -27,6 +29,7 @@ import {
   filterTimelineEntries,
   type HistoryFilterCriteria,
 } from '../../utils/historyFilter';
+import { evaluateRotationHistory } from '../../utils/rotationAdvisor';
 import { FilterBar } from './FilterBar';
 
 interface ReportsDashboardProps {
@@ -589,47 +592,90 @@ export function ReportsDashboard({
           </p>
         ) : (
           <div className="mt-4 space-y-3">
-            {analytics.rotations.map((rot) => (
-              <div
-                key={rot.fieldId}
-                className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-stone-900">
-                    {rot.fieldName}
-                  </span>
-                  <span className="text-[11px] font-semibold text-stone-500">
-                    {rot.areaDekar.toLocaleString('tr-TR')} Dekar
-                  </span>
-                </div>
+            {analytics.rotations.map((rot) => {
+              const fieldSeasons = seasons.filter((s) => s.fieldId === rot.fieldId);
+              const rotationStatus = evaluateRotationHistory(fieldSeasons);
 
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {rot.steps.map((step, idx) => (
-                    <div key={`${rot.fieldId}-${idx}`} className="flex items-center gap-2">
-                      <span
-                        className={[
-                          'rounded-lg border px-2.5 py-1 text-xs font-semibold',
-                          step.status === 'active'
-                            ? 'border-emerald-300 bg-emerald-100 text-emerald-950'
-                            : 'border-stone-200 bg-white text-stone-700',
-                        ].join(' ')}
-                      >
-                        <span className="text-[10px] font-normal text-stone-500">
-                          {step.seasonLabel.replace(' Sezonu', '')}:{' '}
-                        </span>
-                        {step.cropName}
-                        {step.yieldPerDekarKg
-                          ? ` (${step.yieldPerDekarKg} kg/da)`
-                          : ''}
+              return (
+                <div
+                  key={rot.fieldId}
+                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-stone-900">
+                        {rot.fieldName}
                       </span>
-                      {idx < rot.steps.length - 1 && (
-                        <span className="text-xs font-bold text-stone-400">&rarr;</span>
+                      {rotationStatus && (
+                        <span
+                          data-testid="rotation-status-badge"
+                          className={[
+                            'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold',
+                            rotationStatus.level === 'danger'
+                              ? 'border-red-200 bg-red-100 text-red-800'
+                              : rotationStatus.level === 'warning'
+                                ? 'border-amber-300 bg-amber-100 text-amber-900'
+                                : 'border-emerald-200 bg-emerald-100 text-emerald-800',
+                          ].join(' ')}
+                        >
+                          {rotationStatus.level === 'good' ? (
+                            <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <AlertTriangle className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          {rotationStatus.badgeLabel}
+                        </span>
                       )}
                     </div>
-                  ))}
+                    <span className="text-[11px] font-semibold text-stone-500">
+                      {rot.areaDekar.toLocaleString('tr-TR')} Dekar
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {rot.steps.map((step, idx) => (
+                      <div key={`${rot.fieldId}-${idx}`} className="flex items-center gap-2">
+                        <span
+                          className={[
+                            'rounded-lg border px-2.5 py-1 text-xs font-semibold',
+                            step.status === 'active'
+                              ? 'border-emerald-300 bg-emerald-100 text-emerald-950'
+                              : 'border-stone-200 bg-white text-stone-700',
+                          ].join(' ')}
+                        >
+                          <span className="text-[10px] font-normal text-stone-500">
+                            {step.seasonLabel.replace(' Sezonu', '')}:{' '}
+                          </span>
+                          {step.cropName}
+                          {step.yieldPerDekarKg
+                            ? ` (${step.yieldPerDekarKg} kg/da)`
+                            : ''}
+                        </span>
+                        {idx < rot.steps.length - 1 && (
+                          <span className="text-xs font-bold text-stone-400">&rarr;</span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+
+                  {rotationStatus && rotationStatus.level !== 'good' && (
+                    <p
+                      className={[
+                        'mt-2 text-[11px] leading-relaxed',
+                        rotationStatus.level === 'danger'
+                          ? 'text-red-800'
+                          : 'text-amber-900',
+                      ].join(' ')}
+                    >
+                      <strong>{rotationStatus.title}:</strong> {rotationStatus.message}
+                      {rotationStatus.recommendation
+                        ? ` Öneri: ${rotationStatus.recommendation}`
+                        : ''}
+                    </p>
+                  )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>

@@ -138,6 +138,8 @@ export function firestoreDocToField(
     id: typeof raw.id === 'string' ? raw.id : id,
     customName: String(raw.customName ?? 'Tarla'),
     ownershipType: (raw.ownershipType as Field['ownershipType']) ?? 'own',
+    landUseType: (raw.landUseType as Field['landUseType'] | undefined) ?? undefined,
+    leaseInfo: (raw.leaseInfo as Field['leaseInfo'] | undefined) ?? undefined,
     currentCrop: typeof raw.currentCrop === 'string' ? raw.currentCrop : undefined,
     color: String(raw.color ?? '#f59e0b'),
     tkgmInfo: (raw.tkgmInfo as Field['tkgmInfo'] | undefined) ?? undefined,

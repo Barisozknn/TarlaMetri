@@ -12,6 +12,18 @@ export type TabId =
 
 export type OwnershipType = 'own' | 'rented' | 'neighbor';
 
+export type LandUseType = 'cropland' | 'meadow' | 'pasture';
+
+export type LeaseType = 'fixed_cash' | 'crop_share';
+
+export interface FieldLeaseInfo {
+  leaseType: LeaseType;
+  annualRentTry?: number;
+  rentPerDekarTry?: number;
+  landlordSharePercent?: number;
+  landlordName?: string;
+}
+
 export interface TkgmInfo {
   il?: string;
   ilce?: string;
@@ -27,6 +39,8 @@ export interface Field {
   id: string;
   customName: string;
   ownershipType: OwnershipType;
+  landUseType?: LandUseType;
+  leaseInfo?: FieldLeaseInfo;
   currentCrop?: string;
   color: string;
   tkgmInfo?: TkgmInfo;
@@ -54,6 +68,12 @@ export interface CropSeason {
   moistureOrQuality?: string;
   salePricePerKgTry?: number;
   totalRevenueTry?: number;
+  leaseType?: LeaseType;
+  landlordSharePercent?: number;
+  landlordShareKg?: number;
+  landlordShareTry?: number;
+  farmerNetYieldKg?: number;
+  farmerNetRevenueTry?: number;
   status: SeasonStatus;
   createdAt: string;
   updatedAt: string;
@@ -65,7 +85,23 @@ export type ActivityType =
   | 'planting'
   | 'harvest'
   | 'irrigation'
-  | 'tillage';
+  | 'tillage'
+  | 'observation';
+
+export type PhotoTag =
+  | 'Çıkış Durumu'
+  | 'Hastalık / Zararlı'
+  | 'Don / Dolu Hasarı'
+  | 'Genel Gözlem'
+  | 'Hasat';
+
+export interface FieldPhoto {
+  id: string;
+  dataUrl: string;
+  tag?: PhotoTag;
+  caption?: string;
+  takenAt: string;
+}
 
 export interface FertilizerDetails {
   fertilizerType: string;
@@ -90,6 +126,12 @@ export interface HarvestDetails {
   moistureOrQuality?: string;
   salePricePerKgTry?: number;
   totalRevenueTry?: number;
+  leaseType?: LeaseType;
+  landlordSharePercent?: number;
+  landlordShareKg?: number;
+  landlordShareTry?: number;
+  farmerNetYieldKg?: number;
+  farmerNetRevenueTry?: number;
 }
 
 export interface FieldActivity {
@@ -103,6 +145,7 @@ export interface FieldActivity {
   harvestDetails?: HarvestDetails;
   cost?: number;
   notes?: string;
+  photos?: FieldPhoto[];
   createdAt: string;
   updatedAt: string;
 }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   X,
   Calendar,
@@ -11,9 +11,10 @@ import {
   Wallet,
   TrendingUp,
   AlertTriangle,
+  Camera,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
-import type { FieldActivity } from '../../types';
+import type { FieldActivity, FieldPhoto } from '../../types';
 import type { UnifiedTimelineEntry } from '../../utils/historyFilter';
 
 interface ActivityDetailModalProps {
@@ -40,14 +41,26 @@ export function ActivityDetailModal({
   onDeleteActivity,
   onDeleteSoilAnalysis,
 }: ActivityDetailModalProps) {
+  const [zoomedPhoto, setZoomedPhoto] = useState<FieldPhoto | null>(null);
+
+  useEffect(() => {
+    setZoomedPhoto(null);
+  }, [entry?.id]);
+
   useEffect(() => {
     if (!entry) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (zoomedPhoto) {
+          setZoomedPhoto(null);
+        } else {
+          onClose();
+        }
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [entry, onClose]);
+  }, [entry, zoomedPhoto, onClose]);
 
   if (!entry) return null;
 
@@ -310,6 +323,56 @@ export function ActivityDetailModal({
                   </div>
                 )}
               </dl>
+
+              {(harvest.landlordShareKg !== undefined ||
+                harvest.landlordShareTry !== undefined) && (
+                <div
+                  data-testid="detail-lease-split"
+                  className="mt-3 rounded-xl border border-sky-200 bg-sky-50/80 p-3 text-xs"
+                >
+                  <p className="text-[10px] font-bold uppercase text-sky-800">
+                    {harvest.leaseType === 'crop_share'
+                      ? `Ortaklık Paylaşımı (%${harvest.landlordSharePercent ?? ''})`
+                      : 'Sabit İcar (Kira) Hesabı'}
+                  </p>
+                  <div className="mt-1.5 grid grid-cols-2 gap-2">
+                    <div>
+                      <span className="block text-[11px] text-stone-500">
+                        Tarla Sahibi Payı
+                      </span>
+                      <span className="font-bold text-sky-950">
+                        {harvest.landlordShareKg !== undefined
+                          ? `${harvest.landlordShareKg.toLocaleString('tr-TR')} kg`
+                          : ''}
+                        {harvest.landlordShareKg !== undefined &&
+                        harvest.landlordShareTry !== undefined
+                          ? ' • '
+                          : ''}
+                        {harvest.landlordShareTry !== undefined
+                          ? `${harvest.landlordShareTry.toLocaleString('tr-TR')} TL`
+                          : ''}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="block text-[11px] text-stone-500">
+                        Çiftçiye Kalan Net
+                      </span>
+                      <span className="font-extrabold text-emerald-800">
+                        {harvest.farmerNetYieldKg !== undefined
+                          ? `${harvest.farmerNetYieldKg.toLocaleString('tr-TR')} kg`
+                          : ''}
+                        {harvest.farmerNetYieldKg !== undefined &&
+                        harvest.farmerNetRevenueTry !== undefined
+                          ? ' • '
+                          : ''}
+                        {harvest.farmerNetRevenueTry !== undefined
+                          ? `${harvest.farmerNetRevenueTry.toLocaleString('tr-TR')} TL`
+                          : ''}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -438,6 +501,47 @@ export function ActivityDetailModal({
               </p>
             )}
           </div>
+
+          {/* Fotoğraflar */}
+          {activity?.photos && activity.photos.length > 0 && (
+            <div
+              data-testid="activity-detail-photos"
+              className="rounded-2xl border border-teal-200 bg-teal-50/40 p-4"
+            >
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase text-teal-800">
+                <Camera className="h-3.5 w-3.5 text-teal-700" />
+                Tarla Fotoğrafları ({activity.photos.length})
+              </p>
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {activity.photos.map((photo) => (
+                  <button
+                    key={photo.id}
+                    type="button"
+                    onClick={() => setZoomedPhoto(photo)}
+                    className="group overflow-hidden rounded-xl border border-stone-200 bg-white text-left shadow-xs transition hover:border-teal-400"
+                  >
+                    <div className="relative h-28 w-full bg-stone-100">
+                      <img
+                        src={photo.dataUrl}
+                        alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                        className="h-full w-full object-cover transition group-hover:scale-105"
+                      />
+                      {photo.tag && (
+                        <span className="absolute left-1.5 top-1.5 rounded-md bg-stone-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {photo.tag}
+                        </span>
+                      )}
+                    </div>
+                    {photo.caption && (
+                      <p className="truncate px-2 py-1.5 text-[11px] text-stone-600">
+                        {photo.caption}
+                      </p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Alt Aksiyonlar */}
@@ -486,6 +590,37 @@ export function ActivityDetailModal({
           </div>
         </div>
       </div>
+
+      {zoomedPhoto && (
+        <div
+          onClick={(e) => {
+            e.stopPropagation();
+            setZoomedPhoto(null);
+          }}
+          className="fixed inset-0 z-60 flex flex-col items-center justify-center bg-stone-950/90 p-4"
+        >
+          <button
+            type="button"
+            onClick={() => setZoomedPhoto(null)}
+            aria-label="Fotoğraf önizlemesini kapat"
+            className="absolute right-4 top-4 rounded-xl bg-white/15 p-2 text-white hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={zoomedPhoto.dataUrl}
+            alt={zoomedPhoto.caption || zoomedPhoto.tag || 'Tarla fotoğrafı'}
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[82dvh] max-w-full rounded-2xl object-contain shadow-2xl"
+          />
+          {(zoomedPhoto.tag || zoomedPhoto.caption) && (
+            <p className="mt-3 text-xs text-white">
+              <strong>{zoomedPhoto.tag}</strong>
+              {zoomedPhoto.caption ? ` • ${zoomedPhoto.caption}` : ''}
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }

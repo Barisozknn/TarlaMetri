@@ -1,5 +1,6 @@
 import { Undo2, Check, X, PenTool, Scissors, AlertTriangle } from 'lucide-react';
 import type { Field } from '../../types';
+import { formatDistanceLabelTR } from '../../utils/geoCalculations';
 
 export type MapInteractionMode = 'view' | 'draw' | 'split';
 
@@ -7,6 +8,7 @@ interface PolygonDrawerProps {
   mode: MapInteractionMode;
   points: [number, number][];
   liveAreaDekar: number | null;
+  totalPerimeterMeters?: number | null;
   splittingField: Field | null;
   splitError: string | null;
   onUndoPoint: () => void;
@@ -18,6 +20,7 @@ export function PolygonDrawer({
   mode,
   points,
   liveAreaDekar,
+  totalPerimeterMeters = null,
   splittingField,
   splitError,
   onUndoPoint,
@@ -51,7 +54,7 @@ export function PolygonDrawer({
             </p>
             <p className="mt-0.5 text-[11px] text-emerald-200/85">
               {isDraw
-                ? 'Haritada tarlanın köşelerine tek tek dokunun (en az 3 köşe).'
+                ? 'Haritada köşelere dokunun (en az 3 köşe); köşeleri sürükleyerek ince ayar yapabilirsiniz.'
                 : `Tarlayı kesecek çizginin başlangıç ve bitiş noktasına tıklayın (${points.length}/2).`}
             </p>
           </div>
@@ -78,13 +81,21 @@ export function PolygonDrawer({
       )}
 
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span className="rounded-lg bg-white/10 px-2.5 py-1 font-semibold text-emerald-100">
             Köşe: {points.length}
           </span>
           {isDraw && liveAreaDekar !== null && (
             <span className="rounded-lg bg-amber-400/20 px-2.5 py-1 font-bold text-amber-300 ring-1 ring-amber-400/35">
               ≈ {liveAreaDekar.toLocaleString('tr-TR')} Dekar
+            </span>
+          )}
+          {isDraw && totalPerimeterMeters !== null && totalPerimeterMeters > 0 && (
+            <span
+              data-testid="draw-perimeter-badge"
+              className="rounded-lg bg-emerald-500/20 px-2.5 py-1 font-semibold text-emerald-200 ring-1 ring-emerald-400/35"
+            >
+              Çevre: {formatDistanceLabelTR(totalPerimeterMeters)}
             </span>
           )}
         </div>

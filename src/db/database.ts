@@ -4,6 +4,7 @@ import type {
   CropSeason,
   Field,
   FieldActivity,
+  FieldPhoto,
   FinancialRecord,
   FinancialRecordType,
   SoilAnalysis,
@@ -17,6 +18,7 @@ import {
   calculateTotalFromPerDekar,
   distributeBulkApplication,
 } from '../utils/activityCalculations';
+import { calculateHarvestLeaseSplit } from '../utils/leaseCalculator';
 import { distributeSharedFinancialAmount } from '../utils/profitCalculator';
 
 export interface WeatherCacheEntry {
@@ -351,10 +353,11 @@ export async function deleteCropSeason(
 
 export interface RecordActivityInput {
   fieldIds: string[];
-  activityType: 'fertilizer' | 'pesticide' | 'irrigation' | 'tillage';
+  activityType: 'fertilizer' | 'pesticide' | 'irrigation' | 'tillage' | 'observation';
   date: string;
   cost?: number;
   notes?: string;
+  photos?: FieldPhoto[];
   fertilizer?: {
     fertilizerType: string;
     applicationStage?: string;
@@ -467,6 +470,10 @@ export async function recordFieldActivities(
               : undefined,
           cost: dist?.costShare,
           notes: input.notes?.trim() || undefined,
+          photos:
+            input.photos && input.photos.length > 0
+              ? input.photos.slice(0, 3)
+              : undefined,
           createdAt: now,
           updatedAt: now,
         };
@@ -510,8 +517,10 @@ export interface RecordHarvestInput {
   unit: 'kg' | 'ton';
   moistureOrQuality?: string;
   salePricePerKgTry?: number;
+  recordLeaseExpense?: boolean;
   cost?: number;
   notes?: string;
+  photos?: FieldPhoto[];
 }
 
 /**
@@ -551,6 +560,7 @@ export async function recordHarvestActivity(
           ? Math.round(input.salePricePerKgTry * 100) / 100
           : undefined;
       const totalRevenueTry = calculateHarvestRevenue(totalYieldKg, salePricePerKgTry);
+      const leaseSplit = calculateHarvestLeaseSplit(field, totalYieldKg, totalRevenueTry);
 
       let season = await targetDb.crop_seasons
         .where('fieldId')
@@ -568,6 +578,12 @@ export async function recordHarvestActivity(
           moistureOrQuality: input.moistureOrQuality?.trim() || season.moistureOrQuality,
           salePricePerKgTry: salePricePerKgTry ?? season.salePricePerKgTry,
           totalRevenueTry: totalRevenueTry ?? season.totalRevenueTry,
+          leaseType: leaseSplit?.leaseType ?? season.leaseType,
+          landlordSharePercent: leaseSplit?.landlordSharePercent ?? season.landlordSharePercent,
+          landlordShareKg: leaseSplit?.landlordShareKg ?? season.landlordShareKg,
+          landlordShareTry: leaseSplit?.landlordShareTry ?? season.landlordShareTry,
+          farmerNetYieldKg: leaseSplit?.farmerNetYieldKg ?? season.farmerNetYieldKg,
+          farmerNetRevenueTry: leaseSplit?.farmerNetRevenueTry ?? season.farmerNetRevenueTry,
           updatedAt: now,
         };
       } else {
@@ -583,6 +599,12 @@ export async function recordHarvestActivity(
           moistureOrQuality: input.moistureOrQuality?.trim() || undefined,
           salePricePerKgTry,
           totalRevenueTry,
+          leaseType: leaseSplit?.leaseType,
+          landlordSharePercent: leaseSplit?.landlordSharePercent,
+          landlordShareKg: leaseSplit?.landlordShareKg,
+          landlordShareTry: leaseSplit?.landlordShareTry,
+          farmerNetYieldKg: leaseSplit?.farmerNetYieldKg,
+          farmerNetRevenueTry: leaseSplit?.farmerNetRevenueTry,
           status: 'harvested',
           createdAt: now,
           updatedAt: now,
@@ -603,9 +625,19 @@ export async function recordHarvestActivity(
           moistureOrQuality: input.moistureOrQuality?.trim() || undefined,
           salePricePerKgTry,
           totalRevenueTry,
+          leaseType: leaseSplit?.leaseType,
+          landlordSharePercent: leaseSplit?.landlordSharePercent,
+          landlordShareKg: leaseSplit?.landlordShareKg,
+          landlordShareTry: leaseSplit?.landlordShareTry,
+          farmerNetYieldKg: leaseSplit?.farmerNetYieldKg,
+          farmerNetRevenueTry: leaseSplit?.farmerNetRevenueTry,
         },
         cost: input.cost && input.cost > 0 ? input.cost : undefined,
         notes: input.notes?.trim() || undefined,
+        photos:
+          input.photos && input.photos.length > 0
+            ? input.photos.slice(0, 3)
+            : undefined,
         createdAt: now,
         updatedAt: now,
       };
@@ -651,6 +683,33 @@ export async function recordHarvestActivity(
         });
       }
 
+      if (
+        input.recordLeaseExpense !== false &&
+        leaseSplit?.landlordShareTry &&
+        leaseSplit.landlordShareTry > 0
+      ) {
+        await targetDb.financial_records.put({
+          id: createUuid(),
+          fieldId: field.id,
+          seasonId: season.id,
+          activityId: activity.id,
+          recordType: 'expense',
+          category: 'Kira (İcar)',
+          date: activity.date,
+          amountTry: leaseSplit.landlordShareTry,
+          quantity: leaseSplit.landlordShareKg,
+          unit: leaseSplit.landlordShareKg ? 'kg' : undefined,
+          unitPriceTry: leaseSplit.landlordShareKg ? salePricePerKgTry : undefined,
+          counterparty: leaseSplit.landlordName,
+          notes:
+            leaseSplit.leaseType === 'crop_share'
+              ? `Ortaklık payı (%${leaseSplit.landlordSharePercent}) — Hasat kaydından otomatik`
+              : 'Yıllık sabit icar kirası — Hasat kaydından otomatik',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
       result = { activity, season };
     },
   );
@@ -665,6 +724,7 @@ export interface UpdateActivityInput {
   date: string;
   cost?: number;
   notes?: string;
+  photos?: FieldPhoto[];
   fertilizer?: {
     fertilizerType: string;
     applicationStage?: string;
@@ -685,6 +745,7 @@ export interface UpdateActivityInput {
     unit: 'kg' | 'ton';
     moistureOrQuality?: string;
     salePricePerKgTry?: number;
+    recordLeaseExpense?: boolean;
   };
 }
 
@@ -787,6 +848,11 @@ export async function updateFieldActivity(
             ? Math.round(input.harvest.salePricePerKgTry * 100) / 100
             : undefined;
         const totalRevenueTry = calculateHarvestRevenue(totalYieldKg, salePricePerKgTry);
+        const leaseSplit = calculateHarvestLeaseSplit(
+          field,
+          totalYieldKg,
+          totalRevenueTry,
+        );
 
         harvestDetails = {
           totalYieldKg,
@@ -794,6 +860,12 @@ export async function updateFieldActivity(
           moistureOrQuality: input.harvest.moistureOrQuality?.trim() || undefined,
           salePricePerKgTry,
           totalRevenueTry,
+          leaseType: leaseSplit?.leaseType,
+          landlordSharePercent: leaseSplit?.landlordSharePercent,
+          landlordShareKg: leaseSplit?.landlordShareKg,
+          landlordShareTry: leaseSplit?.landlordShareTry,
+          farmerNetYieldKg: leaseSplit?.farmerNetYieldKg,
+          farmerNetRevenueTry: leaseSplit?.farmerNetRevenueTry,
         };
         fertilizerDetails = undefined;
         pesticideDetails = undefined;
@@ -809,6 +881,12 @@ export async function updateFieldActivity(
               moistureOrQuality: input.harvest.moistureOrQuality?.trim() || undefined,
               salePricePerKgTry,
               totalRevenueTry,
+              leaseType: leaseSplit?.leaseType,
+              landlordSharePercent: leaseSplit?.landlordSharePercent,
+              landlordShareKg: leaseSplit?.landlordShareKg,
+              landlordShareTry: leaseSplit?.landlordShareTry,
+              farmerNetYieldKg: leaseSplit?.farmerNetYieldKg,
+              farmerNetRevenueTry: leaseSplit?.farmerNetRevenueTry,
               updatedAt: now,
             });
           }
@@ -841,17 +919,28 @@ export async function updateFieldActivity(
         harvestDetails,
         cost: validCost,
         notes: cleanNotes,
+        photos:
+          input.photos !== undefined
+            ? input.photos.length > 0
+              ? input.photos.slice(0, 3)
+              : undefined
+            : existing.photos,
         updatedAt: now,
       };
 
       await targetDb.field_activities.put(next);
 
-      // İşleme bağlı otomatik finans kayıtlarını (gider + hasat geliri) senkronize et
+      // İşleme bağlı otomatik finans kayıtlarını (gider + kira + hasat geliri) senkronize et
       const linkedFin = await targetDb.financial_records
         .where('activityId')
         .equals(existing.id)
         .toArray();
-      const existingExpense = linkedFin.find((r) => r.recordType === 'expense');
+      const existingExpense = linkedFin.find(
+        (r) => r.recordType === 'expense' && r.category !== 'Kira (İcar)',
+      );
+      const existingLeaseExpense = linkedFin.find(
+        (r) => r.recordType === 'expense' && r.category === 'Kira (İcar)',
+      );
       const existingIncome = linkedFin.find((r) => r.recordType === 'income');
 
       if (validCost && validCost > 0) {
@@ -918,6 +1007,44 @@ export async function updateFieldActivity(
       } else if (existingIncome) {
         await targetDb.financial_records.delete(existingIncome.id);
         await queueSyncDeletions(targetDb, 'financial_records', [existingIncome.id], now);
+      }
+
+      const leaseShareTry = harvestDetails?.landlordShareTry;
+      if (
+        next.activityType === 'harvest' &&
+        input.harvest?.recordLeaseExpense !== false &&
+        harvestDetails &&
+        leaseShareTry &&
+        leaseShareTry > 0
+      ) {
+        await targetDb.financial_records.put({
+          id: existingLeaseExpense?.id ?? createUuid(),
+          fieldId: field.id,
+          seasonId,
+          activityId: next.id,
+          recordType: 'expense',
+          category: 'Kira (İcar)',
+          date: next.date,
+          amountTry: leaseShareTry,
+          quantity: harvestDetails.landlordShareKg,
+          unit: harvestDetails.landlordShareKg ? 'kg' : undefined,
+          unitPriceTry: harvestDetails.landlordShareKg ? harvestPrice : undefined,
+          counterparty: field.leaseInfo?.landlordName?.trim() || undefined,
+          notes:
+            harvestDetails.leaseType === 'crop_share'
+              ? `Ortaklık payı (%${harvestDetails.landlordSharePercent}) — Hasat kaydından otomatik`
+              : 'Yıllık sabit icar kirası — Hasat kaydından otomatik',
+          createdAt: existingLeaseExpense?.createdAt ?? now,
+          updatedAt: now,
+        });
+      } else if (existingLeaseExpense) {
+        await targetDb.financial_records.delete(existingLeaseExpense.id);
+        await queueSyncDeletions(
+          targetDb,
+          'financial_records',
+          [existingLeaseExpense.id],
+          now,
+        );
       }
 
       updatedActivity = next;

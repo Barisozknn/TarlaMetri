@@ -183,4 +183,42 @@ describe('ReportsDashboard — İstatistik, Verim Karşılaştırması ve Filtre
     expect(screen.getByTestId('tillage-summary-panel')).toHaveTextContent('Pulluk ile derin sürüm');
     expect(screen.getByTestId('soil-summary-panel')).toHaveTextContent('pH: 7.4');
   });
+
+  it('ürün rotasyonu panelinde üst üste aynı ürün ekiminde münavebe risk rozeti gösterir', () => {
+    const repeatedSeasons: CropSeason[] = [
+      {
+        id: 's-old',
+        fieldId: 'f1',
+        seasonLabel: '2024-2025 Sezonu',
+        cropName: 'Ayçiçeği',
+        plantingDate: '2024-04-10',
+        status: 'harvested',
+        createdAt: '2024-04-10T00:00:00Z',
+        updatedAt: '2024-09-10T00:00:00Z',
+      },
+      {
+        id: 's-new',
+        fieldId: 'f1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Ayçiçeği',
+        plantingDate: '2025-04-12',
+        status: 'active',
+        createdAt: '2025-04-12T00:00:00Z',
+        updatedAt: '2025-04-12T00:00:00Z',
+      },
+    ];
+
+    render(
+      <ReportsDashboard
+        fields={fields}
+        seasons={repeatedSeasons}
+        activities={activities}
+        soilAnalyses={soilAnalyses}
+        searchQuery=""
+      />,
+    );
+
+    expect(screen.getByTestId('rotation-status-badge')).toHaveTextContent('Yüksek Risk');
+    expect(screen.getByTestId('crop-rotation-panel')).toHaveTextContent(/Üst üste Ayçiçeği/i);
+  });
 });

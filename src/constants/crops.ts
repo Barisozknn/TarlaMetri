@@ -1,3 +1,5 @@
+import type { Field, LandUseType } from '../types';
+
 export type CropCategory =
   | 'Tahıllar'
   | 'Endüstri & Yağlı Tohum'
@@ -131,6 +133,84 @@ export const OWNERSHIP_LABELS = {
     badgeClass: 'bg-stone-200 text-stone-700 border-stone-300',
   },
 } as const;
+
+export const LAND_USE_LABELS = {
+  cropland: {
+    label: 'Tarla (Ürün Ekimi)',
+    shortLabel: 'Tarla',
+    defaultColor: '#f59e0b',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+  },
+  meadow: {
+    label: 'Çayır',
+    shortLabel: 'Çayır',
+    defaultColor: '#22c55e',
+    badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-300',
+  },
+  pasture: {
+    label: 'Mera',
+    shortLabel: 'Mera',
+    defaultColor: '#84cc16',
+    badgeClass: 'bg-lime-100 text-lime-900 border-lime-300',
+  },
+} as const;
+
+export function getFieldLandUse(field: { landUseType?: LandUseType }): LandUseType {
+  return field.landUseType ?? 'cropland';
+}
+
+export function isNonCropLandUse(landUseType?: LandUseType): boolean {
+  return landUseType === 'meadow' || landUseType === 'pasture';
+}
+
+/**
+ * TKGM parsel niteliğinden (ör. "Çayır", "Mera", "Otlak") arazi kullanımını otomatik tahmin eder.
+ */
+export function detectLandUseFromNitelik(nitelik?: string): LandUseType {
+  if (!nitelik) return 'cropland';
+  const normalized = nitelik.trim().toLocaleLowerCase('tr-TR');
+  if (normalized.includes('çayır') || normalized.includes('cayir')) {
+    return 'meadow';
+  }
+  if (
+    normalized.includes('mera') ||
+    normalized.includes('otlak') ||
+    normalized.includes('yaylak')
+  ) {
+    return 'pasture';
+  }
+  return 'cropland';
+}
+
+/**
+ * Harita poligonu, etiket noktası ve lejand için tutarlı gösterim rengini döndürür.
+ */
+export function getFieldDisplayColor(
+  field: Pick<Field, 'ownershipType' | 'landUseType' | 'currentCrop' | 'color'>,
+  colorMode: 'crop' | 'custom',
+): string {
+  if (colorMode === 'custom' || field.ownershipType === 'neighbor') {
+    return field.color;
+  }
+  if (field.landUseType === 'meadow') {
+    return LAND_USE_LABELS.meadow.defaultColor;
+  }
+  if (field.landUseType === 'pasture') {
+    return LAND_USE_LABELS.pasture.defaultColor;
+  }
+  return getCropColor(field.currentCrop);
+}
+
+/**
+ * Harita etiketinde ve kartlarda gösterilecek kullanım/ürün etiketini döndürür.
+ */
+export function getFieldUsageBadgeText(
+  field: Pick<Field, 'landUseType' | 'currentCrop'>,
+): string | undefined {
+  if (field.landUseType === 'meadow') return LAND_USE_LABELS.meadow.label;
+  if (field.landUseType === 'pasture') return LAND_USE_LABELS.pasture.label;
+  return field.currentCrop;
+}
 
 export function findCropOption(cropName?: string): CropOption | undefined {
   if (!cropName) return undefined;

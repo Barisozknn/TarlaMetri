@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import type { CropSeason, Field, FieldActivity } from '../../types';
 import { ActivityTimeline } from './ActivityTimeline';
+import { PhotoCompareModal } from './PhotoCompareModal';
 
 const sampleFields: Field[] = [
   {
@@ -109,5 +110,68 @@ describe('ActivityTimeline — İşlem Notları, Detay Penceresi ve Düzenleme',
     fireEvent.click(within(detailModal).getByRole('button', { name: /İşlemi Düzenle/i }));
     expect(onEditActivity).toHaveBeenCalledTimes(2);
     expect(screen.queryByTestId('activity-detail-modal')).not.toBeInTheDocument();
+  });
+
+  it('fotoğraflı gözlemleri kartta ve PhotoCompareModal yan yana kıyaslama ekranında gösterir', () => {
+    const photoActivities: FieldActivity[] = [
+      {
+        id: 'obs-1',
+        fieldId: 'f-1',
+        seasonId: 's-1',
+        activityType: 'observation',
+        date: '2025-04-10',
+        notes: 'Çıkışlar dengeli',
+        photos: [
+          {
+            id: 'p-1',
+            dataUrl: 'data:image/jpeg;base64,AAA',
+            tag: 'Çıkış Durumu',
+            caption: 'Nisan çıkışı',
+            takenAt: '2025-04-10T09:00:00Z',
+          },
+          {
+            id: 'p-2',
+            dataUrl: 'data:image/jpeg;base64,BBB',
+            tag: 'Hastalık / Zararlı',
+            caption: 'Yaprak kontrolü',
+            takenAt: '2025-04-10T09:05:00Z',
+          },
+        ],
+        createdAt: '2025-04-10T09:00:00Z',
+        updatedAt: '2025-04-10T09:00:00Z',
+      },
+    ];
+
+    const onOpenPhotoGallery = vi.fn();
+    render(
+      <ActivityTimeline
+        fields={sampleFields}
+        seasons={sampleSeasons}
+        activities={photoActivities}
+        searchQuery=""
+        onOpenNewActivity={vi.fn()}
+        onOpenPhotoGallery={onOpenPhotoGallery}
+        onDeleteActivity={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('activity-card-photos')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Fotoğraf Günlüğü/i }));
+    expect(onOpenPhotoGallery).toHaveBeenCalledTimes(1);
+
+    // PhotoCompareModal galeri -> yan yana kıyaslama geçişi
+    render(
+      <PhotoCompareModal
+        open={true}
+        fields={sampleFields}
+        seasons={sampleSeasons}
+        activities={photoActivities}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('photo-gallery-card')).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: /Yan Yana Kıyasla/i }));
+    expect(screen.getByTestId('photo-compare-view')).toBeInTheDocument();
   });
 });

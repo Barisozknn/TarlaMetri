@@ -345,4 +345,46 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     expect(updatedSeason?.totalYieldKg).toBe(6000);
     expect(updatedSeason?.totalRevenueTry).toBe(72000);
   });
+
+  it('kiralık (ortaklık) tarlada hasat kaydında tarla sahibi payını hesaplar ve otomatik Kira (İcar) gideri oluşturur', async () => {
+    const rentedField: Field = {
+      ...makeField('rent-1', 'Kiralık Çayır'),
+      ownershipType: 'rented',
+      calculatedAreaDekar: 20,
+      currentCrop: 'Buğday',
+      leaseInfo: {
+        leaseType: 'crop_share',
+        landlordSharePercent: 25,
+        landlordName: 'Hasan Ağa',
+      },
+    };
+    await addFields([rentedField], testDb);
+
+    const res = await recordHarvestActivity(
+      {
+        fieldId: 'rent-1',
+        harvestDate: '2026-07-15',
+        amount: 10000,
+        unit: 'kg',
+        salePricePerKgTry: 12,
+        cost: 5000,
+      },
+      testDb,
+    );
+
+    expect(res?.activity.harvestDetails?.landlordShareKg).toBe(2500);
+    expect(res?.activity.harvestDetails?.landlordShareTry).toBe(30000);
+    expect(res?.activity.harvestDetails?.farmerNetYieldKg).toBe(7500);
+    expect(res?.activity.harvestDetails?.farmerNetRevenueTry).toBe(90000);
+
+    const finRecords = await testDb.financial_records
+      .where('activityId')
+      .equals(res!.activity.id)
+      .toArray();
+    // 1 gelir (120000 TL) + 1 biçerdöver gideri (5000 TL) + 1 Kira (İcar) gideri (30000 TL)
+    expect(finRecords).toHaveLength(3);
+    const rentExpense = finRecords.find((r) => r.category === 'Kira (İcar)');
+    expect(rentExpense?.amountTry).toBe(30000);
+    expect(rentExpense?.counterparty).toBe('Hasan Ağa');
+  });
 });

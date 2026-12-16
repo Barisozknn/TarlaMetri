@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { db } from '../../db/database';
-import type { Field } from '../../types';
+import type { CropSeason, Field } from '../../types';
 import { FieldWeatherCard } from './FieldWeatherCard';
 
 const sampleFields: Field[] = [
@@ -75,6 +75,75 @@ describe('FieldWeatherCard — Tarla Hava Durumu & İlaçlama Uyarısı Ekranı'
     expect(screen.getByTestId('agri-weather-alerts')).toHaveTextContent(
       'Zirai Don Riski',
     );
+
+    fetchSpy.mockRestore();
+  });
+
+  it('ekim sezonu olan tarlada sezonluk toplam yağış (mm) kartını ve aylık dağılımı gösterir', async () => {
+    const nowIso = new Date().toISOString().slice(0, 13) + ':00';
+    const seasons: CropSeason[] = [
+      {
+        id: 'season-rain-1',
+        fieldId: 'f-weather-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+        harvestDate: '2026-01-15',
+        status: 'harvested',
+        createdAt: '2025-10-15T00:00:00Z',
+        updatedAt: '2026-01-15T00:00:00Z',
+      },
+    ];
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('archive-api.open-meteo.com')) {
+        return {
+          ok: true,
+          json: async () => ({
+            daily: {
+              time: ['2025-10-20', '2025-11-12', '2025-12-28'],
+              precipitation_sum: [22.5, 34.0, 18.5],
+            },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          latitude: 37.572,
+          longitude: 32.7758,
+          hourly: {
+            time: [nowIso],
+            temperature_2m: [18],
+            relative_humidity_2m: [55],
+            precipitation_probability: [5],
+            precipitation: [0],
+            wind_speed_10m: [7],
+            wind_direction_10m: [45],
+            soil_temperature_0cm: [15],
+            weather_code: [0],
+          },
+          daily: {
+            time: ['2026-04-02'],
+            weather_code: [0],
+            temperature_2m_max: [20],
+            temperature_2m_min: [8],
+            precipitation_sum: [0],
+            precipitation_probability_max: [10],
+            wind_speed_10m_max: [12],
+          },
+        }),
+      } as Response;
+    });
+
+    render(<FieldWeatherCard fields={sampleFields} seasons={seasons} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('seasonal-rainfall-total')).toHaveTextContent('75 mm');
+    });
+    expect(screen.getByTestId('seasonal-rainfall-days')).toHaveTextContent('3 gün');
+    expect(screen.getByTestId('seasonal-rainfall-card')).toHaveTextContent('Eki 25');
 
     fetchSpy.mockRestore();
   });

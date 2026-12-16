@@ -6,6 +6,7 @@ import {
   type FormActivityKind,
 } from './components/activities/ActivityFormModal';
 import { ActivityTimeline } from './components/activities/ActivityTimeline';
+import { PhotoCompareModal } from './components/activities/PhotoCompareModal';
 import { AuthModal } from './components/auth/AuthModal';
 import { AppShell } from './components/layout/AppShell';
 import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
@@ -57,6 +58,26 @@ import type { PolygonGeometry } from './types/geojson';
 import { calculateAreaDekar, calculateCenter } from './utils/geoCalculations';
 import type { ParsedParcel } from './utils/tkgmParser';
 
+const FIRST_LAUNCH_AUTH_SEEN_KEY = 'tarlametri_first_launch_auth_seen_v1';
+
+function hasSeenFirstLaunchAuth(): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return true;
+  try {
+    return window.localStorage.getItem(FIRST_LAUNCH_AUTH_SEEN_KEY) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markFirstLaunchAuthSeen(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(FIRST_LAUNCH_AUTH_SEEN_KEY, '1');
+  } catch {
+    // Depolama erişilemezse sessizce geç
+  }
+}
+
 function createSplitId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -85,6 +106,8 @@ export function App() {
     null,
   );
   const [activityDefaultNote, setActivityDefaultNote] = useState<string>('');
+  const [photoJournalOpen, setPhotoJournalOpen] = useState(false);
+  const [photoJournalFieldId, setPhotoJournalFieldId] = useState<string | null>(null);
   const [soilFormOpen, setSoilFormOpen] = useState(false);
   const [soilDefaultFieldId, setSoilDefaultFieldId] = useState<string | null>(null);
   const [financeModalOpen, setFinanceModalOpen] = useState(false);
@@ -94,6 +117,7 @@ export function App() {
     null,
   );
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authIsFirstLaunch, setAuthIsFirstLaunch] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [syncState, setSyncState] = useState<SyncState>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -172,8 +196,13 @@ export function App() {
     const services = getFirebaseServices();
     if (!services) return;
 
+    let authInitialized = false;
     const unsubscribe = onAuthStateChanged(services.auth, (user) => {
+      const isInitialCallback = !authInitialized;
+      authInitialized = true;
+
       if (user) {
+        markFirstLaunchAuthSeen();
         setFirebaseUser(user);
         firebaseUserRef.current = user;
         void runCloudSync(user.uid);
@@ -183,6 +212,12 @@ export function App() {
         firebaseUserRef.current = null;
         setSyncState('idle');
         setLastSyncedAt(null);
+
+        if (isInitialCallback && !hasSeenFirstLaunchAuth()) {
+          markFirstLaunchAuthSeen();
+          setAuthIsFirstLaunch(true);
+          setAuthModalOpen(true);
+        }
       }
     });
 
@@ -350,6 +385,16 @@ export function App() {
     setActivityModalOpen(true);
   }, []);
 
+  const handleOpenPhotoGallery = useCallback((fieldId?: string) => {
+    setPhotoJournalFieldId(fieldId ?? null);
+    setPhotoJournalOpen(true);
+  }, []);
+
+  const handleOpenPhotosForField = useCallback((field: Field) => {
+    setPhotoJournalFieldId(field.id);
+    setPhotoJournalOpen(true);
+  }, []);
+
   const handleRecordPesticideWithWeather = useCallback(
     (fieldId: string, weatherNote: string) => {
       handleOpenActivityModal('pesticide', fieldId, weatherNote);
@@ -494,6 +539,7 @@ export function App() {
             onStartNewSeason={handleOpenSeasonModal}
             onOpenImport={handleOpenImport}
             onQuickActionForField={handleQuickActionForField}
+            onOpenPhotosForField={handleOpenPhotosForField}
           />
         ) : activeTab === 'fields' ? (
           <FieldList
@@ -503,6 +549,7 @@ export function App() {
             onOpenImport={handleOpenImport}
             onStartDrawOnMap={handleStartDrawFromList}
             onViewOnMap={handleViewOnMap}
+            onAddActivity={handleQuickActionForField}
             onStartNewSeason={handleOpenSeasonModal}
             onDeleteField={(id) => void handleDeleteField(id)}
           />
@@ -514,6 +561,7 @@ export function App() {
             soilAnalyses={soilAnalyses}
             onOpenNewActivity={handleOpenActivityModal}
             onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
+            onOpenPhotoGallery={handleOpenPhotoGallery}
             onEditActivity={handleEditActivity}
             onDeleteActivity={(id) => void handleDeleteActivity(id)}
             onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
@@ -528,6 +576,7 @@ export function App() {
         ) : activeTab === 'weather' ? (
           <FieldWeatherCard
             fields={fields}
+            seasons={seasons}
             onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
           />
         ) : activeTab === 'finance' ? (
@@ -559,7 +608,10 @@ export function App() {
             syncState={syncState}
             lastSyncedAt={lastSyncedAt}
             syncError={syncError}
-            onOpenAuth={() => setAuthModalOpen(true)}
+            onOpenAuth={() => {
+              setAuthIsFirstLaunch(false);
+              setAuthModalOpen(true);
+            }}
             onSyncNow={() => void runCloudSync()}
             onDataRestored={scheduleAutoSync}
             onSignOut={handleSignOut}
@@ -632,8 +684,32 @@ export function App() {
 
       <AuthModal
         open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={() => void runCloudSync()}
+        isFirstLaunch={authIsFirstLaunch}
+        onClose={() => {
+          markFirstLaunchAuthSeen();
+          setAuthModalOpen(false);
+          setAuthIsFirstLaunch(false);
+        }}
+        onAuthenticated={() => {
+          markFirstLaunchAuthSeen();
+          setAuthIsFirstLaunch(false);
+          void runCloudSync();
+        }}
+      />
+
+      <PhotoCompareModal
+        open={photoJournalOpen}
+        fields={fields}
+        seasons={seasons}
+        activities={activities}
+        initialFieldId={photoJournalFieldId}
+        onClose={() => {
+          setPhotoJournalOpen(false);
+          setPhotoJournalFieldId(null);
+        }}
+        onAddPhotoObservation={(fieldId) =>
+          handleOpenActivityModal('observation', fieldId)
+        }
       />
 
       <PwaUpdatePrompt />

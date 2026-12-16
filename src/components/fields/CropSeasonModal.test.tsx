@@ -90,4 +90,38 @@ describe('CropSeasonModal — Ekim Dönemi Başlatma ve Özel Ürün Ekleme', ()
     expect(cropSelect).toHaveTextContent('Tritikale');
     expect(cropSelect).toHaveTextContent('Çavdar');
   });
+
+  it('aynı tarlada üst üste Ayçiçeği seçildiğinde canlı münavebe riski uyarısı gösterir', () => {
+    render(
+      <CropSeasonModal
+        open={true}
+        field={sampleField}
+        seasons={[
+          {
+            id: 's-prev',
+            fieldId: 'field-10',
+            seasonLabel: '2025-2026 Sezonu',
+            cropName: 'Ayçiçeği',
+            plantingDate: '2025-04-15',
+            status: 'harvested',
+            createdAt: '2025-04-15T00:00:00Z',
+            updatedAt: '2025-09-10T00:00:00Z',
+          },
+        ]}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+
+    // Önceki sezon Ayçiçeği, varsayılan Buğday -> uygun münavebe
+    expect(screen.getByTestId('rotation-advice-card')).toHaveAttribute('data-level', 'good');
+
+    // Ayçiçeği seçilince yüksek risk uyarısına dönmeli
+    fireEvent.change(screen.getByLabelText('Ekili ürün seçin'), {
+      target: { value: 'Ayçiçeği' },
+    });
+    const adviceCard = screen.getByTestId('rotation-advice-card');
+    expect(adviceCard).toHaveAttribute('data-level', 'danger');
+    expect(adviceCard).toHaveTextContent(/Üst üste Ayçiçeği/i);
+  });
 });

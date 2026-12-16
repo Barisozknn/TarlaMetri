@@ -1,4 +1,12 @@
-import type { ActivityType } from '../types';
+import type { ActivityType, PhotoTag } from '../types';
+
+export const PHOTO_TAG_OPTIONS: PhotoTag[] = [
+  'Çıkış Durumu',
+  'Hastalık / Zararlı',
+  'Don / Dolu Hasarı',
+  'Genel Gözlem',
+  'Hasat',
+];
 
 export const FERTILIZER_OPTIONS: string[] = [
   'Üre (%46 N)',
@@ -72,5 +80,11 @@ export const ACTIVITY_TYPE_META: Record<
     shortLabel: 'İşleme',
     badgeClass: 'bg-stone-200 text-stone-800 border-stone-300',
     dotColor: '#78716c',
+  },
+  observation: {
+    label: 'Gözlem & Fotoğraf',
+    shortLabel: 'Gözlem',
+    badgeClass: 'bg-teal-100 text-teal-900 border-teal-200',
+    dotColor: '#0d9488',
   },
 };

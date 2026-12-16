@@ -191,4 +191,43 @@ describe('ActivityFormModal — Gübreleme, İlaçlama, Hasat ve Toplu İşlem F
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('kiralık tarlada hasat girilirken canlı ortaklık paylaşımını gösterir', () => {
+    const rentedField: Field = {
+      ...fields[0],
+      id: 'f-rented',
+      customName: 'Ortaklık Tarlası',
+      ownershipType: 'rented',
+      leaseInfo: {
+        leaseType: 'crop_share',
+        landlordSharePercent: 25,
+        landlordName: 'Ahmet Bey',
+      },
+    };
+
+    render(
+      <ActivityFormModal
+        open={true}
+        fields={[rentedField]}
+        defaultFieldId="f-rented"
+        defaultType="harvest"
+        onClose={vi.fn()}
+        onSaveActivity={vi.fn()}
+        onSaveHarvest={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText('Toplam hasat miktarı'), {
+      target: { value: '10000' },
+    });
+    fireEvent.change(screen.getByLabelText('Ürün kg satış fiyatı TL'), {
+      target: { value: '10' },
+    });
+
+    const leasePreview = screen.getByTestId('harvest-lease-preview');
+    expect(leasePreview).toHaveTextContent('2.500 kg');
+    expect(leasePreview).toHaveTextContent('25.000 TL');
+    expect(leasePreview).toHaveTextContent('7.500 kg');
+    expect(leasePreview).toHaveTextContent('75.000 TL');
+  });
 });

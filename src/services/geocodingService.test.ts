@@ -3,6 +3,7 @@ import {
   clearGeocodeCache,
   formatTurkishPlaceFromNominatim,
   reverseGeocodeTR,
+  searchTurkishPlaces,
 } from './geocodingService';
 
 describe('geocodingService — Ücretsiz İl / İlçe / Mahalle / Köy Çözümleme Testleri', () => {
@@ -74,5 +75,43 @@ describe('geocodingService — Ücretsiz İl / İlçe / Mahalle / Köy Çözüml
 
     const fallbackRes = await reverseGeocodeTR(41.26, 26.68, fallbackFetch);
     expect(fallbackRes?.formattedLabel).toBe('Edirne / Uzunköprü / Kurttepe');
+  });
+
+  it('Türkiye köy/ilçe aramasında Nominatim sonuçlarını merkez ve bbox ile döndürür', async () => {
+    const shortRes = await searchTurkishPlaces('a');
+    expect(shortRes).toEqual([]);
+
+    const mockFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => [
+        {
+          place_id: 98765,
+          lat: '37.5735',
+          lon: '32.7755',
+          name: 'Çumra',
+          display_name: 'Çumra, Konya, İç Anadolu Bölgesi, Türkiye',
+          boundingbox: ['37.50', '37.65', '32.70', '32.85'],
+          address: {
+            province: 'Konya',
+            town: 'Çumra',
+          },
+        },
+      ],
+    });
+
+    const results = await searchTurkishPlaces(
+      'Çumra',
+      mockFetch as unknown as typeof fetch,
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(String(mockFetch.mock.calls[0][0])).toContain('countrycodes=tr');
+    expect(results).toHaveLength(1);
+    expect(results[0]).toEqual({
+      id: '98765',
+      label: 'Çumra',
+      subLabel: 'Konya',
+      center: [32.7755, 37.5735],
+      bbox: [32.7, 37.5, 32.85, 37.65],
+    });
   });
 });

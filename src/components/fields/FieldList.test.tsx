@@ -1,0 +1,79 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import type { Field } from '../../types';
+import { FieldList } from './FieldList';
+
+const sampleField: Field = {
+  id: 'tarla-1',
+  customName: 'Yeni Tarla 1',
+  ownershipType: 'rented',
+  color: '#38bdf8',
+  calculatedAreaDekar: 13.26,
+  geometry: {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [32.5, 37.87],
+        [32.501, 37.87],
+        [32.501, 37.871],
+        [32.5, 37.871],
+        [32.5, 37.87],
+      ],
+    ],
+  },
+  center: [32.5005, 37.8705],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+};
+
+const neighborField: Field = {
+  ...sampleField,
+  id: 'komsu-1',
+  customName: 'Komşu Parsel',
+  ownershipType: 'neighbor',
+};
+
+describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması', () => {
+  it('tarla kartına tıklandığında o tarla için işlem eklemeyi açar, kart içi butonlar çakışmaz', () => {
+    const onAddActivity = vi.fn();
+    const onViewOnMap = vi.fn();
+    const onStartNewSeason = vi.fn();
+    const onDeleteField = vi.fn();
+
+    render(
+      <FieldList
+        fields={[sampleField, neighborField]}
+        onOpenImport={vi.fn()}
+        onStartDrawOnMap={vi.fn()}
+        onViewOnMap={onViewOnMap}
+        onAddActivity={onAddActivity}
+        onStartNewSeason={onStartNewSeason}
+        onDeleteField={onDeleteField}
+      />,
+    );
+
+    const cards = screen.getAllByTestId('field-list-card');
+
+    // Tarla kartına tıklama -> işlem ekleme açılır
+    fireEvent.click(cards[0]);
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+    expect(onAddActivity).toHaveBeenCalledWith(sampleField);
+
+    // Kart içindeki Haritada Gör / Ekim / Sil butonları kart tıklamasını tetiklememeli
+    fireEvent.click(screen.getAllByRole('button', { name: /Haritada Gör/i })[0]);
+    expect(onViewOnMap).toHaveBeenCalledWith(sampleField);
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /Ekim/i }));
+    expect(onStartNewSeason).toHaveBeenCalledWith(sampleField);
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Yeni Tarla 1 tarlasını sil' }));
+    expect(onDeleteField).toHaveBeenCalledWith(sampleField.id);
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+
+    // Komşu referans kartına tıklandığında işlem ekleme açılmamalı
+    fireEvent.click(cards[1]);
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+  });
+});

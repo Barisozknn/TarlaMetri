@@ -13,6 +13,8 @@ import {
   FlaskConical,
   Download,
   FileText,
+  Camera,
+  Images,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
@@ -37,6 +39,7 @@ interface ActivityTimelineProps {
   searchQuery?: string;
   onOpenNewActivity: (kind: FormActivityKind, fieldId?: string) => void;
   onOpenNewPlanting?: () => void;
+  onOpenPhotoGallery?: (fieldId?: string) => void;
   onEditActivity?: (activity: FieldActivity) => void;
   onDeleteActivity: (activityId: string) => void;
   onDeleteSoilAnalysis?: (analysisId: string) => void;
@@ -50,6 +53,7 @@ export function ActivityTimeline({
   searchQuery = '',
   onOpenNewActivity,
   onOpenNewPlanting,
+  onOpenPhotoGallery,
   onEditActivity,
   onDeleteActivity,
   onDeleteSoilAnalysis,
@@ -161,6 +165,24 @@ export function ActivityTimeline({
               <Droplets className="h-4 w-4 text-sky-600" />
               + Sulama / İşleme
             </button>
+            <button
+              type="button"
+              onClick={() => onOpenNewActivity('observation')}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-800"
+            >
+              <Camera className="h-4 w-4 text-teal-100" />
+              + Gözlem / Fotoğraf
+            </button>
+            {onOpenPhotoGallery && (
+              <button
+                type="button"
+                onClick={() => onOpenPhotoGallery()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-semibold text-teal-900 transition hover:bg-teal-100"
+              >
+                <Images className="h-3.5 w-3.5 text-teal-700" />
+                Fotoğraf Günlüğü
+              </button>
+            )}
             {filteredEntries.length > 0 && (
               <button
                 type="button"
@@ -335,6 +357,25 @@ export function ActivityTimeline({
                         {entry.notes}
                       </span>
                     </p>
+                  )}
+                  {entry.rawActivity?.photos && entry.rawActivity.photos.length > 0 && (
+                    <div
+                      data-testid="activity-card-photos"
+                      className="mt-2 flex flex-wrap items-center gap-1.5"
+                    >
+                      {entry.rawActivity.photos.map((photo) => (
+                        <div
+                          key={photo.id}
+                          className="relative h-12 w-12 overflow-hidden rounded-lg border border-stone-200 bg-stone-100"
+                        >
+                          <img
+                            src={photo.dataUrl}
+                            alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
 

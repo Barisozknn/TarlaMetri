@@ -9,10 +9,17 @@ import {
   Layers,
   Calendar,
   AlertTriangle,
+  Handshake,
 } from 'lucide-react';
-import { OWNERSHIP_LABELS } from '../../constants/crops';
+import {
+  LAND_USE_LABELS,
+  OWNERSHIP_LABELS,
+  getFieldLandUse,
+  isNonCropLandUse,
+} from '../../constants/crops';
 import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
+import { formatLeaseSummary } from '../../utils/leaseCalculator';
 
 interface FieldListProps {
   fields: Field[];
@@ -22,6 +29,7 @@ interface FieldListProps {
   onOpenImport: () => void;
   onStartDrawOnMap: () => void;
   onViewOnMap: (field: Field) => void;
+  onAddActivity?: (field: Field) => void;
   onStartNewSeason?: (field: Field) => void;
   onDeleteField: (fieldId: string) => void;
 }
@@ -34,10 +42,13 @@ export function FieldList({
   onOpenImport,
   onStartDrawOnMap,
   onViewOnMap,
+  onAddActivity,
   onStartNewSeason,
   onDeleteField,
 }: FieldListProps) {
-  const [ownershipFilter, setOwnershipFilter] = useState<'all' | OwnershipType>('all');
+  const [ownershipFilter, setOwnershipFilter] = useState<
+    'all' | OwnershipType | 'meadow_pasture'
+  >('all');
 
   const stats = useMemo(() => {
     const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
@@ -54,13 +65,17 @@ export function FieldList({
   const filteredFields = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
     return fields.filter((field) => {
-      if (ownershipFilter !== 'all' && field.ownershipType !== ownershipFilter) {
+      if (ownershipFilter === 'meadow_pasture') {
+        if (!isNonCropLandUse(field.landUseType)) return false;
+      } else if (ownershipFilter !== 'all' && field.ownershipType !== ownershipFilter) {
         return false;
       }
       if (!q) return true;
+      const landUseLabel = LAND_USE_LABELS[getFieldLandUse(field)].label;
       const haystack = [
         field.customName,
         field.currentCrop,
+        landUseLabel,
         field.tkgmInfo?.il,
         field.tkgmInfo?.ilce,
         field.tkgmInfo?.mahalle,
@@ -135,6 +150,7 @@ export function FieldList({
             { id: 'all', label: `Tümü (${fields.length})` },
             { id: 'own', label: 'Kendi Tarlam' },
             { id: 'rented', label: 'Kiralık' },
+            { id: 'meadow_pasture', label: 'Çayır / Mera' },
             { id: 'neighbor', label: 'Komşu / Referans' },
           ] as const
         ).map((pill) => (
@@ -195,6 +211,8 @@ export function FieldList({
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
           {filteredFields.map((field) => {
             const ownerMeta = OWNERSHIP_LABELS[field.ownershipType];
+            const landUse = getFieldLandUse(field);
+            const nonCropLand = isNonCropLandUse(landUse);
             const tkgm = field.tkgmInfo;
             const loc = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean).join(' / ');
             const activeSeason = seasons.find(
@@ -203,12 +221,40 @@ export function FieldList({
             const phiWarning = getActivePhiWarning(
               activities.filter((a) => a.fieldId === field.id),
             );
+            const leaseSummary = formatLeaseSummary(field);
+            const canAddActivity =
+              Boolean(onAddActivity) && field.ownershipType !== 'neighbor';
 
             return (
               <article
                 key={field.id}
                 data-testid="field-list-card"
-                className="flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-emerald-300 hover:shadow-md"
+                onClick={canAddActivity ? () => onAddActivity?.(field) : undefined}
+                onKeyDown={
+                  canAddActivity
+                    ? (e) => {
+                        if (
+                          (e.key === 'Enter' || e.key === ' ') &&
+                          e.target === e.currentTarget
+                        ) {
+                          e.preventDefault();
+                          onAddActivity?.(field);
+                        }
+                      }
+                    : undefined
+                }
+                tabIndex={canAddActivity ? 0 : undefined}
+                title={
+                  canAddActivity
+                    ? `${field.customName} için yeni tarımsal işlem kaydet`
+                    : undefined
+                }
+                className={[
+                  'flex flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-emerald-300 hover:shadow-md',
+                  canAddActivity
+                    ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-600/30'
+                    : '',
+                ].join(' ')}
               >
                 <div
                   className="h-1.5 w-full"
@@ -227,11 +273,23 @@ export function FieldList({
                         >
                           {ownerMeta.shortLabel}
                         </span>
-                        {field.currentCrop && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                        {nonCropLand ? (
+                          <span
+                            className={[
+                              'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                              LAND_USE_LABELS[landUse].badgeClass,
+                            ].join(' ')}
+                          >
                             <Sprout className="h-3 w-3" />
-                            {field.currentCrop}
+                            {LAND_USE_LABELS[landUse].label}
                           </span>
+                        ) : (
+                          field.currentCrop && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                              <Sprout className="h-3 w-3" />
+                              {field.currentCrop}
+                            </span>
+                          )
                         )}
                       </div>
                       <h3 className="mt-1.5 truncate text-sm font-bold text-stone-900">
@@ -261,6 +319,12 @@ export function FieldList({
                         <span className="truncate">{loc}</span>
                       </p>
                     )}
+                    {leaseSummary && (
+                      <p className="inline-flex items-center gap-1 rounded-lg bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-900 ring-1 ring-sky-200/80">
+                        <Handshake className="h-3 w-3 shrink-0 text-sky-700" />
+                        <span>{leaseSummary}</span>
+                      </p>
+                    )}
                     {field.notes && (
                       <p className="line-clamp-2 text-[11px] text-stone-500">
                         {field.notes}
@@ -288,16 +352,24 @@ export function FieldList({
                   <div className="mt-4 flex items-center gap-2 border-t border-stone-100 pt-3">
                     <button
                       type="button"
-                      onClick={() => onViewOnMap(field)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onViewOnMap(field);
+                      }}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
                     >
                       <MapIcon className="h-3.5 w-3.5" />
                       Haritada Gör
                     </button>
-                    {onStartNewSeason && field.ownershipType !== 'neighbor' && (
+                    {onStartNewSeason &&
+                      field.ownershipType !== 'neighbor' &&
+                      !nonCropLand && (
                       <button
                         type="button"
-                        onClick={() => onStartNewSeason(field)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onStartNewSeason(field);
+                        }}
                         className="inline-flex items-center justify-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs font-semibold text-amber-900 transition hover:bg-amber-100"
                       >
                         <Sprout className="h-3.5 w-3.5" />
@@ -306,7 +378,10 @@ export function FieldList({
                     )}
                     <button
                       type="button"
-                      onClick={() => onDeleteField(field.id)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteField(field.id);
+                      }}
                       aria-label={`${field.customName} tarlasını sil`}
                       className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                     >

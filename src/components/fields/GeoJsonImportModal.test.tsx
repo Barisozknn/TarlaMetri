@@ -113,4 +113,57 @@ describe('GeoJsonImportModal — TKGM GeoJSON Yükleme Sihirbazı', () => {
     expect(saved[0].tkgmInfo.il).toBe('Ankara');
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
+
+  it('elle çizilen veya TKGM parselini Çayır / Mera olarak işaretleyip kaydeder ve TKGM niteliğinden otomatik algılar', () => {
+    const handleSave = vi.fn();
+    const handleClose = vi.fn();
+
+    render(
+      <GeoJsonImportModal
+        open={true}
+        onClose={handleClose}
+        onSaveFields={handleSave}
+        initialParcels={[
+          {
+            suggestedName: 'Dere Çayırı (88/2)',
+            calculatedAreaDekar: 15.4,
+            center: [32.5, 37.87],
+            geometry: {
+              type: 'Polygon',
+              coordinates: [
+                [
+                  [32.5, 37.87],
+                  [32.501, 37.87],
+                  [32.501, 37.871],
+                  [32.5, 37.871],
+                  [32.5, 37.87],
+                ],
+              ],
+            },
+            tkgmInfo: { nitelik: 'Çayır' },
+          },
+        ]}
+      />,
+    );
+
+    // TKGM niteliği "Çayır" olduğu için otomatik Çayır seçili gelmeli
+    const meadowBtn = screen.getByRole('button', { name: 'Çayır' });
+    const pastureBtn = screen.getByRole('button', { name: 'Mera' });
+    expect(meadowBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByText('Ekili Ürün (Opsiyonel)')).not.toBeInTheDocument();
+
+    // Kullanıcı Mera'ya çevirebilmeli
+    fireEvent.click(pastureBtn);
+    expect(pastureBtn).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /1 Tarlayı Haritaya Kaydet/i }),
+    );
+
+    expect(handleSave).toHaveBeenCalledTimes(1);
+    const saved = handleSave.mock.calls[0][0];
+    expect(saved[0].landUseType).toBe('pasture');
+    expect(saved[0].currentCrop).toBeUndefined();
+    expect(saved[0].color).toBe('#84cc16');
+  });
 });

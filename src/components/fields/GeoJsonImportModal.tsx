@@ -16,10 +16,18 @@ import {
 } from 'lucide-react';
 import {
   CROP_OPTIONS,
+  LAND_USE_LABELS,
   OWNERSHIP_LABELS,
+  detectLandUseFromNitelik,
   getCropColor,
+  isNonCropLandUse,
 } from '../../constants/crops';
-import type { Field, OwnershipType } from '../../types';
+import type {
+  Field,
+  FieldLeaseInfo,
+  LandUseType,
+  OwnershipType,
+} from '../../types';
 import {
   isZipBuffer,
   parseGeoJsonObject,
@@ -27,12 +35,15 @@ import {
   parseParcelZipBuffer,
   type ParsedParcel,
 } from '../../utils/tkgmParser';
+import { LeaseConfigFields } from './LeaseConfigFields';
 
 interface DraftFieldItem {
   tempId: string;
   parcel: ParsedParcel;
   customName: string;
   ownershipType: OwnershipType;
+  landUseType: LandUseType;
+  leaseInfo?: FieldLeaseInfo;
   currentCrop: string;
   color: string;
   notes: string;
@@ -110,13 +121,17 @@ function createId(): string {
 }
 
 function parcelToDraft(parcel: ParsedParcel, index: number): DraftFieldItem {
+  const landUseType = detectLandUseFromNitelik(parcel.tkgmInfo.nitelik);
   return {
     tempId: `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
     parcel,
     customName: parcel.suggestedName,
     ownershipType: 'own',
+    landUseType,
     currentCrop: '',
-    color: OWNERSHIP_LABELS.own.defaultColor,
+    color: isNonCropLandUse(landUseType)
+      ? LAND_USE_LABELS[landUseType].defaultColor
+      : OWNERSHIP_LABELS.own.defaultColor,
     notes: '',
   };
 }
@@ -262,10 +277,25 @@ export function GeoJsonImportModal({
       prev.map((item) => {
         if (item.tempId !== tempId) return item;
         const next = { ...item, ...patch };
+        // Arazi kullanımı değiştiğinde ürün ve renk ayarı
+        if (patch.landUseType) {
+          if (isNonCropLandUse(patch.landUseType)) {
+            next.currentCrop = '';
+            if (!patch.color && next.ownershipType !== 'neighbor') {
+              next.color = LAND_USE_LABELS[patch.landUseType].defaultColor;
+            }
+          } else if (!patch.color && next.ownershipType !== 'neighbor') {
+            next.color = next.currentCrop
+              ? getCropColor(next.currentCrop)
+              : OWNERSHIP_LABELS[next.ownershipType].defaultColor;
+          }
+        }
         // Sahiplik tipi veya ürün değiştiğinde akıllı renk önerisi
         if (patch.ownershipType && !patch.color) {
           if (patch.ownershipType === 'neighbor') {
             next.color = OWNERSHIP_LABELS.neighbor.defaultColor;
+          } else if (isNonCropLandUse(next.landUseType)) {
+            next.color = LAND_USE_LABELS[next.landUseType].defaultColor;
           } else if (next.currentCrop) {
             next.color =
               getCropColor(next.currentCrop) ??
@@ -276,7 +306,7 @@ export function GeoJsonImportModal({
         }
         if (patch.currentCrop !== undefined && !patch.color) {
           const cropCol = getCropColor(patch.currentCrop);
-          if (cropCol && next.ownershipType !== 'neighbor') {
+          if (cropCol && next.ownershipType !== 'neighbor' && !isNonCropLandUse(next.landUseType)) {
             next.color = cropCol;
           }
         }
@@ -296,7 +326,17 @@ export function GeoJsonImportModal({
       id: createId(),
       customName: d.customName.trim() || d.parcel.suggestedName,
       ownershipType: d.ownershipType,
-      currentCrop: d.currentCrop || undefined,
+      landUseType: d.landUseType,
+      leaseInfo:
+        d.ownershipType === 'rented' && d.leaseInfo
+          ? {
+              ...d.leaseInfo,
+              landlordName: d.leaseInfo.landlordName?.trim() || undefined,
+            }
+          : undefined,
+      currentCrop: isNonCropLandUse(d.landUseType)
+        ? undefined
+        : d.currentCrop || undefined,
       color: d.color,
       tkgmInfo: d.parcel.tkgmInfo,
       calculatedAreaDekar: d.parcel.calculatedAreaDekar,
@@ -623,10 +663,50 @@ export function GeoJsonImportModal({
                       </button>
                     </div>
 
+                    {/* Arazi Kullanımı Seçici: Tarla / Çayır / Mera */}
+                    <div className="mt-3">
+                      <span className="block text-[11px] font-semibold text-stone-700">
+                        Arazi Kullanımı
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="Arazi kullanımı seçimi"
+                        className="mt-1 grid grid-cols-3 gap-1.5 rounded-xl border border-stone-200 bg-white p-1"
+                      >
+                        {(['cropland', 'meadow', 'pasture'] as const).map((useType) => {
+                          const active = draft.landUseType === useType;
+                          return (
+                            <button
+                              key={useType}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() =>
+                                updateDraft(draft.tempId, { landUseType: useType })
+                              }
+                              className={[
+                                'rounded-lg px-2 py-1.5 text-xs font-semibold transition',
+                                active
+                                  ? useType === 'cropland'
+                                    ? 'bg-emerald-700 text-white shadow-xs'
+                                    : useType === 'meadow'
+                                      ? 'bg-emerald-600 text-white shadow-xs'
+                                      : 'bg-lime-600 text-white shadow-xs'
+                                  : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
+                              ].join(' ')}
+                            >
+                              {LAND_USE_LABELS[useType].label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="block text-[11px] font-semibold text-stone-700">
-                          Tarla Özel Adı
+                          {isNonCropLandUse(draft.landUseType)
+                            ? `${LAND_USE_LABELS[draft.landUseType].label} Özel Adı`
+                            : 'Tarla Özel Adı'}
                         </label>
                         <input
                           type="text"
@@ -634,14 +714,18 @@ export function GeoJsonImportModal({
                           onChange={(e) =>
                             updateDraft(draft.tempId, { customName: e.target.value })
                           }
-                          placeholder="Örn: Dere Boyu Tarla"
+                          placeholder={
+                            isNonCropLandUse(draft.landUseType)
+                              ? 'Örn: Dere Kenarı Çayırı'
+                              : 'Örn: Dere Boyu Tarla'
+                          }
                           className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                         />
                       </div>
 
                       <div>
                         <label className="block text-[11px] font-semibold text-stone-700">
-                          Tarla Tipi
+                          Mülkiyet Durumu
                         </label>
                         <select
                           value={draft.ownershipType}
@@ -652,31 +736,41 @@ export function GeoJsonImportModal({
                           }
                           className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
                         >
-                          <option value="own">Kendi Tarlam</option>
-                          <option value="rented">Kiralık Tarla</option>
+                          <option value="own">Kendi Arazim</option>
+                          <option value="rented">Kiralık</option>
                           <option value="neighbor">Komşu / Referans Parsel</option>
                         </select>
                       </div>
 
-                      <div>
-                        <label className="block text-[11px] font-semibold text-stone-700">
-                          Ekili Ürün (Opsiyonel)
-                        </label>
-                        <select
-                          value={draft.currentCrop}
-                          onChange={(e) =>
-                            updateDraft(draft.tempId, { currentCrop: e.target.value })
-                          }
-                          className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
-                        >
-                          <option value="">Seçilmedi</option>
-                          {CROP_OPTIONS.map((crop) => (
-                            <option key={crop.id} value={crop.name}>
-                              {crop.name} ({crop.category})
-                            </option>
-                          ))}
-                        </select>
-                      </div>
+                      {!isNonCropLandUse(draft.landUseType) ? (
+                        <div>
+                          <label className="block text-[11px] font-semibold text-stone-700">
+                            Ekili Ürün (Opsiyonel)
+                          </label>
+                          <select
+                            value={draft.currentCrop}
+                            onChange={(e) =>
+                              updateDraft(draft.tempId, { currentCrop: e.target.value })
+                            }
+                            className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
+                          >
+                            <option value="">Seçilmedi</option>
+                            {CROP_OPTIONS.map((crop) => (
+                              <option key={crop.id} value={crop.name}>
+                                {crop.name} ({crop.category})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      ) : (
+                        <div className="flex items-center rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] leading-snug text-emerald-900">
+                          <span>
+                            <strong>{LAND_USE_LABELS[draft.landUseType].label} alanı:</strong>{' '}
+                            Ürün ekimi yapılmaz; bakım, gübreleme, biçim/otlatma ve gözlem kaydı
+                            tutabilirsiniz.
+                          </span>
+                        </div>
+                      )}
 
                       <div className="flex items-end gap-2">
                         <div className="flex-1">
@@ -709,6 +803,18 @@ export function GeoJsonImportModal({
                         </div>
                       </div>
                     </div>
+
+                    {draft.ownershipType === 'rented' && (
+                      <div className="mt-3">
+                        <LeaseConfigFields
+                          value={draft.leaseInfo}
+                          areaDekar={draft.parcel.calculatedAreaDekar}
+                          onChange={(nextLease) =>
+                            updateDraft(draft.tempId, { leaseInfo: nextLease })
+                          }
+                        />
+                      </div>
+                    )}
                   </div>
                 );
               })}

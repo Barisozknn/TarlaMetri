@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Plus, Minus, Compass, Maximize2, Upload, PenTool, Palette } from 'lucide-react';
-import { getCropColor } from '../../constants/crops';
+import { Plus, Minus, Compass, Maximize2, Upload, PenTool, Palette, Tag } from 'lucide-react';
+import {
+  getFieldDisplayColor,
+  getFieldUsageBadgeText,
+} from '../../constants/crops';
 import {
   buildBaseMapStyle,
   getLayerVisibilityMap,
@@ -10,12 +13,14 @@ import {
   type MapLayerId,
 } from '../../constants/mapLayers';
 import { useGeolocation } from '../../hooks/useGeolocation';
+import type { PlaceSearchResult } from '../../services/geocodingService';
 import type { CropSeason, Field, FieldActivity } from '../../types';
 import type { PolygonGeometry } from '../../types/geojson';
 import {
   calculateAreaDekar,
   calculateBbox,
   calculateCenter,
+  calculatePolygonEdges,
   createAccuracyCirclePolygon,
   findFieldContainingPoint,
   formatCoordinatesTR,
@@ -29,6 +34,7 @@ import {
   LiveLocationButton,
   LocationErrorToast,
 } from './LiveLocationControl';
+import { MapPlaceSearch } from './MapPlaceSearch';
 import { PolygonDrawer, type MapInteractionMode } from './PolygonDrawer';
 
 const GPS_ACCURACY_SOURCE_ID = 'tarlametri-gps-accuracy-source';
@@ -62,6 +68,7 @@ interface FarmMapProps {
   onFinishManualDraw?: (parcel: ParsedParcel) => void;
   onStartNewSeason?: (field: Field) => void;
   onQuickActionForField?: (field: Field) => void;
+  onOpenPhotosForField?: (field: Field) => void;
   onOpenImport?: () => void;
 }
 
@@ -84,6 +91,7 @@ function createBlueDotElement(): HTMLDivElement {
 function createFieldLabelElement(
   field: Field,
   isSelected: boolean,
+  colorMode: 'crop' | 'custom',
   onClick: () => void,
 ): HTMLButtonElement {
   const btn = document.createElement('button');
@@ -98,22 +106,56 @@ function createFieldLabelElement(
         : 'border border-white/30 bg-stone-950/80 text-white backdrop-blur-xs',
   ].join(' ');
 
+  const header = document.createElement('span');
+  header.className = 'flex items-center justify-center gap-1';
+
+  const dot = document.createElement('span');
+  dot.className = 'h-2 w-2 shrink-0 rounded-full ring-1 ring-white/50';
+  dot.style.backgroundColor = getFieldDisplayColor(field, colorMode);
+
   const title = document.createElement('span');
   title.className = 'block max-w-[140px] truncate text-[11px] font-bold leading-tight';
   title.textContent = field.customName;
 
+  header.appendChild(dot);
+  header.appendChild(title);
+
   const sub = document.createElement('span');
   sub.className = 'block text-[10px] font-medium text-amber-300 leading-tight mt-0.5';
   const dekarStr = `${field.calculatedAreaDekar.toLocaleString('tr-TR')} da`;
-  sub.textContent = field.currentCrop ? `${field.currentCrop} • ${dekarStr}` : dekarStr;
+  const usageBadge = getFieldUsageBadgeText(field);
+  sub.textContent = usageBadge ? `${usageBadge} • ${dekarStr}` : dekarStr;
 
-  btn.appendChild(title);
+  btn.appendChild(header);
   btn.appendChild(sub);
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
     onClick();
   });
   return btn;
+}
+
+function createDrawVertexElement(index: number): HTMLDivElement {
+  const el = document.createElement('div');
+  el.dataset.testid = 'draw-vertex-handle';
+  el.title = `Köşe ${index + 1} (Sürükleyerek düzeltin)`;
+  el.setAttribute('aria-label', `Çizim köşesi ${index + 1}`);
+  el.className =
+    'flex h-6 w-6 cursor-grab items-center justify-center rounded-full border-2 border-white bg-amber-400 text-[10px] font-extrabold text-emerald-950 shadow-md ring-2 ring-emerald-950/40 active:cursor-grabbing select-none touch-none';
+  el.textContent = String(index + 1);
+  el.addEventListener('click', (e) => {
+    e.stopPropagation();
+  });
+  return el;
+}
+
+function createEdgeLengthElement(label: string): HTMLDivElement {
+  const el = document.createElement('div');
+  el.dataset.testid = 'draw-edge-length-label';
+  el.className =
+    'pointer-events-none whitespace-nowrap rounded-md bg-stone-950/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 shadow-sm ring-1 ring-amber-400/45';
+  el.textContent = label;
+  return el;
 }
 
 function fieldsToFeatureCollection(
@@ -130,10 +172,7 @@ function fieldsToFeatureCollection(
         id: f.id,
         customName: f.customName,
         ownershipType: f.ownershipType,
-        color:
-          colorMode === 'crop' && f.ownershipType !== 'neighbor'
-            ? getCropColor(f.currentCrop)
-            : f.color,
+        color: getFieldDisplayColor(f, colorMode),
         isSelected: f.id === selectedFieldId,
       },
       geometry: f.geometry,
@@ -205,17 +244,21 @@ export function FarmMap({
   onFinishManualDraw,
   onStartNewSeason,
   onQuickActionForField,
+  onOpenPhotosForField,
   onOpenImport,
 }: FarmMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const blueDotMarkerRef = useRef<maplibregl.Marker | null>(null);
   const fieldLabelMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const drawVertexMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const drawEdgeMarkersRef = useRef<maplibregl.Marker[]>([]);
   const mapLoadedRef = useRef(false);
   const followUserRef = useRef(false);
 
   const [activeLayer, setActiveLayer] = useState<MapLayerId>('hybrid');
   const [colorMode, setColorMode] = useState<'crop' | 'custom'>('crop');
+  const [showFieldLabels, setShowFieldLabels] = useState(true);
   const [followUser, setFollowUser] = useState(false);
   const [bearing, setBearing] = useState(0);
   const [mapReadyTick, setMapReadyTick] = useState(0);
@@ -234,6 +277,7 @@ export function FarmMap({
 
   const interactionModeRef = useRef<MapInteractionMode>('view');
   const splittingFieldRef = useRef<Field | null>(null);
+  const drawPointsRef = useRef<[number, number][]>([]);
   const onSelectFieldRef = useRef(onSelectField);
   const onSplitFieldRef = useRef(onSplitField);
 
@@ -243,6 +287,9 @@ export function FarmMap({
   useEffect(() => {
     splittingFieldRef.current = splittingField;
   }, [splittingField]);
+  useEffect(() => {
+    drawPointsRef.current = drawPoints;
+  }, [drawPoints]);
   useEffect(() => {
     onSelectFieldRef.current = onSelectField;
   }, [onSelectField]);
@@ -282,12 +329,12 @@ export function FarmMap({
     [activities, selectedField],
   );
 
-  // "Ürüne Göre Renklendir" modu için canlı ürün lejandı
+  // "Ürüne Göre Renklendir" modu için canlı ürün / arazi kullanımı lejandı
   const cropLegendItems = useMemo(() => {
     const mapByCrop = new Map<string, { label: string; color: string; totalDekar: number; count: number }>();
     for (const f of fields) {
       if (f.ownershipType === 'neighbor') continue;
-      const label = f.currentCrop?.trim() || 'Ekim Girilmedi';
+      const label = getFieldUsageBadgeText(f)?.trim() || 'Ekim Girilmedi';
       const existing = mapByCrop.get(label);
       if (existing) {
         existing.totalDekar = Math.round((existing.totalDekar + f.calculatedAreaDekar) * 100) / 100;
@@ -295,7 +342,7 @@ export function FarmMap({
       } else {
         mapByCrop.set(label, {
           label,
-          color: getCropColor(f.currentCrop),
+          color: getFieldDisplayColor(f, 'crop'),
           totalDekar: f.calculatedAreaDekar,
           count: 1,
         });
@@ -318,6 +365,35 @@ export function FarmMap({
     };
     return calculateAreaDekar(poly);
   }, [interactionMode, drawPoints]);
+
+  const drawEdgeStats = useMemo(() => {
+    if (interactionMode !== 'draw' || drawPoints.length < 2) {
+      return { edges: [], totalPerimeterMeters: 0 };
+    }
+    return calculatePolygonEdges(drawPoints, drawPoints.length >= 3);
+  }, [interactionMode, drawPoints]);
+
+  const handleSelectSearchPlace = useCallback((place: PlaceSearchResult) => {
+    const map = mapRef.current;
+    if (!map) return;
+    setFollowUser(false);
+    if (place.bbox && typeof map.fitBounds === 'function') {
+      const [west, south, east, north] = place.bbox;
+      map.fitBounds(
+        [
+          [west, south],
+          [east, north],
+        ],
+        { padding: 48, maxZoom: 15, duration: 800 },
+      );
+    } else {
+      map.flyTo({
+        center: place.center,
+        zoom: 14,
+        duration: 800,
+      });
+    }
+  }, []);
 
   const focusOnField = useCallback((field: Field) => {
     const map = mapRef.current;
@@ -621,6 +697,10 @@ export function FarmMap({
       resizeObserver?.disconnect();
       fieldLabelMarkersRef.current.forEach((m) => m.remove());
       fieldLabelMarkersRef.current = [];
+      drawVertexMarkersRef.current.forEach((m) => m.remove());
+      drawVertexMarkersRef.current = [];
+      drawEdgeMarkersRef.current.forEach((m) => m.remove());
+      drawEdgeMarkersRef.current = [];
       blueDotMarkerRef.current?.remove();
       blueDotMarkerRef.current = null;
       mapLoadedRef.current = false;
@@ -670,12 +750,12 @@ export function FarmMap({
     fieldLabelMarkersRef.current.forEach((m) => m.remove());
     fieldLabelMarkersRef.current = [];
 
-    const showLabels = viewCoords.zoom >= 10 || fields.length <= 12;
-    if (showLabels) {
+    if (showFieldLabels) {
       fields.forEach((field) => {
         const labelEl = createFieldLabelElement(
           field,
           field.id === selectedFieldId,
+          colorMode,
           () => {
             if (interactionModeRef.current !== 'view') return;
             onSelectField?.(field.id);
@@ -695,8 +775,8 @@ export function FarmMap({
     fields,
     selectedFieldId,
     colorMode,
+    showFieldLabels,
     mapReadyTick,
-    viewCoords.zoom >= 10,
     onSelectField,
     focusOnField,
   ]);
@@ -718,6 +798,80 @@ export function FarmMap({
       drawSource.setData(buildDrawPreviewGeoJson(drawPoints, interactionMode));
     }
   }, [drawPoints, interactionMode, mapReadyTick]);
+
+  // Elle çizim modunda sürüklenebilir köşe tutamaçları ve canlı kenar uzunluğu etiketleri
+  useEffect(() => {
+    const map = mapRef.current;
+    drawVertexMarkersRef.current.forEach((m) => m.remove());
+    drawVertexMarkersRef.current = [];
+    drawEdgeMarkersRef.current.forEach((m) => m.remove());
+    drawEdgeMarkersRef.current = [];
+
+    if (!map || interactionMode !== 'draw' || drawPoints.length === 0) return;
+
+    // Kenar uzunluğu etiketleri
+    const edgeElements: HTMLDivElement[] = [];
+    drawEdgeStats.edges.forEach((edge) => {
+      const edgeEl = createEdgeLengthElement(edge.label);
+      const edgeMarker = new maplibregl.Marker({
+        element: edgeEl,
+        anchor: 'center',
+      })
+        .setLngLat(edge.midpoint)
+        .addTo(map);
+      drawEdgeMarkersRef.current.push(edgeMarker);
+      edgeElements.push(edgeEl);
+    });
+
+    // Sürüklenebilir köşe tutamaçları
+    drawPoints.forEach((pt, idx) => {
+      const vertexEl = createDrawVertexElement(idx);
+      const marker = new maplibregl.Marker({
+        element: vertexEl,
+        draggable: true,
+        anchor: 'center',
+      })
+        .setLngLat(pt)
+        .addTo(map);
+
+      if (typeof marker.on === 'function') {
+        marker.on('drag', () => {
+          if (typeof marker.getLngLat !== 'function') return;
+          const pos = marker.getLngLat();
+          const livePoints = drawPointsRef.current.map((p, i) =>
+            i === idx ? ([pos.lng, pos.lat] as [number, number]) : p,
+          );
+          if (mapLoadedRef.current) {
+            const drawSource = map.getSource(DRAW_SOURCE_ID) as
+              | maplibregl.GeoJSONSource
+              | undefined;
+            if (drawSource) {
+              drawSource.setData(buildDrawPreviewGeoJson(livePoints, 'draw'));
+            }
+          }
+          const liveEdges = calculatePolygonEdges(livePoints, livePoints.length >= 3).edges;
+          liveEdges.forEach((edge, eIdx) => {
+            const edgeMarker = drawEdgeMarkersRef.current[eIdx];
+            const edgeEl = edgeElements[eIdx];
+            if (edgeMarker && edgeEl) {
+              edgeMarker.setLngLat(edge.midpoint);
+              edgeEl.textContent = edge.label;
+            }
+          });
+        });
+
+        marker.on('dragend', () => {
+          if (typeof marker.getLngLat !== 'function') return;
+          const pos = marker.getLngLat();
+          setDrawPoints((prev) =>
+            prev.map((p, i) => (i === idx ? ([pos.lng, pos.lat] as [number, number]) : p)),
+          );
+        });
+      }
+
+      drawVertexMarkersRef.current.push(marker);
+    });
+  }, [drawPoints, drawEdgeStats, interactionMode, mapReadyTick]);
 
   // Canlı GPS Mavi Nokta ve Hassasiyet Halkası güncellemesi
   useEffect(() => {
@@ -851,6 +1005,7 @@ export function FarmMap({
       data-testid="farm-map-root"
       data-active-layer={activeLayer}
       data-color-mode={colorMode}
+      data-show-labels={String(showFieldLabels)}
       data-interaction-mode={interactionMode}
       className="relative h-full w-full overflow-hidden bg-stone-900"
     >
@@ -883,8 +1038,8 @@ export function FarmMap({
         <LocationErrorToast error={error} onDismiss={clearError} />
       </div>
 
-      {/* Sol Üst: GeoJSON Tarla Yükle + Elle Çiz Kısayolları */}
-      <div className="absolute left-3 top-3 z-20 flex items-center gap-2">
+      {/* Sol Üst: GeoJSON Tarla Yükle + Elle Çiz + Köy/İlçe Arama */}
+      <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-6rem)] flex-wrap items-start gap-2 sm:max-w-none">
         {onOpenImport && (
           <button
             type="button"
@@ -912,11 +1067,37 @@ export function FarmMap({
           <PenTool className="h-4 w-4" aria-hidden="true" />
           <span className="hidden md:inline">Elle Çiz</span>
         </button>
+
+        <MapPlaceSearch onSelectPlace={handleSelectSearchPlace} />
       </div>
 
-      {/* Sağ Üst: Ürüne Göre Renklendir & Harita Katman Seçici + Lejand */}
+      {/* Sağ Üst: Tarla Etiketleri, Ürüne Göre Renklendir & Harita Katman Seçici + Lejand */}
       <div className="absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowFieldLabels((prev) => !prev)}
+            aria-label="Tarla etiketlerini göster veya gizle"
+            aria-pressed={showFieldLabels}
+            title={
+              showFieldLabels
+                ? 'Tarla isim ve dekar etiketlerini gizle'
+                : 'Tarla isim ve dekar etiketlerini göster'
+            }
+            className={[
+              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
+              showFieldLabels
+                ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 hover:bg-emerald-100'
+                : 'border-stone-200/90 bg-white/95 text-stone-600 hover:bg-white',
+            ].join(' ')}
+          >
+            <Tag
+              className={showFieldLabels ? 'h-4 w-4 text-emerald-700' : 'h-4 w-4 text-stone-400'}
+              aria-hidden="true"
+            />
+            <span className="hidden lg:inline">Etiketler</span>
+          </button>
+
           <button
             type="button"
             onClick={() =>
@@ -1043,6 +1224,7 @@ export function FarmMap({
           onStartSplitField={handleStartSplit}
           onStartNewSeason={onStartNewSeason}
           onAddActivity={onQuickActionForField}
+          onOpenPhotos={onOpenPhotosForField}
         />
       )}
 
@@ -1051,6 +1233,7 @@ export function FarmMap({
         mode={interactionMode}
         points={drawPoints}
         liveAreaDekar={liveDrawAreaDekar}
+        totalPerimeterMeters={drawEdgeStats.totalPerimeterMeters}
         splittingField={splittingField}
         splitError={splitError}
         onUndoPoint={() => setDrawPoints((prev) => prev.slice(0, -1))}

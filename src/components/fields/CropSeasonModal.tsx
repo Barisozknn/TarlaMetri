@@ -1,13 +1,23 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { X, Sprout, Calendar, Sparkles, Info } from 'lucide-react';
+import {
+  X,
+  Sprout,
+  Calendar,
+  Sparkles,
+  Info,
+  AlertTriangle,
+  CheckCircle2,
+} from 'lucide-react';
 import {
   CROP_CATEGORIES,
   CROP_OPTIONS,
   getCropColor,
   getDefaultSeasonLabel,
+  isNonCropLandUse,
 } from '../../constants/crops';
 import type { StartCropSeasonInput } from '../../db/database';
 import type { CropSeason, Field } from '../../types';
+import { evaluateCropRotation } from '../../utils/rotationAdvisor';
 
 interface CropSeasonModalProps {
   open: boolean;
@@ -36,7 +46,9 @@ export function CropSeasonModal({
   onClose,
   onSubmit,
 }: CropSeasonModalProps) {
-  const actionableFields = fields.filter((f) => f.ownershipType !== 'neighbor');
+  const actionableFields = fields.filter(
+    (f) => f.ownershipType !== 'neighbor' && !isNonCropLandUse(f.landUseType),
+  );
   const [selectedFieldId, setSelectedFieldId] = useState<string>('');
   const [selectedPreset, setSelectedPreset] = useState<string>('Buğday');
   const [isCustomCrop, setIsCustomCrop] = useState(false);
@@ -67,7 +79,12 @@ export function CropSeasonModal({
 
   useEffect(() => {
     if (!open) return;
-    const initialField = field ?? fields.find((f) => f.ownershipType !== 'neighbor') ?? null;
+    const initialField =
+      field ??
+      fields.find(
+        (f) => f.ownershipType !== 'neighbor' && !isNonCropLandUse(f.landUseType),
+      ) ??
+      null;
     if (!initialField) return;
     const today = getTodayIsoDate();
     setSelectedFieldId(initialField.id);
@@ -95,6 +112,13 @@ export function CropSeasonModal({
   if (!open) return null;
 
   const effectiveCropName = isCustomCrop ? customCropName.trim() : selectedPreset;
+  const fieldPreviousSeasons = targetField
+    ? seasons.filter((s) => s.fieldId === targetField.id)
+    : [];
+  const rotationAdvice =
+    effectiveCropName && fieldPreviousSeasons.length > 0
+      ? evaluateCropRotation(effectiveCropName, fieldPreviousSeasons)
+      : null;
   const parsedSeed = seedPerDekar.trim() ? Number(seedPerDekar.replace(',', '.')) : undefined;
   const totalSeedKg =
     targetField && parsedSeed && Number.isFinite(parsedSeed) && parsedSeed > 0
@@ -291,6 +315,50 @@ export function CropSeasonModal({
                     placeholder="Örn: Lavanta, Aspir, Sarımsak..."
                     className="h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-600/20"
                   />
+                </div>
+              )}
+
+              {/* Canlı Münavebe (Ekim Nöbeti) Değerlendirmesi */}
+              {rotationAdvice && (
+                <div
+                  data-testid="rotation-advice-card"
+                  data-level={rotationAdvice.level}
+                  className={[
+                    'mt-2.5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs',
+                    rotationAdvice.level === 'danger'
+                      ? 'border-red-200 bg-red-50 text-red-950'
+                      : rotationAdvice.level === 'warning'
+                        ? 'border-amber-300 bg-amber-50 text-amber-950'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-950',
+                  ].join(' ')}
+                >
+                  {rotationAdvice.level === 'good' ? (
+                    <CheckCircle2
+                      className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <AlertTriangle
+                      className={[
+                        'mt-0.5 h-4 w-4 shrink-0',
+                        rotationAdvice.level === 'danger'
+                          ? 'text-red-600'
+                          : 'text-amber-600',
+                      ].join(' ')}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-bold leading-snug">{rotationAdvice.title}</p>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      {rotationAdvice.message}
+                    </p>
+                    {rotationAdvice.recommendation && (
+                      <p className="text-[11px] font-semibold leading-relaxed">
+                        Öneri: {rotationAdvice.recommendation}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

@@ -151,6 +151,105 @@ export async function reverseGeocodeTR(
   return null;
 }
 
+export interface PlaceSearchResult {
+  id: string;
+  label: string;
+  subLabel?: string;
+  center: [number, number]; // [lng, lat]
+  bbox?: [number, number, number, number]; // [minLng, minLat, maxLng, maxLat]
+}
+
+interface NominatimSearchItem {
+  place_id?: number;
+  lat: string;
+  lon: string;
+  name?: string;
+  display_name?: string;
+  boundingbox?: [string, string, string, string]; // [south, north, west, east]
+  address?: NominatimAddress;
+}
+
+/**
+ * OpenStreetMap Nominatim ücretsiz arama API'si ile Türkiye'deki köy, mahalle,
+ * ilçe ve illeri arar.
+ */
+export async function searchTurkishPlaces(
+  query: string,
+  fetchImpl: typeof fetch = fetch,
+): Promise<PlaceSearchResult[]> {
+  const q = query.trim();
+  if (q.length < 2) return [];
+
+  const params = new URLSearchParams({
+    format: 'jsonv2',
+    countrycodes: 'tr',
+    limit: '6',
+    addressdetails: '1',
+    'accept-language': 'tr',
+    q,
+  });
+
+  const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+  const res = await fetchImpl(url, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    throw new Error(`Konum araması başarısız (HTTP ${res.status})`);
+  }
+
+  const rawList = (await res.json()) as NominatimSearchItem[];
+  if (!Array.isArray(rawList)) return [];
+
+  const results: PlaceSearchResult[] = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const item = rawList[i];
+    const lat = Number(item.lat);
+    const lng = Number(item.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+
+    const parsedAddr = formatTurkishPlaceFromNominatim(item.address);
+    const primaryLabel =
+      cleanPart(item.name) ||
+      parsedAddr?.mahalleOrKoy ||
+      parsedAddr?.ilce ||
+      parsedAddr?.il ||
+      item.display_name?.split(',')[0]?.trim() ||
+      q;
+
+    const subParts = [parsedAddr?.ilce, parsedAddr?.il]
+      .filter((p): p is string => Boolean(p))
+      .filter(
+        (p) => p.toLocaleLowerCase('tr-TR') !== primaryLabel.toLocaleLowerCase('tr-TR'),
+      );
+
+    let bbox: [number, number, number, number] | undefined;
+    if (Array.isArray(item.boundingbox) && item.boundingbox.length === 4) {
+      const [south, north, west, east] = item.boundingbox.map(Number);
+      if ([south, north, west, east].every((n) => Number.isFinite(n))) {
+        bbox = [west, south, east, north];
+      }
+    }
+
+    results.push({
+      id: String(item.place_id ?? `${lng}-${lat}-${i}`),
+      label: primaryLabel,
+      subLabel:
+        subParts.length > 0
+          ? subParts.join(' / ')
+          : item.display_name
+              ?.split(',')
+              .slice(1, 3)
+              .map((s) => s.trim())
+              .filter(Boolean)
+              .join(' / '),
+      center: [lng, lat],
+      bbox,
+    });
+  }
+
+  return results;
+}
+
 export function clearGeocodeCache(): void {
   memoryCache.clear();
 }

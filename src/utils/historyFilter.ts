@@ -140,6 +140,18 @@ export function buildUnifiedTimeline(
       summary = harvestParts.join(' • ');
     } else if (act.activityType === 'planting') {
       title = `Ekim${cropName ? ` — ${cropName}` : ''}`;
+    } else if (act.activityType === 'observation') {
+      const photoTags = Array.from(
+        new Set(
+          (act.photos ?? [])
+            .map((p) => p.tag)
+            .filter((t): t is NonNullable<typeof t> => Boolean(t)),
+        ),
+      );
+      title = `Gözlem & Fotoğraf${photoTags.length > 0 ? ` — ${photoTags.join(', ')}` : ''}`;
+      if (act.photos && act.photos.length > 0) {
+        summary = `${act.photos.length} fotoğraf${act.notes ? ` • ${act.notes}` : ''}`;
+      }
     }
 
     entries.push({

@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TarlaMetriDatabase } from '../db/database';
-import { fetchFieldWeather, getCachedFieldWeather } from './weatherService';
+import {
+  fetchFieldWeather,
+  fetchSeasonalRainfall,
+  getCachedFieldWeather,
+  summarizeDailyRainfall,
+} from './weatherService';
 
 const mockOpenMeteoPayload = {
   latitude: 37.572,
@@ -88,5 +93,82 @@ describe('weatherService — Open-Meteo API & Çevrimdışı Önbellek Testleri'
         fetchImpl: failingFetch,
       }),
     ).rejects.toThrow(/çevrimdışı önbellek yok/i);
+  });
+
+  it('sezonluk yağış özetini (toplam mm, yağışlı gün, son 30 gün, aylık dağılım) doğru hesaplar ve önbellekler', async () => {
+    const manualMap = new Map<string, number>([
+      ['2025-10-20', 12.4],
+      ['2025-10-25', 0.3],
+      ['2025-11-10', 28.6],
+      ['2025-12-02', 15.0],
+    ]);
+    const manualSummary = summarizeDailyRainfall(
+      'f-rain-1',
+      '2025-10-15',
+      '2025-12-10',
+      manualMap,
+    );
+    expect(manualSummary.totalPrecipitationMm).toBe(56.3);
+    expect(manualSummary.rainyDaysCount).toBe(3); // >= 1 mm olan 3 gün
+    expect(manualSummary.last30DaysMm).toBe(15); // 2025-11-11..2025-12-10 arası
+    expect(manualSummary.monthlyBreakdown).toHaveLength(3);
+    expect(manualSummary.monthlyBreakdown[0].label).toBe('Eki 25');
+    expect(manualSummary.monthlyBreakdown[1].precipitationMm).toBe(28.6);
+
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('archive-api.open-meteo.com')) {
+        return {
+          ok: true,
+          json: async () => ({
+            daily: {
+              time: ['2026-04-01', '2026-04-05'],
+              precipitation_sum: [14.2, 8.8],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          daily: {
+            time: ['2026-05-08', '2026-05-10'],
+            precipitation_sum: [5.5, 0],
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const live = await fetchSeasonalRainfall(
+      'f-rain-2',
+      37.572,
+      32.7758,
+      '2026-04-01',
+      undefined,
+      {
+        targetDb: testDb,
+        fetchImpl: mockFetch,
+        today: new Date(2026, 4, 10), // 10 Mayıs 2026
+      },
+    );
+
+    expect(live.fromCache).toBe(false);
+    expect(live.summary.totalPrecipitationMm).toBe(28.5);
+    expect(live.summary.rainyDaysCount).toBe(3);
+
+    // İkinci çağrı önbellekten dönmeli (fetch tekrar çağrılmamalı)
+    const cached = await fetchSeasonalRainfall(
+      'f-rain-2',
+      37.572,
+      32.7758,
+      '2026-04-01',
+      undefined,
+      {
+        targetDb: testDb,
+        fetchImpl: mockFetch,
+        today: new Date(2026, 4, 10),
+      },
+    );
+    expect(cached.fromCache).toBe(true);
+    expect(cached.summary.totalPrecipitationMm).toBe(28.5);
   });
 });

@@ -11,6 +11,7 @@ import {
   Calendar,
   AlertTriangle,
   CloudSun,
+  Camera,
 } from 'lucide-react';
 import {
   ACTIVITY_TYPE_META,
@@ -27,21 +28,24 @@ import {
   fetchFieldWeather,
   findCurrentHourIndex,
 } from '../../services/weatherService';
-import type { ActivityType, Field, FieldActivity } from '../../types';
+import type { ActivityType, Field, FieldActivity, FieldPhoto } from '../../types';
 import {
   calculateAmountPerDekar,
   calculateHarvestRevenue,
   calculateHarvestYield,
   calculateTotalFromPerDekar,
 } from '../../utils/activityCalculations';
+import { calculateHarvestLeaseSplit } from '../../utils/leaseCalculator';
 import { formatWeatherNoteSnippet } from '../../utils/sprayingAdvisor';
+import { PhotoPickerField } from './PhotoPickerField';
 
 export type FormActivityKind =
   | 'fertilizer'
   | 'pesticide'
   | 'harvest'
   | 'irrigation'
-  | 'tillage';
+  | 'tillage'
+  | 'observation';
 
 interface ActivityFormModalProps {
   open: boolean;
@@ -92,6 +96,12 @@ const KIND_TABS: {
     icon: Tractor,
     activeClass: 'bg-stone-700 text-white border-stone-700',
   },
+  {
+    id: 'observation',
+    label: 'Gözlem',
+    icon: Camera,
+    activeClass: 'bg-teal-700 text-white border-teal-700',
+  },
 ];
 
 function getTodayIso(): string {
@@ -127,6 +137,7 @@ export function ActivityFormModal({
   const [date, setDate] = useState(getTodayIso());
   const [cost, setCost] = useState('');
   const [notes, setNotes] = useState('');
+  const [photos, setPhotos] = useState<FieldPhoto[]>([]);
 
   // Gübreleme alanları
   const [fertilizerPreset, setFertilizerPreset] = useState(FERTILIZER_OPTIONS[0]);
@@ -150,6 +161,7 @@ export function ActivityFormModal({
   const [harvestUnit, setHarvestUnit] = useState<'kg' | 'ton'>('kg');
   const [moistureOrQuality, setMoistureOrQuality] = useState('');
   const [salePricePerKg, setSalePricePerKg] = useState('');
+  const [recordLeaseExpense, setRecordLeaseExpense] = useState(true);
 
   const [submitting, setSubmitting] = useState(false);
   const [fetchingWeatherNote, setFetchingWeatherNote] = useState(false);
@@ -166,6 +178,7 @@ export function ActivityFormModal({
       setDate(editingActivity.date.slice(0, 10));
       setCost(editingActivity.cost !== undefined ? String(editingActivity.cost) : '');
       setNotes(editingActivity.notes ?? '');
+      setPhotos(editingActivity.photos ?? []);
 
       if (editingActivity.fertilizerDetails) {
         const fert = editingActivity.fertilizerDetails;
@@ -232,11 +245,13 @@ export function ActivityFormModal({
         setSalePricePerKg(
           harv.salePricePerKgTry !== undefined ? String(harv.salePricePerKgTry) : '',
         );
+        setRecordLeaseExpense(true);
       } else {
         setHarvestAmount('');
         setHarvestUnit('kg');
         setMoistureOrQuality('');
         setSalePricePerKg('');
+        setRecordLeaseExpense(true);
       }
 
       setErrorMsg(null);
@@ -254,6 +269,7 @@ export function ActivityFormModal({
     setDate(getTodayIso());
     setCost('');
     setNotes(defaultNote);
+    setPhotos([]);
     setFertilizerPreset(FERTILIZER_OPTIONS[0]);
     setIsCustomFertilizer(false);
     setCustomFertilizerName('');
@@ -271,6 +287,7 @@ export function ActivityFormModal({
     setHarvestUnit('kg');
     setMoistureOrQuality('');
     setSalePricePerKg('');
+    setRecordLeaseExpense(true);
     setErrorMsg(null);
     setSubmitting(false);
   }, [open, defaultFieldId, defaultType, defaultNote, editingActivity]);
@@ -388,6 +405,15 @@ export function ActivityFormModal({
       ? Math.round((harvestRevenuePreview / selectedFields[0].calculatedAreaDekar) * 100) / 100
       : undefined;
 
+  const harvestLeasePreview =
+    harvestPreview && selectedFields[0]
+      ? calculateHarvestLeaseSplit(
+          selectedFields[0],
+          harvestPreview.totalYieldKg,
+          harvestRevenuePreview,
+        )
+      : null;
+
   // Canlı PHI hasat bekleme tarihi önizlemesi
   const parsedPhiDays = Number(phiDays);
   const phiSafeDateText =
@@ -431,11 +457,13 @@ export function ActivityFormModal({
             date,
             cost: validCost,
             notes: notes.trim() || undefined,
+            photos,
             harvest: {
               amount: parsedHarvestAmount,
               unit: harvestUnit,
               moistureOrQuality: moistureOrQuality.trim() || undefined,
               salePricePerKgTry: validSalePricePerKg,
+              recordLeaseExpense,
             },
           });
           onClose();
@@ -470,6 +498,7 @@ export function ActivityFormModal({
             date,
             cost: validCost,
             notes: notes.trim() || undefined,
+            photos,
             fertilizer: {
               fertilizerType: fertName,
               applicationStage,
@@ -506,6 +535,7 @@ export function ActivityFormModal({
             date,
             cost: validCost,
             notes: notes.trim() || undefined,
+            photos,
             pesticide: {
               productName: pesticideName.trim(),
               category: pesticideCategory,
@@ -532,7 +562,7 @@ export function ActivityFormModal({
         return;
       }
 
-      // Sulama, Toprak İşleme veya Ekim
+      // Sulama, Toprak İşleme, Gözlem veya Ekim
       setSubmitting(true);
       try {
         await onUpdateActivity({
@@ -542,6 +572,7 @@ export function ActivityFormModal({
           date,
           cost: validCost,
           notes: notes.trim() || undefined,
+          photos,
         });
         onClose();
       } catch (err) {
@@ -568,8 +599,10 @@ export function ActivityFormModal({
           unit: harvestUnit,
           moistureOrQuality: moistureOrQuality.trim() || undefined,
           salePricePerKgTry: validSalePricePerKg,
+          recordLeaseExpense,
           cost: validCost,
           notes: notes.trim() || undefined,
+          photos: photos.length > 0 ? photos : undefined,
         });
         onClose();
       } catch (err) {
@@ -603,6 +636,7 @@ export function ActivityFormModal({
           date,
           cost: validCost,
           notes: notes.trim() || undefined,
+          photos: photos.length > 0 ? photos : undefined,
           fertilizer: {
             fertilizerType: fertName,
             applicationStage,
@@ -639,6 +673,7 @@ export function ActivityFormModal({
           date,
           cost: validCost,
           notes: notes.trim() || undefined,
+          photos: photos.length > 0 ? photos : undefined,
           pesticide: {
             productName: pesticideName.trim(),
             category: pesticideCategory,
@@ -665,8 +700,12 @@ export function ActivityFormModal({
       return;
     }
 
-    // Sulama veya Toprak İşleme
-    if (kind === 'irrigation' || kind === 'tillage') {
+    // Sulama, Toprak İşleme veya Gözlem/Fotoğraf
+    if (kind === 'irrigation' || kind === 'tillage' || kind === 'observation') {
+      if (kind === 'observation' && photos.length === 0 && !notes.trim()) {
+        setErrorMsg('Gözlem kaydı için en az bir fotoğraf ekleyin veya gözlem notu yazın.');
+        return;
+      }
       setSubmitting(true);
       try {
         await onSaveActivity({
@@ -675,6 +714,7 @@ export function ActivityFormModal({
           date,
           cost: validCost,
           notes: notes.trim() || undefined,
+          photos: photos.length > 0 ? photos : undefined,
         });
         onClose();
       } catch (err) {
@@ -736,7 +776,7 @@ export function ActivityFormModal({
                 </span>
               </div>
             ) : (
-              <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
                 {KIND_TABS.map((tab) => {
                   const Icon = tab.icon;
                   const active = kind === tab.id;
@@ -1197,8 +1237,62 @@ export function ActivityFormModal({
                         </span>
                       </div>
                     )}
+                    {harvestLeasePreview && (
+                      <div
+                        data-testid="harvest-lease-preview"
+                        className="space-y-1 border-t border-amber-500/50 pt-1.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sky-100">
+                          <span>
+                            {harvestLeasePreview.leaseType === 'crop_share'
+                              ? `Tarla Sahibi Payı (%${harvestLeasePreview.landlordSharePercent}${harvestLeasePreview.landlordName ? ` • ${harvestLeasePreview.landlordName}` : ''}):`
+                              : `Sabit İcar Kirası${harvestLeasePreview.landlordName ? ` (${harvestLeasePreview.landlordName})` : ''}:`}
+                          </span>
+                          <span className="font-bold text-white">
+                            {harvestLeasePreview.landlordShareKg !== undefined
+                              ? `${harvestLeasePreview.landlordShareKg.toLocaleString('tr-TR')} kg`
+                              : ''}
+                            {harvestLeasePreview.landlordShareKg !== undefined &&
+                            harvestLeasePreview.landlordShareTry !== undefined
+                              ? ' • '
+                              : ''}
+                            {harvestLeasePreview.landlordShareTry !== undefined
+                              ? `${harvestLeasePreview.landlordShareTry.toLocaleString('tr-TR')} TL`
+                              : ''}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-amber-100">
+                          <span>Çiftçiye Kalan Net Pay:</span>
+                          <span className="font-extrabold text-amber-200">
+                            {harvestLeasePreview.farmerNetYieldKg.toLocaleString('tr-TR')} kg
+                            {harvestLeasePreview.farmerNetRevenueTry !== undefined
+                              ? ` • ${harvestLeasePreview.farmerNetRevenueTry.toLocaleString('tr-TR')} TL`
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
+
+                {harvestLeasePreview?.landlordShareTry &&
+                  harvestLeasePreview.landlordShareTry > 0 && (
+                    <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-medium text-sky-950">
+                      <input
+                        type="checkbox"
+                        checked={recordLeaseExpense}
+                        onChange={(e) => setRecordLeaseExpense(e.target.checked)}
+                        className="h-4 w-4 rounded border-sky-300 text-emerald-700 focus:ring-emerald-600"
+                      />
+                      <span>
+                        Tarla sahibi kira / ortaklık payını (
+                        <strong>
+                          {harvestLeasePreview.landlordShareTry.toLocaleString('tr-TR')} TL
+                        </strong>
+                        ) Gelir &amp; Gider&apos;e otomatik gider olarak işle
+                      </span>
+                    </label>
+                  )}
 
                 <p className="text-[11px] text-amber-900/80">
                   {isEditMode
@@ -1288,6 +1382,19 @@ export function ActivityFormModal({
                 />
               </div>
             </div>
+
+            {/* Tarla Fotoğrafı / Gözlem Görseli Ekleme */}
+            <PhotoPickerField
+              photos={photos}
+              onChange={setPhotos}
+              defaultTag={
+                kind === 'harvest'
+                  ? 'Hasat'
+                  : kind === 'pesticide'
+                    ? 'Hastalık / Zararlı'
+                    : 'Genel Gözlem'
+              }
+            />
 
             {errorMsg && (
               <p

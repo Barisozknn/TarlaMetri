@@ -18,10 +18,12 @@ import {
 } from '../../services/geocodingService';
 import {
   fetchFieldWeather,
+  fetchSeasonalRainfall,
   findCurrentHourIndex,
+  type SeasonalRainfallFetchResult,
   type WeatherFetchResult,
 } from '../../services/weatherService';
-import type { Field } from '../../types';
+import type { CropSeason, Field } from '../../types';
 import {
   describeWeatherCodeTR,
   detectAgriculturalAlerts,
@@ -34,6 +36,7 @@ import { SprayingAlertBanner } from './SprayingAlertBanner';
 
 interface FieldWeatherCardProps {
   fields: Field[];
+  seasons?: CropSeason[];
   onRecordPesticideWithWeather?: (fieldId: string, weatherNote: string) => void;
 }
 
@@ -45,6 +48,7 @@ const DEFAULT_FALLBACK_LOCATION = {
 
 export function FieldWeatherCard({
   fields,
+  seasons = [],
   onRecordPesticideWithWeather,
 }: FieldWeatherCardProps) {
   const actionableFields = useMemo(
@@ -63,6 +67,12 @@ export function FieldWeatherCard({
   const [weatherResult, setWeatherResult] = useState<WeatherFetchResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
+  const [rainfallResult, setRainfallResult] =
+    useState<SeasonalRainfallFetchResult | null>(null);
+  const [rainfallLoading, setRainfallLoading] = useState(false);
+  const [rainfallError, setRainfallError] = useState<string | null>(null);
 
   useEffect(() => {
     if (selectedFieldId === '__live_gps__') return;
@@ -110,6 +120,74 @@ export function FieldWeatherCard({
       isRealField: false,
     };
   }, [actionableFields, selectedFieldId, liveUserLocation]);
+
+  const fieldSeasons = useMemo(() => {
+    if (!activeTarget.isRealField) return [];
+    return seasons
+      .filter((s) => s.fieldId === activeTarget.id)
+      .sort((a, b) => {
+        if (a.status === 'active' && b.status !== 'active') return -1;
+        if (a.status !== 'active' && b.status === 'active') return 1;
+        return b.plantingDate.localeCompare(a.plantingDate);
+      });
+  }, [activeTarget.id, activeTarget.isRealField, seasons]);
+
+  useEffect(() => {
+    if (fieldSeasons.length === 0) {
+      setSelectedSeasonId('');
+      setRainfallResult(null);
+      setRainfallError(null);
+      return;
+    }
+    if (!fieldSeasons.some((s) => s.id === selectedSeasonId)) {
+      setSelectedSeasonId(fieldSeasons[0].id);
+    }
+  }, [fieldSeasons, selectedSeasonId]);
+
+  const activeRainfallSeason = useMemo(
+    () => fieldSeasons.find((s) => s.id === selectedSeasonId) ?? fieldSeasons[0] ?? null,
+    [fieldSeasons, selectedSeasonId],
+  );
+
+  const loadSeasonalRainfall = useCallback(
+    async (forceRefresh = false) => {
+      if (!activeTarget.isRealField || !activeRainfallSeason) {
+        setRainfallResult(null);
+        setRainfallError(null);
+        return;
+      }
+      const [lng, lat] = activeTarget.center;
+      const endDate =
+        activeRainfallSeason.status === 'harvested' && activeRainfallSeason.harvestDate
+          ? activeRainfallSeason.harvestDate
+          : undefined;
+
+      setRainfallLoading(true);
+      setRainfallError(null);
+      try {
+        const res = await fetchSeasonalRainfall(
+          activeTarget.id,
+          lat,
+          lng,
+          activeRainfallSeason.plantingDate,
+          endDate,
+          { forceRefresh },
+        );
+        setRainfallResult(res);
+      } catch (err) {
+        setRainfallError(
+          err instanceof Error ? err.message : 'Sezonluk yağış verisi alınamadı.',
+        );
+      } finally {
+        setRainfallLoading(false);
+      }
+    },
+    [activeRainfallSeason, activeTarget],
+  );
+
+  useEffect(() => {
+    void loadSeasonalRainfall(false);
+  }, [loadSeasonalRainfall]);
 
   // Koordinat değiştiğinde (TKGM il/ilçe/mahalle yoksa) ücretsiz ters coğrafi kodlama ile İl/İlçe/Mahalle-Köy çöz
   useEffect(() => {
@@ -455,6 +533,178 @@ export function FieldWeatherCard({
               })}
             </div>
           </section>
+
+          {/* Sezonluk Toplam Yağış (mm) Takibi */}
+          {activeTarget.isRealField && (
+            <section
+              data-testid="seasonal-rainfall-card"
+              className="rounded-2xl border border-sky-200 bg-white p-4 shadow-xs sm:p-5"
+            >
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+                    <CloudRain className="h-4 w-4 text-sky-600" />
+                    Sezonluk Toplam Yağış Takibi (mm)
+                  </h3>
+                  {activeRainfallSeason ? (
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      {activeRainfallSeason.cropName} ({activeRainfallSeason.seasonLabel}) •{' '}
+                      {new Date(activeRainfallSeason.plantingDate).toLocaleDateString('tr-TR')} —{' '}
+                      {activeRainfallSeason.status === 'harvested' &&
+                      activeRainfallSeason.harvestDate
+                        ? new Date(activeRainfallSeason.harvestDate).toLocaleDateString('tr-TR')
+                        : 'Bugün'}
+                    </p>
+                  ) : (
+                    <p className="mt-0.5 text-xs text-stone-500">
+                      Ekim tarihinden bugüne tarlanın aldığı kümülatif yağış miktarı
+                    </p>
+                  )}
+                </div>
+
+                {fieldSeasons.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {fieldSeasons.length > 1 && (
+                      <select
+                        aria-label="Yağış takibi için sezon seç"
+                        value={selectedSeasonId}
+                        onChange={(e) => setSelectedSeasonId(e.target.value)}
+                        className="h-8 rounded-xl border border-stone-300 bg-white px-2.5 text-xs font-semibold text-stone-700"
+                      >
+                        {fieldSeasons.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.seasonLabel} — {s.cropName}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      disabled={rainfallLoading}
+                      onClick={() => void loadSeasonalRainfall(true)}
+                      aria-label="Sezonluk yağışı yenile"
+                      className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-semibold text-sky-800 hover:bg-sky-100 disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={[
+                          'h-3 w-3',
+                          rainfallLoading ? 'animate-spin' : '',
+                        ].join(' ')}
+                      />
+                      Güncelle
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {fieldSeasons.length === 0 ? (
+                <p className="mt-3 rounded-xl border border-dashed border-stone-200 bg-stone-50 px-3.5 py-3 text-xs text-stone-500">
+                  Bu tarla için ekim tarihinden itibaren toplam yağışı görmek üzere önce bir{' '}
+                  <strong>Ekim Dönemi</strong> ekleyin.
+                </p>
+              ) : rainfallLoading && !rainfallResult ? (
+                <div className="mt-3 flex items-center gap-2 text-xs text-stone-500">
+                  <Loader2 className="h-4 w-4 animate-spin text-sky-600" />
+                  Geçmiş yağış verileri hesaplanıyor...
+                </div>
+              ) : rainfallError && !rainfallResult ? (
+                <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                  {rainfallError}
+                </p>
+              ) : rainfallResult ? (
+                <div className="mt-3.5 space-y-4">
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/70 p-3">
+                      <span className="text-[10px] font-bold uppercase text-sky-700">
+                        Sezon Toplamı
+                      </span>
+                      <p
+                        data-testid="seasonal-rainfall-total"
+                        className="mt-1 text-lg font-extrabold text-sky-950 sm:text-2xl"
+                      >
+                        {rainfallResult.summary.totalPrecipitationMm.toLocaleString('tr-TR')}{' '}
+                        <span className="text-xs font-semibold">mm</span>
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                      <span className="text-[10px] font-bold uppercase text-stone-500">
+                        Son 30 Gün
+                      </span>
+                      <p
+                        data-testid="seasonal-rainfall-last30"
+                        className="mt-1 text-lg font-extrabold text-stone-900 sm:text-2xl"
+                      >
+                        {rainfallResult.summary.last30DaysMm.toLocaleString('tr-TR')}{' '}
+                        <span className="text-xs font-semibold">mm</span>
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3">
+                      <span className="text-[10px] font-bold uppercase text-stone-500">
+                        Yağışlı Gün
+                      </span>
+                      <p
+                        data-testid="seasonal-rainfall-days"
+                        className="mt-1 text-lg font-extrabold text-stone-900 sm:text-2xl"
+                      >
+                        {rainfallResult.summary.rainyDaysCount}{' '}
+                        <span className="text-xs font-semibold">gün</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  {rainfallResult.summary.monthlyBreakdown.length > 0 && (
+                    <div>
+                      <p className="text-[11px] font-bold uppercase text-stone-500">
+                        Aylık Yağış Dağılımı
+                      </p>
+                      <div className="mt-2 space-y-2">
+                        {(() => {
+                          const maxMonthMm = Math.max(
+                            ...rainfallResult.summary.monthlyBreakdown.map(
+                              (m) => m.precipitationMm,
+                            ),
+                            1,
+                          );
+                          return rainfallResult.summary.monthlyBreakdown.map((m) => {
+                            const widthPct =
+                              m.precipitationMm > 0
+                                ? Math.max(
+                                    6,
+                                    Math.round((m.precipitationMm / maxMonthMm) * 100),
+                                  )
+                                : 0;
+                            return (
+                              <div key={m.monthKey} className="flex items-center gap-3 text-xs">
+                                <span className="w-14 shrink-0 font-semibold text-stone-600">
+                                  {m.label}
+                                </span>
+                                <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-stone-100">
+                                  <div
+                                    className="h-full rounded-full bg-gradient-to-r from-sky-600 to-cyan-400"
+                                    style={{ width: `${widthPct}%` }}
+                                  />
+                                </div>
+                                <span className="w-16 shrink-0 text-right font-bold text-sky-900">
+                                  {m.precipitationMm.toLocaleString('tr-TR')} mm
+                                </span>
+                              </div>
+                            );
+                          });
+                        })()}
+                      </div>
+                    </div>
+                  )}
+
+                  {rainfallResult.offlineFallback && (
+                    <p className="inline-flex items-center gap-1 text-[11px] text-amber-800">
+                      <WifiOff className="h-3.5 w-3.5" />
+                      Çevrimdışı mod — son kaydedilen yağış önbelleği gösteriliyor.
+                    </p>
+                  )}
+                </div>
+              ) : null}
+            </section>
+          )}
 
           {/* 7 Günlük Tarla Hava Tahmini */}
           <section className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs">
