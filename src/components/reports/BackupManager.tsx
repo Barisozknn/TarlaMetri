@@ -393,7 +393,6 @@ export function BackupManager({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".json,.tarlametri.json,application/json"
             aria-label="Yedek dosyası seç"
             onChange={(e) => {
               const file = e.target.files?.[0];

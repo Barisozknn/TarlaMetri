@@ -44,4 +44,60 @@ describe('GeoJsonImportModal — TKGM GeoJSON Yükleme Sihirbazı', () => {
     expect(savedFields[1].ownershipType).toBe('neighbor');
     expect(handleClose).toHaveBeenCalledTimes(1);
   });
+
+  it('yapıştırılan GeoJSON metnini çözümleyip tarla olarak kaydeder', () => {
+    const handleSave = vi.fn();
+    const handleClose = vi.fn();
+
+    render(
+      <GeoJsonImportModal
+        open={true}
+        onClose={handleClose}
+        onSaveFields={handleSave}
+      />,
+    );
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /GeoJSON \/ KML Metni Yapıştır/i }),
+    );
+
+    const rawGeoJson = JSON.stringify({
+      type: 'Feature',
+      properties: {
+        il: 'Ankara',
+        ilce: 'Polatlı',
+        ada: '105',
+        parsel: '7',
+        mevkii: 'Kıraç',
+      },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [32.14, 39.58],
+            [32.142, 39.58],
+            [32.142, 39.582],
+            [32.14, 39.582],
+            [32.14, 39.58],
+          ],
+        ],
+      },
+    });
+
+    fireEvent.change(screen.getByLabelText('GeoJSON veya KML metni'), {
+      target: { value: rawGeoJson },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Metni Çözümle ve Ekle/i }));
+
+    expect(screen.getAllByTestId('import-parcel-card')).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole('button', { name: /1 Tarlayı Haritaya Kaydet/i }),
+    );
+
+    expect(handleSave).toHaveBeenCalledTimes(1);
+    const saved = handleSave.mock.calls[0][0];
+    expect(saved[0].customName).toBe('Kıraç (105/7)');
+    expect(saved[0].tkgmInfo.il).toBe('Ankara');
+    expect(handleClose).toHaveBeenCalledTimes(1);
+  });
 });

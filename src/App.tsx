@@ -8,6 +8,7 @@ import {
 import { ActivityTimeline } from './components/activities/ActivityTimeline';
 import { AuthModal } from './components/auth/AuthModal';
 import { AppShell } from './components/layout/AppShell';
+import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
 import { FinanceDashboard } from './components/finance/FinanceDashboard';
 import { FinanceFormModal } from './components/finance/FinanceFormModal';
 import { CropSeasonModal } from './components/fields/CropSeasonModal';
@@ -634,6 +635,8 @@ export function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={() => void runCloudSync()}
       />
+
+      <PwaUpdatePrompt />
     </>
   );
 }

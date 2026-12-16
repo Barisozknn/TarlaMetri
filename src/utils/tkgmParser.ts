@@ -263,7 +263,7 @@ export function parseGeoJsonObject(raw: unknown): ParseResult {
  * Metin içeriğini dosya uzantısına göre GeoJSON veya KML olarak ayrıştırır.
  */
 export function parseParcelFileText(content: string, fileName: string): ParseResult {
-  const trimmed = content.trim();
+  const trimmed = content.replace(/^\uFEFF/, '').trim();
   if (!trimmed) {
     throw new Error(`"${fileName}" dosyası boş.`);
   }
