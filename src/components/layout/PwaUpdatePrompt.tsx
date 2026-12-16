@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
-const UPDATE_CHECK_INTERVAL_MS = 15 * 60 * 1000; // 15 dakika
+const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 dakika
 
 export function PwaUpdatePrompt() {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
@@ -15,6 +15,9 @@ export function PwaUpdatePrompt() {
     onRegisteredSW(_swUrl, registration) {
       if (registration) {
         registrationRef.current = registration;
+        if (typeof navigator === 'undefined' || navigator.onLine) {
+          void registration.update();
+        }
       }
     },
   });
@@ -34,11 +37,13 @@ export function PwaUpdatePrompt() {
     const intervalId = window.setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL_MS);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('online', checkForUpdates);
+    window.addEventListener('focus', checkForUpdates);
 
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('online', checkForUpdates);
+      window.removeEventListener('focus', checkForUpdates);
     };
   }, []);
 
