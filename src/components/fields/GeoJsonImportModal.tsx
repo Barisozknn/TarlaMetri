@@ -11,6 +11,8 @@ import {
   Trash2,
   Sparkles,
   ClipboardPaste,
+  ExternalLink,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   CROP_OPTIONS,
@@ -19,8 +21,10 @@ import {
 } from '../../constants/crops';
 import type { Field, OwnershipType } from '../../types';
 import {
+  isZipBuffer,
   parseGeoJsonObject,
   parseParcelFileText,
+  parseParcelZipBuffer,
   type ParsedParcel,
 } from '../../utils/tkgmParser';
 
@@ -122,7 +126,7 @@ export function GeoJsonImportModal({
   onClose,
   onSaveFields,
   initialParcels,
-  title = 'TKGM GeoJSON / KML Tarla Yükle',
+  title = 'TKGM GeoJSON / KML / SHAPE Tarla Yükle',
 }: GeoJsonImportModalProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [drafts, setDrafts] = useState<DraftFieldItem[]>([]);
@@ -167,8 +171,20 @@ export function GeoJsonImportModal({
 
     for (const file of Array.from(fileList)) {
       try {
-        const text = await file.text();
-        const result = parseParcelFileText(text, file.name);
+        const lowerName = file.name.toLowerCase();
+        let result;
+        if (typeof file.arrayBuffer === 'function') {
+          const buffer = await file.arrayBuffer();
+          if (lowerName.endsWith('.zip') || isZipBuffer(buffer)) {
+            result = await parseParcelZipBuffer(buffer, file.name);
+          } else {
+            const text = new TextDecoder('utf-8').decode(buffer);
+            result = parseParcelFileText(text, file.name);
+          }
+        } else {
+          const text = await file.text();
+          result = parseParcelFileText(text, file.name);
+        }
         result.parcels.forEach((p, idx) => {
           collectedDrafts.push(parcelToDraft(p, drafts.length + collectedDrafts.length + idx));
         });
@@ -333,6 +349,42 @@ export function GeoJsonImportModal({
 
         {/* Gövde */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {/* Mobil Web Sitesi Uyarısı & Hızlı TKGM Bağlantısı */}
+          {!initialParcels && (
+            <div
+              data-testid="tkgm-web-warning"
+              className="rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950"
+            >
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle
+                    className="mt-0.5 h-4 w-4 shrink-0 text-amber-600"
+                    aria-hidden="true"
+                  />
+                  <p className="leading-relaxed">
+                    <strong>Önemli (Mobil):</strong> Parsel dosyasını{' '}
+                    <strong>TKGM mobil uygulamasından değil</strong>, telefonun tarayıcısından
+                    (Chrome / Safari){' '}
+                    <strong className="underline decoration-amber-600">
+                      parselsorgu.tkgm.gov.tr web sitesi
+                    </strong>{' '}
+                    üzerinden indirin. Mobil uygulama dosyaları telefona düzgün
+                    kaydetmemektedir.
+                  </p>
+                </div>
+                <a
+                  href="https://parselsorgu.tkgm.gov.tr"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-[11px] font-bold text-white shadow-xs transition hover:bg-amber-700"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  Web Sitesini Aç
+                </a>
+              </div>
+            </div>
+          )}
+
           {/* TKGM 3 Adım Yardım Rehberi */}
           {!initialParcels && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70">
@@ -343,7 +395,7 @@ export function GeoJsonImportModal({
               >
                 <span className="flex items-center gap-2">
                   <HelpCircle className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-                  TKGM Parsel Sorgu'dan GeoJSON nasıl indirilir? (3 Adım)
+                  TKGM Parsel Sorgu web sitesinden dosya nasıl indirilir? (3 Adım)
                 </span>
                 {showGuide ? (
                   <ChevronUp className="h-4 w-4 text-emerald-700" />
@@ -354,18 +406,26 @@ export function GeoJsonImportModal({
               {showGuide && (
                 <ol className="space-y-1.5 border-t border-emerald-200/70 px-4 py-3 text-xs leading-relaxed text-emerald-900">
                   <li>
-                    <strong>1.</strong>{' '}
-                    <span className="font-mono text-[11px] font-semibold">
+                    <strong>1.</strong> Telefon veya bilgisayar tarayıcısından (mobil uygulama{' '}
+                    <strong>değil</strong>){' '}
+                    <a
+                      href="https://parselsorgu.tkgm.gov.tr"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-mono text-[11px] font-bold underline"
+                    >
                       parselsorgu.tkgm.gov.tr
-                    </span>{' '}
-                    adresini açıp İl / İlçe / Mahalle / Ada / Parsel bilgisiyle tarlanızı sorgulayın.
+                    </a>{' '}
+                    web sitesini açıp İl / İlçe / Mahalle / Ada / Parsel bilgisiyle tarlanızı sorgulayın.
                   </li>
                   <li>
                     <strong>2.</strong> Parsel bilgi kartındaki{' '}
-                    <strong>İndir (Üç Nokta) &rarr; GeoJSON</strong> (veya KML) seçeneğine dokunun.
+                    <strong>İndir (Üç Nokta) &rarr; GeoJSON, KML veya SHAPE (.zip)</strong>{' '}
+                    seçeneklerinden birine dokunun.
                   </li>
                   <li>
-                    <strong>3.</strong> İndirilen dosyayı aşağıdaki alana seçin veya sürükleyip bırakın — tamamen ücretsizdir.
+                    <strong>3.</strong> İndirilen dosyayı aşağıdaki alandan seçin veya sürükleyip
+                    bırakın.
                   </li>
                 </ol>
               )}
@@ -390,7 +450,7 @@ export function GeoJsonImportModal({
             >
               <Upload className="h-7 w-7 text-emerald-700" aria-hidden="true" />
               <p className="mt-2 text-sm font-semibold text-stone-800">
-                GeoJSON, JSON veya KML dosyalarını buraya sürükleyin
+                GeoJSON, JSON, KML veya SHAPE (.zip) dosyalarını yükleyin
               </p>
               <p className="mt-0.5 text-xs text-stone-500">
                 Birden fazla tarla dosyasını aynı anda seçebilirsiniz
@@ -400,7 +460,7 @@ export function GeoJsonImportModal({
                 ref={fileInputRef}
                 type="file"
                 multiple
-                aria-label="GeoJSON veya KML dosyası seç"
+                aria-label="GeoJSON, KML veya SHAPE zip dosyası seç"
                 onChange={(e) => {
                   if (e.target.files && e.target.files.length > 0) {
                     void processFiles(e.target.files);

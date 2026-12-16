@@ -15,9 +15,22 @@ describe('GeoJsonImportModal — TKGM GeoJSON Yükleme Sihirbazı', () => {
       />,
     );
 
+    // Mobil web sitesi uyarısı ve bağlantısı görünür olmalı
+    const webWarning = screen.getByTestId('tkgm-web-warning');
+    expect(webWarning).toHaveTextContent(/TKGM mobil uygulamasından değil/i);
+    expect(webWarning).toHaveTextContent(/parselsorgu\.tkgm\.gov\.tr/i);
+    expect(screen.getByRole('link', { name: /Web Sitesini Aç/i })).toHaveAttribute(
+      'href',
+      'https://parselsorgu.tkgm.gov.tr',
+    );
+
     // 3 adım yardım rehberini açıp kontrol et
-    fireEvent.click(screen.getByText(/TKGM Parsel Sorgu'dan GeoJSON nasıl indirilir/i));
-    expect(screen.getByText(/parselsorgu.tkgm.gov.tr/i)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByText(/TKGM Parsel Sorgu web sitesinden dosya nasıl indirilir/i),
+    );
+    expect(screen.getAllByText(/parselsorgu\.tkgm\.gov\.tr/i).length).toBeGreaterThanOrEqual(
+      2,
+    );
 
     // Örnek TKGM parselini yükle
     fireEvent.click(screen.getByRole('button', { name: /Örnek TKGM Parseli Dene/i }));

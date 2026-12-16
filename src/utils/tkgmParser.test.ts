@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import {
+  isZipBuffer,
   parseGeoJsonObject,
   parseParcelFileText,
+  parseParcelZipBuffer,
   parseTurkishNumber,
 } from './tkgmParser';
 
@@ -164,5 +166,20 @@ describe('tkgmParser — TKGM GeoJSON & KML Ayrıştırma Testleri', () => {
         'nokta.geojson',
       ),
     ).toThrow(/geçerli bir tarla sınırı/i);
+  });
+
+  it('ZIP imzasını algılar; boş veya geçersiz SHAPE (.zip) dosyasında web sitesine yönlendiren Türkçe hata verir', async () => {
+    const zipHeader = new Uint8Array([0x50, 0x4b, 0x03, 0x04]).buffer;
+    const textHeader = new TextEncoder().encode('{"type":"Feature"}').buffer;
+    expect(isZipBuffer(zipHeader)).toBe(true);
+    expect(isZipBuffer(textHeader)).toBe(false);
+
+    await expect(
+      parseParcelZipBuffer(new ArrayBuffer(0), 'shape.zip'),
+    ).rejects.toThrow(/parselsorgu\.tkgm\.gov\.tr/i);
+
+    await expect(
+      parseParcelZipBuffer(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00]).buffer, 'bozuk.zip'),
+    ).rejects.toThrow(/SHAPE \(\.zip\) dosyası okunamadı/i);
   });
 });

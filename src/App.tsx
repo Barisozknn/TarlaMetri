@@ -580,7 +580,7 @@ export function App() {
         title={
           manualDrawDraft
             ? 'Çizilen Tarlayı Özelleştir ve Kaydet'
-            : 'TKGM GeoJSON / KML Tarla Yükle'
+            : 'TKGM GeoJSON / KML / SHAPE Tarla Yükle'
         }
       />
 

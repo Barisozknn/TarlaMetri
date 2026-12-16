@@ -1,4 +1,5 @@
 import { kml as kmlToGeoJson } from '@tmcw/togeojson';
+import { parseZip } from 'shpjs';
 import type { TkgmInfo } from '../types';
 import type { Geometry, Position } from '../types/geojson';
 import { calculateAreaDekar, calculateCenter } from './geoCalculations';
@@ -294,4 +295,60 @@ export function parseParcelFileText(content: string, fileName: string): ParseRes
   }
 
   return parseGeoJsonObject(parsedJson);
+}
+
+/**
+ * Verilen binary verinin ZIP arşivi (PK\x03\x04 / PK\x05\x06) olup olmadığını kontrol eder.
+ */
+export function isZipBuffer(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 4) return false;
+  const bytes = new Uint8Array(buffer, 0, 4);
+  return bytes[0] === 0x50 && bytes[1] === 0x4b;
+}
+
+/**
+ * TKGM Parsel Sorgu'dan indirilen SHAPE (.zip) dosyasını tarayıcı içinde
+ * GeoJSON'a çevirip parsel listesi olarak ayrıştırır.
+ */
+export async function parseParcelZipBuffer(
+  buffer: ArrayBuffer,
+  fileName: string,
+): Promise<ParseResult> {
+  if (buffer.byteLength === 0) {
+    throw new Error(
+      `"${fileName}" dosyası boş (0 bayt). TKGM mobil uygulaması yerine telefonun tarayıcısından (Chrome / Safari) parselsorgu.tkgm.gov.tr web sitesini açarak tekrar indirin.`,
+    );
+  }
+
+  let parsedRaw: unknown;
+  try {
+    parsedRaw = await parseZip(buffer);
+  } catch {
+    throw new Error(
+      `"${fileName}" SHAPE (.zip) dosyası okunamadı. Arşivde geçerli .shp parsel verisi bulunamadı; lütfen parselsorgu.tkgm.gov.tr web sitesinden yeniden indirin.`,
+    );
+  }
+
+  const collections = Array.isArray(parsedRaw) ? parsedRaw : [parsedRaw];
+  const allParcels: ParsedParcel[] = [];
+  const allWarnings: string[] = [];
+
+  for (const col of collections) {
+    if (!col || typeof col !== 'object') continue;
+    try {
+      const res = parseGeoJsonObject(col);
+      allParcels.push(...res.parcels);
+      allWarnings.push(...res.warnings);
+    } catch {
+      // Çoklu katman içeren arşivlerde nokta/çizgi katmanlarını atla
+    }
+  }
+
+  if (allParcels.length === 0) {
+    throw new Error(
+      `"${fileName}" arşivinde geçerli bir tarla poligonu bulunamadı. Lütfen parselsorgu.tkgm.gov.tr web sitesinden GeoJSON, KML veya SHAPE (.zip) indirin.`,
+    );
+  }
+
+  return { parcels: allParcels, warnings: allWarnings };
 }
