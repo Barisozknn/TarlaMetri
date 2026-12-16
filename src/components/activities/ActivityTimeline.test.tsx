@@ -174,4 +174,61 @@ describe('ActivityTimeline — İşlem Notları, Detay Penceresi ve Düzenleme',
     fireEvent.click(screen.getByRole('button', { name: /Yan Yana Kıyasla/i }));
     expect(screen.getByTestId('photo-compare-view')).toBeInTheDocument();
   });
+
+  it('filtrelenen işlem geçmişi kayıtlarına göre PDF Rapor penceresini açar', () => {
+    const writeSpy = vi.fn();
+    const printSpy = vi.fn();
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({
+      document: {
+        open: vi.fn(),
+        write: writeSpy,
+        close: vi.fn(),
+      },
+      focus: vi.fn(),
+      print: printSpy,
+    } as unknown as Window);
+
+    render(
+      <ActivityTimeline
+        fields={sampleFields}
+        seasons={sampleSeasons}
+        activities={[
+          ...sampleActivities,
+          {
+            id: 'act-2',
+            fieldId: 'f-1',
+            seasonId: 's-1',
+            activityType: 'pesticide',
+            date: '2025-05-01',
+            cost: 1200,
+            pesticideDetails: {
+              productName: 'Yabancı Ot İlacı',
+              category: 'Herbisit',
+            },
+            createdAt: '2025-05-01T10:00:00Z',
+            updatedAt: '2025-05-01T10:00:00Z',
+          },
+        ]}
+        searchQuery=""
+        onOpenNewActivity={vi.fn()}
+        onDeleteActivity={vi.fn()}
+      />,
+    );
+
+    // Sadece Hasat & Verim türünü filtrele
+    fireEvent.click(screen.getByRole('button', { name: 'Hasat & Verim' }));
+
+    // PDF Rapor butonuna bas
+    fireEvent.click(screen.getByRole('button', { name: /PDF Rapor/i }));
+
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(printSpy).toHaveBeenCalledTimes(1);
+    const printedHtml = String(writeSpy.mock.calls[0][0]);
+    expect(printedHtml).toContain('İşlem Türleri: Hasat &amp; Verim');
+    expect(printedHtml).toContain('Tosba Çayırı (189/1)');
+    expect(printedHtml).toContain('+42.000 TL');
+    expect(printedHtml).not.toContain('Yabancı Ot İlacı');
+
+    openSpy.mockRestore();
+  });
 });

@@ -90,45 +90,92 @@ export function downloadHistoryCsv(
 
 /**
  * Yazdır / PDF Olarak Kaydet için temiz A4 Türkçe HTML raporu üretir.
+ * Aktif tarih, tarla, işlem türü ve ürün filtrelerini başlıkta özetler.
  */
 export function buildPrintableReportHtml(
   entries: UnifiedTimelineEntry[],
   analytics: ReportAnalyticsSummary,
   criteria: HistoryFilterCriteria,
+  fields?: Field[],
 ): string {
   const dateRangeLabel =
     criteria.startDate || criteria.endDate
       ? `${criteria.startDate || 'Başlangıç'} — ${criteria.endDate || 'Bugün'}`
       : 'Tüm Zamanlar';
 
-  const fertRowsHtml =
+  const filterBadges: string[] = [`Tarih: ${dateRangeLabel}`];
+
+  if (criteria.fieldIds.length > 0) {
+    const fieldNameMap = new Map((fields ?? []).map((f) => [f.id, f.customName]));
+    const names = criteria.fieldIds
+      .map((id) => fieldNameMap.get(id) ?? id)
+      .join(', ');
+    filterBadges.push(`Tarlalar: ${names}`);
+  } else {
+    filterBadges.push('Tarlalar: Tümü');
+  }
+
+  if (criteria.types.length > 0) {
+    const typeLabels = criteria.types.map(getEntryTypeLabel).join(', ');
+    filterBadges.push(`İşlem Türleri: ${typeLabels}`);
+  } else {
+    filterBadges.push('İşlem Türleri: Tümü');
+  }
+
+  if (criteria.cropName) {
+    filterBadges.push(`Ürün: ${criteria.cropName}`);
+  }
+
+  if (criteria.searchQuery.trim()) {
+    filterBadges.push(`Arama: "${criteria.searchQuery.trim()}"`);
+  }
+
+  const totalRevenueTry = entries.reduce((sum, e) => sum + (e.revenue ?? 0), 0);
+
+  const fertSectionHtml =
     analytics.fertilizerSummary.length > 0
-      ? analytics.fertilizerSummary
-          .map(
-            (f) => `
+      ? `<h2>Çeşit Bazında Gübre Tüketimi</h2>
+  <table>
+    <thead><tr><th>Gübre Çeşidi</th><th>Uygulama Sayısı</th><th>Toplam Miktar</th></tr></thead>
+    <tbody>${analytics.fertilizerSummary
+      .map(
+        (f) => `
           <tr>
             <td>${escapeHtml(f.fertilizerType)}</td>
             <td>${f.applicationCount} uygulama</td>
             <td><strong>${f.totalAmount.toLocaleString('tr-TR')} ${escapeHtml(f.unit)}</strong></td>
           </tr>`,
-          )
-          .join('')
-      : '<tr><td colspan="3">Seçilen aralıkta gübreleme kaydı yok.</td></tr>';
+      )
+      .join('')}</tbody>
+  </table>`
+      : '';
 
   const timelineRowsHtml =
     entries.length > 0
       ? entries
-          .map(
-            (e) => `
+          .map((e) => {
+            const noteLine = e.notes
+              ? `<br/><small><em>Not: ${escapeHtml(e.notes)}</em></small>`
+              : '';
+            const amountParts: string[] = [];
+            if (e.cost) {
+              amountParts.push(`-${e.cost.toLocaleString('tr-TR')} TL`);
+            }
+            if (e.revenue) {
+              amountParts.push(
+                `<span style="color:#15803d;font-weight:700">+${e.revenue.toLocaleString('tr-TR')} TL</span>`,
+              );
+            }
+            return `
           <tr>
             <td>${escapeHtml(e.date)}</td>
             <td>${escapeHtml(e.fieldName)}</td>
             <td>${escapeHtml(getEntryTypeLabel(e.entryType))}</td>
             <td>${escapeHtml(e.cropName ?? '—')}</td>
-            <td><strong>${escapeHtml(e.title)}</strong><br/><small>${escapeHtml(e.summary)}</small></td>
-            <td>${e.cost ? `${e.cost.toLocaleString('tr-TR')} TL` : '—'}</td>
-          </tr>`,
-          )
+            <td><strong>${escapeHtml(e.title)}</strong><br/><small>${escapeHtml(e.summary)}</small>${noteLine}</td>
+            <td>${amountParts.length > 0 ? amountParts.join('<br/>') : '—'}</td>
+          </tr>`;
+          })
           .join('')
       : '<tr><td colspan="6">Filtreye uygun kayıt bulunamadı.</td></tr>';
 
@@ -140,7 +187,9 @@ export function buildPrintableReportHtml(
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1c1917; margin: 24px; font-size: 12px; }
     h1 { color: #14532d; margin: 0 0 4px 0; font-size: 20px; }
-    .meta { color: #57534e; margin-bottom: 18px; }
+    .meta { color: #57534e; margin-bottom: 10px; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+    .filter-chip { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; }
     .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 20px; }
     .kpi { border: 1px solid #d6d3d1; border-radius: 10px; padding: 10px; background: #fafaf9; }
     .kpi-label { font-size: 10px; text-transform: uppercase; color: #78716c; font-weight: 700; }
@@ -156,23 +205,20 @@ export function buildPrintableReportHtml(
 <body>
   <h1>TarlaMetri — Tarla Geçmişi &amp; İstatistik Raporu</h1>
   <div class="meta">Tarih Aralığı: <strong>${escapeHtml(dateRangeLabel)}</strong> • Oluşturma: ${escapeHtml(new Date().toLocaleDateString('tr-TR'))}</div>
+  <div class="filters">${filterBadges.map((b) => `<span class="filter-chip">${escapeHtml(b)}</span>`).join('')}</div>
 
   <div class="kpis">
-    <div class="kpi"><div class="kpi-label">Toplam Kayıt</div><div class="kpi-val">${analytics.totalRecords}</div></div>
+    <div class="kpi"><div class="kpi-label">Filtrelenen Kayıt</div><div class="kpi-val">${analytics.totalRecords}</div></div>
     <div class="kpi"><div class="kpi-label">Toplam Hasat</div><div class="kpi-val">${analytics.totalHarvestKg.toLocaleString('tr-TR')} kg</div></div>
-    <div class="kpi"><div class="kpi-label">Ort. Verim</div><div class="kpi-val">${analytics.averageYieldPerDekarKg.toLocaleString('tr-TR')} kg/da</div></div>
     <div class="kpi"><div class="kpi-label">Kayıtlı Maliyet</div><div class="kpi-val">${analytics.totalCostTry.toLocaleString('tr-TR')} TL</div></div>
+    <div class="kpi"><div class="kpi-label">${totalRevenueTry > 0 ? 'Hasat Geliri' : 'Ort. Verim'}</div><div class="kpi-val">${totalRevenueTry > 0 ? `${totalRevenueTry.toLocaleString('tr-TR')} TL` : `${analytics.averageYieldPerDekarKg.toLocaleString('tr-TR')} kg/da`}</div></div>
   </div>
 
-  <h2>Çeşit Bazında Gübre Tüketimi</h2>
-  <table>
-    <thead><tr><th>Gübre Çeşidi</th><th>Uygulama Sayısı</th><th>Toplam Miktar</th></tr></thead>
-    <tbody>${fertRowsHtml}</tbody>
-  </table>
+  ${fertSectionHtml}
 
   <h2>Kronolojik İşlem ve Analiz Geçmişi</h2>
   <table>
-    <thead><tr><th>Tarih</th><th>Tarla</th><th>Tür</th><th>Ürün</th><th>Detay</th><th>Maliyet</th></tr></thead>
+    <thead><tr><th>Tarih</th><th>Tarla</th><th>Tür</th><th>Ürün</th><th>Detay &amp; Not</th><th>Tutar</th></tr></thead>
     <tbody>${timelineRowsHtml}</tbody>
   </table>
 </body>
@@ -183,8 +229,9 @@ export function openPrintableReport(
   entries: UnifiedTimelineEntry[],
   analytics: ReportAnalyticsSummary,
   criteria: HistoryFilterCriteria,
+  fields?: Field[],
 ): boolean {
-  const html = buildPrintableReportHtml(entries, analytics, criteria);
+  const html = buildPrintableReportHtml(entries, analytics, criteria, fields);
   const printWin = window.open('', '_blank', 'width=960,height=720');
   if (!printWin) return false;
   printWin.document.open();

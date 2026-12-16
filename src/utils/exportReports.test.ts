@@ -58,18 +58,44 @@ describe('exportReports — Türkçe Karakter Destekli CSV & Yazdırılabilir PD
     expect(csv).toContain('"İçeriçumra; öğleden önce ""rüzgarsız"" havada atıldı"');
   });
 
-  it('yazdırılabilir PDF HTML raporu özet verileri ve kayıtları güvenli biçimde içerir', () => {
+  it('yazdırılabilir PDF HTML raporu özet verileri, aktif filtreleri ve notları güvenli biçimde içerir', () => {
     const html = buildPrintableReportHtml(
       turkishEntries,
       sampleAnalytics,
-      { ...DEFAULT_HISTORY_FILTER, startDate: '2026-01-01', endDate: '2026-12-31' },
+      {
+        ...DEFAULT_HISTORY_FILTER,
+        startDate: '2026-01-01',
+        endDate: '2026-12-31',
+        fieldIds: ['f1'],
+        types: ['fertilizer'],
+        cropName: 'Şeker Pancarı',
+      },
+      [
+        {
+          id: 'f1',
+          customName: 'Çığlık Köyü Şeker Pancarı Tarlası',
+          ownershipType: 'own',
+          color: '#16a34a',
+          calculatedAreaDekar: 42.5,
+          geometry: {
+            type: 'Polygon',
+            coordinates: [[[32.5, 37.87], [32.51, 37.87], [32.51, 37.88], [32.5, 37.87]]],
+          },
+          center: [32.505, 37.875],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
     );
 
     expect(html).toContain('<!doctype html>');
     expect(html).toContain('TarlaMetri — Tarla Geçmişi');
     expect(html).toContain('2026-01-01 — 2026-12-31');
-    expect(html).toContain('Çığlık Köyü Şeker Pancarı Tarlası');
+    expect(html).toContain('Tarlalar: Çığlık Köyü Şeker Pancarı Tarlası');
+    expect(html).toContain('İşlem Türleri: Gübreleme');
+    expect(html).toContain('Ürün: Şeker Pancarı');
     expect(html).toContain('Üre (%46 N)');
+    expect(html).toContain('Not: İçeriçumra');
   });
 
   it('Gelir-Gider CSV çıktısını UTF-8 BOM ve Türkçe karakterlerle üretir', () => {
