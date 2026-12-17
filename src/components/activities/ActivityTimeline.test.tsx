@@ -231,4 +231,34 @@ describe('ActivityTimeline — İşlem Notları, Detay Penceresi ve Düzenleme',
 
     openSpy.mockRestore();
   });
+
+  it('işlem silme butonuna basıldığında önce onay penceresi açar', () => {
+    const onDeleteActivity = vi.fn();
+
+    render(
+      <ActivityTimeline
+        fields={sampleFields}
+        seasons={sampleSeasons}
+        activities={sampleActivities}
+        searchQuery=""
+        onOpenNewActivity={vi.fn()}
+        onDeleteActivity={onDeleteActivity}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydı sil' }));
+    expect(onDeleteActivity).not.toHaveBeenCalled();
+    expect(screen.getByTestId('confirm-delete-modal')).toHaveTextContent(
+      /silmek istediğinizden emin misiniz/i,
+    );
+
+    // Vazgeç -> silmez
+    fireEvent.click(screen.getByRole('button', { name: 'Vazgeç' }));
+    expect(onDeleteActivity).not.toHaveBeenCalled();
+
+    // Onayla -> siler
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydı sil' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Evet, Sil' }));
+    expect(onDeleteActivity).toHaveBeenCalledWith('act-1');
+  });
 });

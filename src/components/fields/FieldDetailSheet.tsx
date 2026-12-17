@@ -35,6 +35,7 @@ import type {
 } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { LeaseConfigFields } from './LeaseConfigFields';
 
 interface FieldDetailSheetProps {
@@ -396,24 +397,14 @@ export function FieldDetailSheet({
               <Scissors className="h-3.5 w-3.5" />
               2'ye Böl
             </button>
-            {!confirmDelete ? (
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                aria-label="Tarlayı sil"
-                className="ml-auto inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onDeleteField(field.id)}
-                className="ml-auto inline-flex items-center gap-1 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700"
-              >
-                Silmeyi Onayla
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              aria-label="Tarlayı sil"
+              className="ml-auto inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           </div>
         </>
       ) : (
@@ -581,6 +572,18 @@ export function FieldDetailSheet({
           </div>
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={confirmDelete}
+        title="Tarlayı Sil"
+        message={`"${field.customName}" tarlasını silmek istediğinizden emin misiniz?`}
+        warningNote="Bu tarlaya ait ekim sezonları, işlem geçmişi, toprak analizleri ve finans kayıtları da kalıcı olarak silinecektir."
+        onCancel={() => setConfirmDelete(false)}
+        onConfirm={() => {
+          setConfirmDelete(false);
+          onDeleteField(field.id);
+        }}
+      />
     </section>
   );
 }

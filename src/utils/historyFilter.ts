@@ -140,6 +140,12 @@ export function buildUnifiedTimeline(
       summary = harvestParts.join(' • ');
     } else if (act.activityType === 'planting') {
       title = `Ekim${cropName ? ` — ${cropName}` : ''}`;
+    } else if (act.activityType === 'tillage') {
+      const equipment = act.tillageDetails?.equipment?.trim();
+      title = equipment ? `Toprak İşleme — ${equipment}` : 'Toprak İşleme';
+      if (equipment) {
+        summary = `Kullanılan Alet: ${equipment}`;
+      }
     } else if (act.activityType === 'observation') {
       const photoTags = Array.from(
         new Set(

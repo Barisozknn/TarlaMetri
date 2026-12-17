@@ -33,6 +33,7 @@ import {
   type UnifiedTimelineEntry,
 } from '../../utils/historyFilter';
 import { FilterBar } from '../reports/FilterBar';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { ActivityDetailModal } from './ActivityDetailModal';
 import type { FormActivityKind } from './ActivityFormModal';
 
@@ -67,6 +68,8 @@ export function ActivityTimeline({
     DEFAULT_HISTORY_FILTER,
   );
   const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
+  const [pendingDeleteEntry, setPendingDeleteEntry] =
+    useState<UnifiedTimelineEntry | null>(null);
 
   // Aktif PHI (ilaç-hasat arası bekleme) uyarısı olan tarlalar
   const activePhiWarnings = useMemo(() => {
@@ -426,11 +429,7 @@ export function ActivityTimeline({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (isSoil) {
-                          onDeleteSoilAnalysis?.(entry.id);
-                        } else {
-                          onDeleteActivity(entry.id);
-                        }
+                        setPendingDeleteEntry(entry);
                       }}
                       aria-label="Kaydı sil"
                       title="Sil"
@@ -452,6 +451,36 @@ export function ActivityTimeline({
         onEditActivity={onEditActivity}
         onDeleteActivity={onDeleteActivity}
         onDeleteSoilAnalysis={onDeleteSoilAnalysis}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteEntry)}
+        title={
+          pendingDeleteEntry?.entryType === 'soil_analysis'
+            ? 'Toprak Analizini Sil'
+            : 'İşlem Kaydını Sil'
+        }
+        message={
+          pendingDeleteEntry
+            ? `"${pendingDeleteEntry.title}" (${pendingDeleteEntry.fieldName}) kaydını silmek istediğinizden emin misiniz?`
+            : ''
+        }
+        warningNote={
+          pendingDeleteEntry?.entryType === 'soil_analysis'
+            ? 'Bu laboratuvar analiz sonucu geçmişten kalıcı olarak kaldırılacaktır.'
+            : 'Bu işleme bağlı otomatik gelir/gider kaydı varsa o da silinecektir.'
+        }
+        onCancel={() => setPendingDeleteEntry(null)}
+        onConfirm={() => {
+          if (pendingDeleteEntry) {
+            if (pendingDeleteEntry.entryType === 'soil_analysis') {
+              onDeleteSoilAnalysis?.(pendingDeleteEntry.id);
+            } else {
+              onDeleteActivity(pendingDeleteEntry.id);
+            }
+          }
+          setPendingDeleteEntry(null);
+        }}
       />
     </div>
   );

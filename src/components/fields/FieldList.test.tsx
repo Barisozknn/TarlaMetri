@@ -69,6 +69,21 @@ describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması',
     expect(onAddActivity).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Yeni Tarla 1 tarlasını sil' }));
+    // Silme onay penceresi açılmalı ve henüz silinmemeli
+    expect(onDeleteField).not.toHaveBeenCalled();
+    expect(screen.getByTestId('confirm-delete-modal')).toHaveTextContent(
+      /silmek istediğinizden emin misiniz/i,
+    );
+    expect(onAddActivity).toHaveBeenCalledTimes(1);
+
+    // Vazgeç'e basınca silmeden kapanmalı
+    fireEvent.click(screen.getByRole('button', { name: 'Vazgeç' }));
+    expect(screen.queryByTestId('confirm-delete-modal')).not.toBeInTheDocument();
+    expect(onDeleteField).not.toHaveBeenCalled();
+
+    // Tekrar basıp Evet, Sil ile onaylayınca silinmeli
+    fireEvent.click(screen.getByRole('button', { name: 'Yeni Tarla 1 tarlasını sil' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Evet, Sil' }));
     expect(onDeleteField).toHaveBeenCalledWith(sampleField.id);
     expect(onAddActivity).toHaveBeenCalledTimes(1);
 

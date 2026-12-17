@@ -36,6 +36,17 @@ export const PESTICIDE_CATEGORIES: string[] = [
   'Yaprak Gübresi / Gelişim Düzenleyici',
 ];
 
+export const TILLAGE_EQUIPMENT_OPTIONS: string[] = [
+  'Pulluk',
+  'Kazayağı / Kültivatör',
+  'Diskaro / Goble',
+  'Tırmık',
+  'Rotovatör',
+  'Dipkazan (Çizel)',
+  'Merdane',
+  'Tiller',
+];
+
 export const ACTIVITY_TYPE_META: Record<
   ActivityType,
   {

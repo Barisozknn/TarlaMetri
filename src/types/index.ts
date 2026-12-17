@@ -134,6 +134,10 @@ export interface HarvestDetails {
   farmerNetRevenueTry?: number;
 }
 
+export interface TillageDetails {
+  equipment?: string;
+}
+
 export interface FieldActivity {
   id: string;
   fieldId: string;
@@ -143,6 +147,7 @@ export interface FieldActivity {
   fertilizerDetails?: FertilizerDetails;
   pesticideDetails?: PesticideDetails;
   harvestDetails?: HarvestDetails;
+  tillageDetails?: TillageDetails;
   cost?: number;
   notes?: string;
   photos?: FieldPhoto[];

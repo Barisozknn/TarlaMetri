@@ -373,6 +373,9 @@ export interface RecordActivityInput {
     totalWaterLitre?: number;
     phiDays?: number;
   };
+  tillage?: {
+    equipment?: string;
+  };
 }
 
 /**
@@ -466,6 +469,12 @@ export async function recordFieldActivities(
                     input.pesticide.phiDays && input.pesticide.phiDays > 0
                       ? Math.ceil(input.pesticide.phiDays)
                       : undefined,
+                }
+              : undefined,
+          tillageDetails:
+            input.activityType === 'tillage' && input.tillage?.equipment?.trim()
+              ? {
+                  equipment: input.tillage.equipment.trim(),
                 }
               : undefined,
           cost: dist?.costShare,
@@ -747,6 +756,9 @@ export interface UpdateActivityInput {
     salePricePerKgTry?: number;
     recordLeaseExpense?: boolean;
   };
+  tillage?: {
+    equipment?: string;
+  };
 }
 
 /**
@@ -795,6 +807,7 @@ export async function updateFieldActivity(
       let fertilizerDetails = existing.fertilizerDetails;
       let pesticideDetails = existing.pesticideDetails;
       let harvestDetails = existing.harvestDetails;
+      let tillageDetails = existing.tillageDetails;
 
       if (input.activityType === 'fertilizer' && input.fertilizer) {
         const totalAmount =
@@ -818,6 +831,7 @@ export async function updateFieldActivity(
         };
         pesticideDetails = undefined;
         harvestDetails = undefined;
+        tillageDetails = undefined;
       } else if (input.activityType === 'pesticide' && input.pesticide) {
         pesticideDetails = {
           productName: input.pesticide.productName.trim(),
@@ -835,6 +849,7 @@ export async function updateFieldActivity(
         };
         fertilizerDetails = undefined;
         harvestDetails = undefined;
+        tillageDetails = undefined;
       } else if (input.activityType === 'harvest' && input.harvest) {
         const { totalYieldKg, yieldPerDekarKg } = calculateHarvestYield(
           input.harvest.amount,
@@ -869,6 +884,7 @@ export async function updateFieldActivity(
         };
         fertilizerDetails = undefined;
         pesticideDetails = undefined;
+        tillageDetails = undefined;
 
         if (seasonId) {
           const season = await targetDb.crop_seasons.get(seasonId);
@@ -895,6 +911,10 @@ export async function updateFieldActivity(
         fertilizerDetails = undefined;
         pesticideDetails = undefined;
         harvestDetails = undefined;
+        tillageDetails =
+          input.activityType === 'tillage' && input.tillage?.equipment?.trim()
+            ? { equipment: input.tillage.equipment.trim() }
+            : undefined;
 
         if (input.activityType === 'planting' && seasonId) {
           const season = await targetDb.crop_seasons.get(seasonId);
@@ -917,6 +937,7 @@ export async function updateFieldActivity(
         fertilizerDetails,
         pesticideDetails,
         harvestDetails,
+        tillageDetails,
         cost: validCost,
         notes: cleanNotes,
         photos:

@@ -22,6 +22,7 @@ import {
   openPrintableFinanceReport,
 } from '../../utils/exportReports';
 import { calculateProfitability } from '../../utils/profitCalculator';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 
 interface FinanceDashboardProps {
   fields: Field[];
@@ -45,6 +46,8 @@ export function FinanceDashboard({
   const [fieldFilter, setFieldFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | FinancialRecordType>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [pendingDeleteRecord, setPendingDeleteRecord] =
+    useState<FinancialRecord | null>(null);
 
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
@@ -478,7 +481,7 @@ export function FinanceDashboard({
                     </span>
                     <button
                       type="button"
-                      onClick={() => onDeleteRecord(rec.id)}
+                      onClick={() => setPendingDeleteRecord(rec)}
                       aria-label="Finans kaydını sil"
                       className="rounded-lg border border-stone-200 p-1.5 text-stone-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                     >
@@ -491,6 +494,23 @@ export function FinanceDashboard({
           </div>
         )}
       </section>
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteRecord)}
+        title="Finans Kaydını Sil"
+        message={
+          pendingDeleteRecord
+            ? `${pendingDeleteRecord.category} (${pendingDeleteRecord.amountTry.toLocaleString('tr-TR')} TL) kaydını silmek istediğinizden emin misiniz?`
+            : ''
+        }
+        onCancel={() => setPendingDeleteRecord(null)}
+        onConfirm={() => {
+          if (pendingDeleteRecord) {
+            onDeleteRecord(pendingDeleteRecord.id);
+          }
+          setPendingDeleteRecord(null);
+        }}
+      />
     </div>
   );
 }

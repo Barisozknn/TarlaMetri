@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import type { Field, SoilAnalysis } from '../../types';
 import { compareSoilAnalyses } from '../../utils/soilEvaluator';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { SoilScoreCard } from './SoilScoreCard';
 
 interface SoilAnalysisViewProps {
@@ -36,6 +37,8 @@ export function SoilAnalysisView({
   );
 
   const [selectedFieldFilter, setSelectedFieldFilter] = useState<string>('all');
+  const [pendingDeleteAnalysis, setPendingDeleteAnalysis] =
+    useState<SoilAnalysis | null>(null);
 
   const filteredAnalyses = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
@@ -272,11 +275,28 @@ export function SoilAnalysisView({
               key={item.id}
               analysis={item}
               fieldName={fieldById.get(item.fieldId)?.customName ?? 'Silinmiş Tarla'}
-              onDelete={onDeleteAnalysis}
+              onDelete={() => setPendingDeleteAnalysis(item)}
             />
           ))}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteAnalysis)}
+        title="Toprak Analizini Sil"
+        message={
+          pendingDeleteAnalysis
+            ? `"${fieldById.get(pendingDeleteAnalysis.fieldId)?.customName ?? 'Tarla'}" tarlasına ait ${new Date(pendingDeleteAnalysis.analysisDate).toLocaleDateString('tr-TR')} tarihli toprak analizini silmek istediğinizden emin misiniz?`
+            : ''
+        }
+        onCancel={() => setPendingDeleteAnalysis(null)}
+        onConfirm={() => {
+          if (pendingDeleteAnalysis) {
+            onDeleteAnalysis(pendingDeleteAnalysis.id);
+          }
+          setPendingDeleteAnalysis(null);
+        }}
+      />
     </div>
   );
 }

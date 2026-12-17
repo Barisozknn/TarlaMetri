@@ -18,6 +18,7 @@ import {
   FERTILIZER_OPTIONS,
   FERTILIZER_STAGES,
   PESTICIDE_CATEGORIES,
+  TILLAGE_EQUIPMENT_OPTIONS,
 } from '../../constants/fertilizers';
 import type {
   RecordActivityInput,
@@ -163,6 +164,9 @@ export function ActivityFormModal({
   const [salePricePerKg, setSalePricePerKg] = useState('');
   const [recordLeaseExpense, setRecordLeaseExpense] = useState(true);
 
+  // Toprak işleme alanları
+  const [tillageEquipment, setTillageEquipment] = useState('');
+
   const [submitting, setSubmitting] = useState(false);
   const [fetchingWeatherNote, setFetchingWeatherNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -254,6 +258,8 @@ export function ActivityFormModal({
         setRecordLeaseExpense(true);
       }
 
+      setTillageEquipment(editingActivity.tillageDetails?.equipment ?? '');
+
       setErrorMsg(null);
       setSubmitting(false);
       return;
@@ -288,6 +294,7 @@ export function ActivityFormModal({
     setMoistureOrQuality('');
     setSalePricePerKg('');
     setRecordLeaseExpense(true);
+    setTillageEquipment('');
     setErrorMsg(null);
     setSubmitting(false);
   }, [open, defaultFieldId, defaultType, defaultNote, editingActivity]);
@@ -573,6 +580,10 @@ export function ActivityFormModal({
           cost: validCost,
           notes: notes.trim() || undefined,
           photos,
+          tillage:
+            kind === 'tillage' && tillageEquipment.trim()
+              ? { equipment: tillageEquipment.trim() }
+              : undefined,
         });
         onClose();
       } catch (err) {
@@ -715,6 +726,10 @@ export function ActivityFormModal({
           cost: validCost,
           notes: notes.trim() || undefined,
           photos: photos.length > 0 ? photos : undefined,
+          tillage:
+            kind === 'tillage' && tillageEquipment.trim()
+              ? { equipment: tillageEquipment.trim() }
+              : undefined,
         });
         onClose();
       } catch (err) {
@@ -1299,6 +1314,50 @@ export function ActivityFormModal({
                     ? 'Hasat bilgileri ve varsa otomatik ürün satışı gelir kaydı güncellenecektir.'
                     : 'Hasat kaydedildiğinde aktif ekim sezonu arşivlenir; kg satış fiyatı girilirse Gelir & Gider sekmesine otomatik ürün satışı geliri eklenir.'}
                 </p>
+              </div>
+            )}
+
+            {/* TOPRAK İŞLEME ÖZEL ALANLARI */}
+            {kind === 'tillage' && (
+              <div className="space-y-2.5 rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-stone-700">
+                    <Tractor className="h-3.5 w-3.5 text-stone-600" aria-hidden="true" />
+                    Kullanılan Alet / Ekipman (Opsiyonel)
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="Kullanılan alet veya ekipman"
+                    value={tillageEquipment}
+                    onChange={(e) => setTillageEquipment(e.target.value)}
+                    placeholder="Örn: Pulluk, Kazayağı, 24'lü Diskaro, Rotovatör..."
+                    className="mt-1.5 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none"
+                  />
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {TILLAGE_EQUIPMENT_OPTIONS.map((equip) => {
+                    const selected =
+                      tillageEquipment.trim().toLocaleLowerCase('tr-TR') ===
+                      equip.toLocaleLowerCase('tr-TR');
+                    return (
+                      <button
+                        key={equip}
+                        type="button"
+                        onClick={() =>
+                          setTillageEquipment(selected ? '' : equip)
+                        }
+                        className={[
+                          'rounded-full border px-2.5 py-1 text-[11px] font-semibold transition',
+                          selected
+                            ? 'border-stone-800 bg-stone-800 text-white shadow-xs'
+                            : 'border-stone-200 bg-white text-stone-700 hover:border-stone-400 hover:bg-stone-100',
+                        ].join(' ')}
+                      >
+                        {equip}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
 

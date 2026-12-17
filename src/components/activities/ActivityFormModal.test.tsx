@@ -230,4 +230,38 @@ describe('ActivityFormModal — Gübreleme, İlaçlama, Hasat ve Toplu İşlem F
     expect(leasePreview).toHaveTextContent('7.500 kg');
     expect(leasePreview).toHaveTextContent('75.000 TL');
   });
+
+  it('toprak işleme ekranında opsiyonel kullanılan alet/ekipman bilgisini kaydeder', async () => {
+    const onSaveActivity = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <ActivityFormModal
+        open={true}
+        fields={fields}
+        defaultType="tillage"
+        onClose={onClose}
+        onSaveActivity={onSaveActivity}
+        onSaveHarvest={vi.fn()}
+      />,
+    );
+
+    // Hızlı seçim çipinden Pulluk seçilebilmeli veya elle yazılabilmeli
+    fireEvent.click(screen.getByRole('button', { name: 'Pulluk' }));
+    const equipInput = screen.getByLabelText('Kullanılan alet veya ekipman');
+    expect(equipInput).toHaveValue('Pulluk');
+
+    fireEvent.change(equipInput, { target: { value: "4'lü Pulluk" } });
+    fireEvent.click(screen.getByRole('button', { name: 'İşlemi Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSaveActivity).toHaveBeenCalledWith(
+        expect.objectContaining({
+          activityType: 'tillage',
+          tillage: { equipment: "4'lü Pulluk" },
+        }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

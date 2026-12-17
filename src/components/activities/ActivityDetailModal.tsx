@@ -16,6 +16,7 @@ import {
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { FieldActivity, FieldPhoto } from '../../types';
 import type { UnifiedTimelineEntry } from '../../utils/historyFilter';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 
 interface ActivityDetailModalProps {
   entry: UnifiedTimelineEntry | null;
@@ -42,16 +43,20 @@ export function ActivityDetailModal({
   onDeleteSoilAnalysis,
 }: ActivityDetailModalProps) {
   const [zoomedPhoto, setZoomedPhoto] = useState<FieldPhoto | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   useEffect(() => {
     setZoomedPhoto(null);
+    setConfirmDeleteOpen(false);
   }, [entry?.id]);
 
   useEffect(() => {
     if (!entry) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (zoomedPhoto) {
+        if (confirmDeleteOpen) {
+          setConfirmDeleteOpen(false);
+        } else if (zoomedPhoto) {
           setZoomedPhoto(null);
         } else {
           onClose();
@@ -60,7 +65,7 @@ export function ActivityDetailModal({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [entry, zoomedPhoto, onClose]);
+  }, [entry, confirmDeleteOpen, zoomedPhoto, onClose]);
 
   if (!entry) return null;
 
@@ -79,6 +84,7 @@ export function ActivityDetailModal({
   const fert = activity?.fertilizerDetails;
   const pest = activity?.pesticideDetails;
   const harvest = activity?.harvestDetails;
+  const tillage = activity?.tillageDetails;
   const phiSafeDate = pest ? getPhiSafeDateText(entry.date, pest.phiDays) : null;
 
   const revenuePerDekar =
@@ -182,6 +188,21 @@ export function ActivityDetailModal({
               </div>
             </div>
           </div>
+
+          {/* Toprak İşleme Detayları */}
+          {tillage?.equipment && (
+            <div className="rounded-2xl border border-stone-200 bg-stone-50/80 p-4">
+              <p className="text-[11px] font-bold uppercase text-stone-600">
+                Toprak İşleme Detayları
+              </p>
+              <dl className="mt-2 text-xs">
+                <dt className="text-stone-500">Kullanılan Alet / Ekipman</dt>
+                <dd className="mt-0.5 font-bold text-stone-900">
+                  {tillage.equipment}
+                </dd>
+              </dl>
+            </div>
+          )}
 
           {/* Gübreleme Detayları */}
           {fert && (
@@ -549,14 +570,7 @@ export function ActivityDetailModal({
           {((!isSoil && onDeleteActivity) || (isSoil && onDeleteSoilAnalysis)) ? (
             <button
               type="button"
-              onClick={() => {
-                if (isSoil) {
-                  onDeleteSoilAnalysis?.(entry.id);
-                } else {
-                  onDeleteActivity?.(entry.id);
-                }
-                onClose();
-              }}
+              onClick={() => setConfirmDeleteOpen(true)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3.5 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-50"
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -621,6 +635,26 @@ export function ActivityDetailModal({
           )}
         </div>
       )}
+      <ConfirmDeleteModal
+        open={confirmDeleteOpen}
+        title={isSoil ? 'Toprak Analizini Sil' : 'İşlem Kaydını Sil'}
+        message={`"${entry.title}" (${entry.fieldName}) kaydını silmek istediğinizden emin misiniz?`}
+        warningNote={
+          isSoil
+            ? 'Bu laboratuvar analiz sonucu geçmişten kalıcı olarak kaldırılacaktır.'
+            : 'Bu işleme bağlı otomatik gelir/gider kaydı varsa o da silinecektir.'
+        }
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={() => {
+          setConfirmDeleteOpen(false);
+          if (isSoil) {
+            onDeleteSoilAnalysis?.(entry.id);
+          } else {
+            onDeleteActivity?.(entry.id);
+          }
+          onClose();
+        }}
+      />
     </div>
   );
 }

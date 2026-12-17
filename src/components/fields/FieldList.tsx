@@ -20,6 +20,7 @@ import {
 import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
+import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 
 interface FieldListProps {
   fields: Field[];
@@ -49,6 +50,7 @@ export function FieldList({
   const [ownershipFilter, setOwnershipFilter] = useState<
     'all' | OwnershipType | 'meadow_pasture'
   >('all');
+  const [pendingDeleteField, setPendingDeleteField] = useState<Field | null>(null);
 
   const stats = useMemo(() => {
     const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
@@ -380,7 +382,7 @@ export function FieldList({
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onDeleteField(field.id);
+                        setPendingDeleteField(field);
                       }}
                       aria-label={`${field.customName} tarlasını sil`}
                       className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
@@ -394,6 +396,24 @@ export function FieldList({
           })}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingDeleteField)}
+        title="Tarlayı Sil"
+        message={
+          pendingDeleteField
+            ? `"${pendingDeleteField.customName}" tarlasını silmek istediğinizden emin misiniz?`
+            : ''
+        }
+        warningNote="Bu tarlaya ait ekim sezonları, işlem geçmişi, toprak analizleri ve finans kayıtları da kalıcı olarak silinecektir."
+        onCancel={() => setPendingDeleteField(null)}
+        onConfirm={() => {
+          if (pendingDeleteField) {
+            onDeleteField(pendingDeleteField.id);
+          }
+          setPendingDeleteField(null);
+        }}
+      />
     </div>
   );
 }
