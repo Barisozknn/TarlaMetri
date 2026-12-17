@@ -17,7 +17,13 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
-import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
+import type {
+  CropSeason,
+  Field,
+  FieldActivity,
+  FinancialRecord,
+  SoilAnalysis,
+} from '../../types';
 import {
   downloadHistoryCsv,
   openPrintableReport,
@@ -29,14 +35,17 @@ import {
   filterTimelineEntries,
   type HistoryFilterCriteria,
 } from '../../utils/historyFilter';
+import { calculateNpkBudgetByField } from '../../utils/npkCalculator';
 import { evaluateRotationHistory } from '../../utils/rotationAdvisor';
 import { FilterBar } from './FilterBar';
+import { SeasonComparisonPanel } from './SeasonComparisonPanel';
 
 interface ReportsDashboardProps {
   fields: Field[];
   seasons: CropSeason[];
   activities: FieldActivity[];
   soilAnalyses: SoilAnalysis[];
+  financialRecords?: FinancialRecord[];
   searchQuery?: string;
 }
 
@@ -45,6 +54,7 @@ export function ReportsDashboard({
   seasons,
   activities,
   soilAnalyses,
+  financialRecords = [],
   searchQuery = '',
 }: ReportsDashboardProps) {
   const [filterCriteria, setFilterCriteria] = useState<HistoryFilterCriteria>(
@@ -70,6 +80,13 @@ export function ReportsDashboard({
     () => computeReportAnalytics(filteredEntries, fields, seasons, effectiveCriteria),
     [filteredEntries, fields, seasons, effectiveCriteria],
   );
+
+  const npkReport = useMemo(() => {
+    const filteredFertilizerActivities = filteredEntries
+      .filter((e) => e.entryType === 'fertilizer' && e.rawActivity)
+      .map((e) => e.rawActivity!);
+    return calculateNpkBudgetByField(filteredFertilizerActivities, fields);
+  }, [filteredEntries, fields]);
 
   const maxFertAmount = Math.max(
     ...analytics.fertilizerSummary.map((f) => f.totalAmount),
@@ -352,6 +369,155 @@ export function ReportsDashboard({
           )}
         </section>
       </div>
+
+      {/* Saf NPK Gübre Bütçesi (N · P₂O₅ · K₂O) */}
+      <section
+        data-testid="npk-budget-panel"
+        className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+              <FlaskConical className="h-4 w-4 text-emerald-700" />
+              Saf NPK Gübre Bütçesi (N · P₂O₅ · K₂O)
+            </h3>
+            <p className="mt-0.5 text-xs text-stone-500">
+              Üre (%46 N), DAP (18-46-0), kompoze ve özel gübrelerden verilen saf besin maddesi toplamları
+            </p>
+          </div>
+          {npkReport.totalAreaDekar > 0 && (
+            <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+              Gübrelenen alan: {npkReport.totalAreaDekar.toLocaleString('tr-TR')} dekar
+            </span>
+          )}
+        </div>
+
+        {npkReport.totals.applicationCount === 0 ? (
+          <p className="mt-4 text-xs text-stone-500">
+            Seçilen filtrede NPK oranı hesaplanabilen gübreleme kaydı bulunmuyor.
+          </p>
+        ) : (
+          <>
+            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5">
+                <p className="text-[11px] font-bold uppercase text-emerald-800">
+                  Saf Azot (N)
+                </p>
+                <p className="mt-1 text-xl font-extrabold text-emerald-950">
+                  {npkReport.totals.nitrogenPerDekarKg.toLocaleString('tr-TR')}{' '}
+                  <span className="text-xs font-semibold text-emerald-700">kg/da ort.</span>
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-emerald-800/80">
+                  Toplam: {npkReport.totals.totalNitrogenKg.toLocaleString('tr-TR')} kg saf N
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3.5">
+                <p className="text-[11px] font-bold uppercase text-amber-800">
+                  Saf Fosfor (P₂O₅)
+                </p>
+                <p className="mt-1 text-xl font-extrabold text-amber-950">
+                  {npkReport.totals.phosphorusPerDekarKg.toLocaleString('tr-TR')}{' '}
+                  <span className="text-xs font-semibold text-amber-700">kg/da ort.</span>
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-amber-800/80">
+                  Toplam: {npkReport.totals.totalPhosphorusKg.toLocaleString('tr-TR')} kg saf P₂O₅
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-violet-200 bg-violet-50/50 p-3.5">
+                <p className="text-[11px] font-bold uppercase text-violet-800">
+                  Saf Potasyum (K₂O)
+                </p>
+                <p className="mt-1 text-xl font-extrabold text-violet-950">
+                  {npkReport.totals.potassiumPerDekarKg.toLocaleString('tr-TR')}{' '}
+                  <span className="text-xs font-semibold text-violet-700">kg/da ort.</span>
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-violet-800/80">
+                  Toplam: {npkReport.totals.totalPotassiumKg.toLocaleString('tr-TR')} kg saf K₂O
+                </p>
+              </div>
+            </div>
+
+            {npkReport.rows.length > 0 && (
+              <div className="mt-4 overflow-x-auto">
+                <table className="w-full min-w-[540px] text-left text-xs">
+                  <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
+                    <tr>
+                      <th className="px-3 py-2">Tarla</th>
+                      <th className="px-3 py-2">Alan</th>
+                      <th className="px-3 py-2">Saf N</th>
+                      <th className="px-3 py-2">Saf P₂O₅</th>
+                      <th className="px-3 py-2">Saf K₂O</th>
+                      <th className="px-3 py-2">Uygulama</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {npkReport.rows.map((row) => (
+                      <tr key={row.fieldId} className="hover:bg-stone-50/70">
+                        <td className="px-3 py-2.5">
+                          <span className="font-bold text-stone-900">{row.fieldName}</span>
+                          {row.cropName && (
+                            <span className="ml-1.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                              {row.cropName}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-stone-600">
+                          {row.areaDekar.toLocaleString('tr-TR')} da
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="font-bold text-emerald-800">
+                            {row.nitrogenPerDekarKg.toLocaleString('tr-TR')} kg/da
+                          </span>
+                          <span className="block text-[10px] text-stone-400">
+                            ({row.totalNitrogenKg.toLocaleString('tr-TR')} kg)
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="font-bold text-amber-800">
+                            {row.phosphorusPerDekarKg.toLocaleString('tr-TR')} kg/da
+                          </span>
+                          <span className="block text-[10px] text-stone-400">
+                            ({row.totalPhosphorusKg.toLocaleString('tr-TR')} kg)
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span className="font-bold text-violet-800">
+                            {row.potassiumPerDekarKg.toLocaleString('tr-TR')} kg/da
+                          </span>
+                          <span className="block text-[10px] text-stone-400">
+                            ({row.totalPotassiumKg.toLocaleString('tr-TR')} kg)
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 text-stone-600">
+                          {row.applicationCount} kez
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {npkReport.totals.unclassifiedCount > 0 && (
+              <p className="mt-3 text-[11px] text-stone-500">
+                Not: NPK oranı tanımlı olmayan {npkReport.totals.unclassifiedCount} destek/organik
+                uygulama ({npkReport.totals.unclassifiedNames.join(', ')}) saf NPK toplamına
+                dahil edilmedi.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* Sezonlar Arası Yan Yana Kıyaslama */}
+      <SeasonComparisonPanel
+        fields={fields}
+        seasons={seasons}
+        activities={activities}
+        financialRecords={financialRecords}
+      />
 
       {/* İlaçlama & Ekim Özetleri */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">

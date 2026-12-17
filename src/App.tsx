@@ -593,6 +593,7 @@ export function App() {
             seasons={seasons}
             activities={activities}
             soilAnalyses={soilAnalyses}
+            financialRecords={financialRecords}
           />
         ) : (
           <BackupManager

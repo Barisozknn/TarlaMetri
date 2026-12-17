@@ -221,4 +221,55 @@ describe('ReportsDashboard — İstatistik, Verim Karşılaştırması ve Filtre
     expect(screen.getByTestId('rotation-status-badge')).toHaveTextContent('Yüksek Risk');
     expect(screen.getByTestId('crop-rotation-panel')).toHaveTextContent(/Üst üste Ayçiçeği/i);
   });
+
+  it('Saf NPK Gübre Bütçesi panelinde atılan Üre ve DAP gübrelerinden saf N ve P₂O₅ değerlerini gösterir', () => {
+    const fertActivities: FieldActivity[] = [
+      {
+        id: 'f-ure',
+        fieldId: 'f1',
+        activityType: 'fertilizer',
+        date: '2026-03-10',
+        fertilizerDetails: {
+          fertilizerType: 'Üre (%46 N)',
+          totalAmount: 1000,
+          unit: 'kg',
+          amountPerDekar: 25,
+        },
+        createdAt: '2026-03-10T00:00:00Z',
+        updatedAt: '2026-03-10T00:00:00Z',
+      },
+      {
+        id: 'f-dap',
+        fieldId: 'f1',
+        activityType: 'fertilizer',
+        date: '2025-10-15',
+        fertilizerDetails: {
+          fertilizerType: 'DAP (18-46-0)',
+          totalAmount: 800,
+          unit: 'kg',
+          amountPerDekar: 20,
+        },
+        createdAt: '2025-10-15T00:00:00Z',
+        updatedAt: '2025-10-15T00:00:00Z',
+      },
+    ];
+
+    render(
+      <ReportsDashboard
+        fields={fields}
+        seasons={seasons}
+        activities={fertActivities}
+        soilAnalyses={[]}
+        searchQuery=""
+      />,
+    );
+
+    const npkPanel = screen.getByTestId('npk-budget-panel');
+    // 40 dekar f1: 1000 kg Üre (460 kg N) + 800 kg DAP (144 kg N, 368 kg P2O5)
+    // Toplam N = 604 kg (15,1 kg/da), P2O5 = 368 kg (9,2 kg/da)
+    expect(npkPanel).toHaveTextContent('15,1');
+    expect(npkPanel).toHaveTextContent('604');
+    expect(npkPanel).toHaveTextContent('9,2');
+    expect(npkPanel).toHaveTextContent('368');
+  });
 });

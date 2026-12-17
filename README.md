@@ -18,7 +18,7 @@ bulut senkronizasyonu ile çalışan modern tarım yönetim uygulaması.**
 <br/>
 ![Firebase](https://img.shields.io/badge/FIREBASE-AUTH_&_FIRESTORE-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)
 ![Dexie](https://img.shields.io/badge/INDEXEDDB-DEXIE_4-10B981?style=for-the-badge&logo=databricks&logoColor=white)
-![Vitest](https://img.shields.io/badge/VITEST-121_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+![Vitest](https://img.shields.io/badge/VITEST-128_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-READY-5A0FC8?style=for-the-badge&logo=pwa&logoColor=white)
 ![Vercel](https://img.shields.io/badge/VERCEL-DEPLOYED-000000?style=for-the-badge&logo=vercel&logoColor=white)
 
@@ -89,12 +89,15 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 - **Kiralık Tarlalarda Ortaklık & İcar Hesaplayıcı:** Sabit kira (*TL/yıl* veya *TL/da*) ya da ürün paylaşım oranı (*%25, %33, %50 gibi*) tanımlandığında hasat sırasında tarla sahibinin payını ve çiftçinin net kazancını otomatik hesaplama ve **Kira (İcar)** giderini Gelir & Gider'e işleme.
 - **Kârlılık & Başabaş Analizi:** Tarla bazlı toplam gelir, toplam gider, net kâr/zarar, **dekar başı net kazanç (TL/da)** ve **1 kg başabaş üretim maliyeti (TL/kg)**.
 
-### 📊 Raporlama, Excel/CSV & Filtreli PDF Çıktıları
+### 📊 Raporlama, Saf NPK, Sezon Kıyaslama & PDF Çıktıları
+- **Saf NPK Gübre Bütçesi:** Sezon içinde atılan standart ve özel formüllü gübrelerden verilen **Saf Azot ($N$), Fosfor ($P_2O_5$) ve Potasyum ($K_2O$)** miktarlarını `kg/da` ve toplam `kg` olarak tarla detayında ve raporlarda otomatik hesaplar.
+- **Sezonlar Arası Yan Yana Kıyaslama:** Aynı tarlanın iki farklı sezonundaki verim (`kg/da`), toplam yağış (`mm`), saf gübre, maliyet ve net kâr değerlerini artış/azalış yüzdeleriyle tek tabloda karşılaştırır.
 - Tarih aralığı, tarla, işlem türü, ürün ve arama kelimesine göre gelişmiş filtreleme.
 - Türkçe karakter (UTF-8 BOM, `;` ayırıcılı) uyumlu **Excel/CSV** dışa aktarma.
 - **İşlemler & Geçmiş**, **Raporlar & İstatistik** ve **Gelir & Gider** sekmelerinden aktif filtrelere göre yazdırılabilir **A4 PDF Raporu** oluşturma.
 
-### ☁️ Çevrimdışı Öncelikli (Offline-First) Mimari, Bulut Eşitleme & PWA
+### ☁️ Çevrimdışı Öncelikli (Offline-First) Mimari, Bulut Eşitleme, Karanlık Mod & PWA
+- **🌙 Karanlık Mod (Dark Mode):** Üst çubuktan ve Ayarlar sekmesinden tek dokunuşla geçiş yapılan, akşam kullanımında göz yormayan kalıcı koyu tema desteği.
 - **IndexedDB (Dexie 4):** Tüm veriler cihazda yerel olarak saklanır; internetin çekmediği tarlalarda kesintisiz çalışır.
 - **Otomatik Firebase Bulut Eşitleme:** Hesap bağlandığında değişiklikler (ekleme, düzenleme ve silme dahil) otomatik olarak Firestore ile çift yönlü (`Last-Write-Wins`) senkronize edilir. İlk açılışta isteğe bağlı giriş/kayıt veya *Kayıt Olmadan Devam Et* seçeneği sunar.
 - **PWA & Sürüm Güncelleme Bildirimi:** Telefona ve bilgisayara uygulama olarak kurulabilir; yeni sürüm yayınlandığında sağ altta tek tıkla **Yenile** bildirimi gösterir.
@@ -154,7 +157,7 @@ TarlaMetri
 | **Bulut & Kimlik Doğrulama** | [Firebase 13](https://firebase.google.com/) (Email/Password Auth & Cloud Firestore) |
 | **Hava & Konum Verisi** | [Open-Meteo API](https://open-meteo.com/) (Forecast + ERA5 Historical) & OpenStreetMap Nominatim |
 | **İkonlar** | [Lucide React](https://lucide.dev/) |
-| **Test Altyapısı** | [Vitest 3](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**30 test dosyası / 121 test**) |
+| **Test Altyapısı** | [Vitest 3](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**34 test dosyası / 128 test**) |
 | **Barındırma (Hosting)** | [Vercel](https://vercel.com/) (`vercel.json` PWA & SPA yönlendirme yapılandırması) |
 
 ---
@@ -188,7 +191,7 @@ VITE_FIREBASE_APP_ID=your_app_id
 # Geliştirme sunucusunu başlat (http://localhost:5173)
 npm run dev
 
-# Tüm birim ve bileşen testlerini çalıştır (121 test)
+# Tüm birim ve bileşen testlerini çalıştır (128 test)
 npm test
 
 # TypeScript tip kontrolü

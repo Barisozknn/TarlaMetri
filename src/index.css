@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   html,
   body,
@@ -99,4 +101,359 @@
   font-size: 11px !important;
   border-radius: 4px;
   padding: 0 6px !important;
+}
+
+/* ============================================================================
+   Karanlık Mod (Dark Mode) — Göz yormayan derin orman/arduvaz koyu tema
+   ============================================================================ */
+html.dark body {
+  background-color: #0c1110;
+  color: #f1f5f3;
+}
+
+html.dark .bg-stone-50,
+html.dark .bg-stone-50\/70,
+html.dark .bg-stone-50\/80 {
+  background-color: #0c1110 !important;
+}
+
+html.dark .bg-white,
+html.dark .bg-white\/90,
+html.dark .bg-white\/92,
+html.dark .bg-white\/95,
+html.dark .bg-white\/98 {
+  background-color: #141c1a !important;
+}
+
+html.dark .bg-stone-100,
+html.dark .bg-stone-100\/70,
+html.dark .bg-stone-200,
+html.dark .bg-stone-200\/80 {
+  background-color: #1c2724 !important;
+}
+
+html.dark .border-stone-100,
+html.dark .border-stone-200,
+html.dark .border-stone-200\/80,
+html.dark .border-stone-200\/90,
+html.dark .border-stone-300,
+html.dark .divide-stone-100 > :not(:last-child),
+html.dark .divide-stone-200 > :not(:last-child) {
+  border-color: #273631 !important;
+}
+
+html.dark .border-black\/10 {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html.dark .ring-stone-200,
+html.dark .ring-stone-200\/70 {
+  --tw-ring-color: #2c3d37 !important;
+}
+
+html.dark .text-stone-900 {
+  color: #f1f5f3 !important;
+}
+
+html.dark .text-stone-800 {
+  color: #e2ebe7 !important;
+}
+
+html.dark .text-stone-700 {
+  color: #cbd6d1 !important;
+}
+
+html.dark .text-stone-600 {
+  color: #a3b3ac !important;
+}
+
+html.dark .text-stone-500 {
+  color: #8a9d95 !important;
+}
+
+html.dark .text-stone-400 {
+  color: #74877f !important;
+}
+
+/* Zümrüt / Yeşil vurgu kartları */
+html.dark .bg-emerald-50,
+html.dark .bg-emerald-50\/30,
+html.dark .bg-emerald-50\/35,
+html.dark .bg-emerald-50\/40,
+html.dark .bg-emerald-50\/50,
+html.dark .bg-emerald-50\/70,
+html.dark .bg-emerald-50\/95 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html.dark .bg-emerald-100,
+html.dark .bg-emerald-200 {
+  background-color: rgba(16, 185, 129, 0.24) !important;
+}
+
+html.dark .border-emerald-100,
+html.dark .border-emerald-200,
+html.dark .border-emerald-200\/70,
+html.dark .border-emerald-200\/80,
+html.dark .border-emerald-200\/90,
+html.dark .border-emerald-300 {
+  border-color: rgba(52, 211, 153, 0.32) !important;
+}
+
+html.dark .ring-emerald-200,
+html.dark .ring-emerald-200\/80 {
+  --tw-ring-color: rgba(52, 211, 153, 0.32) !important;
+}
+
+html.dark .text-emerald-950:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-900:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-900\/85:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-900\/80:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-800:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-800\/80:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-700:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-700\/80:not(.bg-amber-400):not(.bg-amber-500),
+html.dark .text-emerald-600:not(.bg-amber-400):not(.bg-amber-500) {
+  color: #6ee7b7 !important;
+}
+
+/* Kehribar / Sarı vurgu kartları */
+html.dark .bg-amber-50,
+html.dark .bg-amber-50\/40,
+html.dark .bg-amber-50\/50,
+html.dark .bg-amber-50\/60,
+html.dark .bg-amber-50\/70,
+html.dark .bg-amber-50\/80,
+html.dark .bg-amber-50\/95 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html.dark .bg-amber-100,
+html.dark .bg-amber-200 {
+  background-color: rgba(245, 158, 11, 0.24) !important;
+}
+
+html.dark .border-amber-200,
+html.dark .border-amber-200\/80,
+html.dark .border-amber-300 {
+  border-color: rgba(251, 191, 36, 0.35) !important;
+}
+
+html.dark .ring-amber-200\/70,
+html.dark .ring-amber-200\/80 {
+  --tw-ring-color: rgba(251, 191, 36, 0.32) !important;
+}
+
+html.dark .text-amber-950,
+html.dark .text-amber-900,
+html.dark .text-amber-900\/80,
+html.dark .text-amber-900\/75,
+html.dark .text-amber-800,
+html.dark .text-amber-800\/80,
+html.dark .text-amber-700 {
+  color: #fde68a !important;
+}
+
+/* Gökyüzü / Mavi / İndigo (Yağış, Konum & Kira) vurgu kartları */
+html.dark .bg-sky-50,
+html.dark .bg-sky-50\/40,
+html.dark .bg-sky-50\/50,
+html.dark .bg-sky-50\/60,
+html.dark .bg-sky-50\/70,
+html.dark .bg-sky-50\/80,
+html.dark .bg-blue-50 {
+  background-color: rgba(14, 165, 233, 0.16) !important;
+}
+
+html.dark .bg-sky-100,
+html.dark .bg-blue-100 {
+  background-color: rgba(14, 165, 233, 0.24) !important;
+}
+
+html.dark .border-sky-100,
+html.dark .border-sky-200,
+html.dark .border-sky-300,
+html.dark .border-blue-200,
+html.dark .border-blue-200\/80,
+html.dark .border-blue-300 {
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+html.dark .ring-sky-200\/80 {
+  --tw-ring-color: rgba(56, 189, 248, 0.32) !important;
+}
+
+html.dark .text-sky-950,
+html.dark .text-sky-900,
+html.dark .text-sky-800,
+html.dark .text-sky-700,
+html.dark .text-sky-600,
+html.dark .text-blue-800,
+html.dark .text-blue-700,
+html.dark .text-blue-600,
+html.dark .text-indigo-600 {
+  color: #93c5fd !important;
+}
+
+/* Kırmızı / Gül (Gider, İlaçlama, Zirai Don & Uyarı) vurgu kartları */
+html.dark .bg-red-50,
+html.dark .bg-red-50\/40,
+html.dark .bg-red-50\/50,
+html.dark .bg-red-50\/60,
+html.dark .bg-rose-50,
+html.dark .bg-rose-50\/40 {
+  background-color: rgba(239, 68, 68, 0.16) !important;
+}
+
+html.dark .bg-red-100,
+html.dark .bg-rose-100 {
+  background-color: rgba(239, 68, 68, 0.24) !important;
+}
+
+html.dark .border-red-200,
+html.dark .border-red-200\/70,
+html.dark .border-red-300,
+html.dark .border-rose-100,
+html.dark .border-rose-200 {
+  border-color: rgba(248, 113, 113, 0.38) !important;
+}
+
+html.dark .text-red-950,
+html.dark .text-red-900,
+html.dark .text-red-900\/80,
+html.dark .text-red-900\/75,
+html.dark .text-red-800,
+html.dark .text-red-700,
+html.dark .text-red-600,
+html.dark .text-rose-900,
+html.dark .text-rose-800,
+html.dark .text-rose-600 {
+  color: #fecaca !important;
+}
+
+/* Mor / Menekşe (Potasyum & Toprak Analizi) vurgu kartları */
+html.dark .bg-violet-50,
+html.dark .bg-violet-50\/40,
+html.dark .bg-violet-50\/50,
+html.dark .bg-violet-100 {
+  background-color: rgba(139, 92, 246, 0.18) !important;
+}
+
+html.dark .border-violet-200,
+html.dark .border-violet-200\/80 {
+  border-color: rgba(167, 139, 250, 0.36) !important;
+}
+
+html.dark .ring-violet-200\/80 {
+  --tw-ring-color: rgba(167, 139, 250, 0.34) !important;
+}
+
+html.dark .text-violet-950,
+html.dark .text-violet-900,
+html.dark .text-violet-800,
+html.dark .text-violet-800\/80,
+html.dark .text-violet-700 {
+  color: #ddd6fe !important;
+}
+
+/* Turkuaz & Fıstık Yeşili (Gözlem/Fotoğraf & Mera/Ekim) */
+html.dark .bg-teal-50,
+html.dark .bg-teal-50\/35,
+html.dark .bg-teal-50\/40,
+html.dark .bg-teal-100 {
+  background-color: rgba(20, 184, 166, 0.17) !important;
+}
+
+html.dark .border-teal-200,
+html.dark .border-teal-200\/80,
+html.dark .border-teal-300 {
+  border-color: rgba(45, 212, 191, 0.36) !important;
+}
+
+html.dark .text-teal-900,
+html.dark .text-teal-800,
+html.dark .text-teal-700,
+html.dark .text-teal-600 {
+  color: #99f6e4 !important;
+}
+
+html.dark .bg-lime-50\/40,
+html.dark .bg-lime-100 {
+  background-color: rgba(132, 204, 22, 0.18) !important;
+}
+
+html.dark .border-lime-200\/80,
+html.dark .border-lime-300 {
+  border-color: rgba(163, 230, 53, 0.36) !important;
+}
+
+html.dark .text-lime-900,
+html.dark .text-lime-700 {
+  color: #d9f99d !important;
+}
+
+/* Form alanları ve açılır listeler */
+html.dark input:not([type='color']):not([type='checkbox']):not([type='radio']),
+html.dark select,
+html.dark textarea {
+  background-color: #0e1513 !important;
+  color: #f1f5f3 !important;
+  border-color: #30423c !important;
+}
+
+html.dark select option {
+  background-color: #141c1a;
+  color: #f1f5f3;
+}
+
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #6b7d75 !important;
+}
+
+/* Hover durumları */
+html.dark .hover\:bg-stone-100:hover,
+html.dark .hover\:bg-stone-50\/70:hover,
+html.dark .hover\:bg-white:hover {
+  background-color: #1f2b27 !important;
+}
+
+html.dark .hover\:bg-emerald-50:hover,
+html.dark .hover\:bg-emerald-100:hover {
+  background-color: rgba(16, 185, 129, 0.28) !important;
+}
+
+html.dark .hover\:bg-amber-50:hover,
+html.dark .hover\:bg-amber-100:hover {
+  background-color: rgba(245, 158, 11, 0.28) !important;
+}
+
+html.dark .hover\:bg-blue-100:hover,
+html.dark .hover\:bg-sky-100:hover {
+  background-color: rgba(14, 165, 233, 0.28) !important;
+}
+
+html.dark .hover\:bg-red-50:hover,
+html.dark .hover\:bg-red-100:hover {
+  background-color: rgba(239, 68, 68, 0.28) !important;
+}
+
+html.dark .hover\:bg-teal-100:hover {
+  background-color: rgba(20, 184, 166, 0.28) !important;
+}
+
+/* Harita ölçek ve atıf kontrolleri */
+html.dark .maplibregl-ctrl-attrib {
+  background: rgba(20, 28, 26, 0.85) !important;
+  color: #cbd6d1 !important;
+}
+
+html.dark .maplibregl-ctrl-attrib a {
+  color: #6ee7b7 !important;
+}
+
+html.dark .maplibregl-ctrl-scale {
+  border-color: rgba(241, 245, 243, 0.6) !important;
+  background: rgba(20, 28, 26, 0.85) !important;
+  color: #f1f5f3 !important;
 }

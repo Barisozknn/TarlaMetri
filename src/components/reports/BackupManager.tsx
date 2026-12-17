@@ -11,7 +11,10 @@ import {
   LogOut,
   UserX,
   DatabaseZap,
+  Sun,
+  Moon,
 } from 'lucide-react';
+import { useTheme } from '../../hooks/useTheme';
 import type { SyncState } from '../../services/syncService';
 import {
   clearAllLocalData,
@@ -63,6 +66,7 @@ export function BackupManager({
   const [confirmDeleteCloudData, setConfirmDeleteCloudData] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const { isDark, setTheme } = useTheme();
 
   const handleDownloadBackup = async () => {
     setErrorMessage(null);
@@ -144,6 +148,56 @@ export function BackupManager({
 
   return (
     <div className="mx-auto max-w-5xl space-y-5">
+      {/* Görünüm / Tema Seçimi */}
+      <section
+        data-testid="theme-settings-card"
+        className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white p-5 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div>
+          <h2 className="text-base font-bold text-stone-900">
+            Görünüm ve Tema
+          </h2>
+          <p className="text-xs text-stone-500">
+            Akşam saatlerinde göz yormayan karanlık mod veya gün ışığında yüksek kontrastlı aydınlık mod seçin.
+          </p>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Tema seçimi"
+          className="inline-grid grid-cols-2 gap-1 rounded-xl border border-stone-200 bg-stone-50 p-1"
+        >
+          <button
+            type="button"
+            aria-pressed={!isDark}
+            onClick={() => setTheme('light')}
+            className={[
+              'inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition',
+              !isDark
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-stone-600 hover:text-stone-900',
+            ].join(' ')}
+          >
+            <Sun className="h-3.5 w-3.5" aria-hidden="true" />
+            Aydınlık Mod
+          </button>
+          <button
+            type="button"
+            aria-pressed={isDark}
+            onClick={() => setTheme('dark')}
+            className={[
+              'inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition',
+              isDark
+                ? 'bg-emerald-700 text-white shadow-xs'
+                : 'text-stone-600 hover:text-stone-900',
+            ].join(' ')}
+          >
+            <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+            Karanlık Mod
+          </button>
+        </div>
+      </section>
+
       {/* Cihazdaki Yerel Veri Özeti */}
       <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs">
         <div>

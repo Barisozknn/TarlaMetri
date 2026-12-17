@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Menu } from 'lucide-react';
+import { Menu, Moon, Sun } from 'lucide-react';
 import { NAV_ITEMS } from '../../constants/navigation';
+import { useTheme } from '../../hooks/useTheme';
 import type { SyncState } from '../../services/syncService';
 import type { TabId } from '../../types';
 import { Sidebar } from './Sidebar';
@@ -25,6 +26,7 @@ export function AppShell({
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
+  const { isDark, toggleTheme } = useTheme();
 
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -77,6 +79,25 @@ export function AppShell({
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={isDark ? 'Aydınlık moda geç' : 'Karanlık moda geç'}
+            aria-pressed={isDark}
+            title={isDark ? 'Aydınlık Moda Geç' : 'Karanlık Moda Geç'}
+            data-testid="theme-toggle-button"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-700 shadow-2xs transition hover:bg-stone-100 active:scale-[0.98]"
+          >
+            {isDark ? (
+              <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+            ) : (
+              <Moon className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+            )}
+            <span className="hidden sm:inline">
+              {isDark ? 'Aydınlık' : 'Karanlık'}
+            </span>
+          </button>
         </header>
 
         {/* Ana İçerik Alanı */}
