@@ -143,4 +143,80 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('tek tarla seçildiğinde Dekara Net Kazanç sadece seçili tarlanın alanına bölünür, hızlı tarih filtreleri ve sezon seçimi çalışır', async () => {
+    const onUpdateSeason = vi.fn();
+
+    render(
+      <FinanceDashboard
+        fields={fields}
+        seasons={seasons}
+        records={records}
+        searchQuery=""
+        onOpenNewRecord={vi.fn()}
+        onDeleteRecord={vi.fn()}
+        onUpdateRecordSeason={onUpdateSeason}
+      />,
+    );
+
+    // Tüm tarlalar (40 + 60 = 100 da): +140.000 / 100 = 1.400 TL/da
+    expect(screen.getByTestId('finance-kpi-per-dekar')).toHaveTextContent('1.400');
+    expect(screen.getByTestId('finance-kpi-dekar-scope')).toHaveTextContent('100 dekar toplam');
+
+    // Sadece Dere Boyu Tarla (40 da) seçilince: +140.000 / 40 = 3.500 TL/da olmalı
+    fireEvent.change(screen.getByLabelText('Finans tarla filtresi'), {
+      target: { value: 'f1' },
+    });
+    expect(screen.getByTestId('finance-kpi-per-dekar')).toHaveTextContent('3.500');
+    expect(screen.getByTestId('finance-kpi-dekar-scope')).toHaveTextContent(
+      '40 dekar (Dere Boyu Tarla)',
+    );
+
+    // Hızlı tarih filtresi: Geçen Sezon (2025) -> 2026 kayıtları filtrelenmeli
+    fireEvent.click(screen.getByRole('button', { name: 'Geçen Sezon' }));
+    expect(screen.getByTestId('finance-kpi-income')).toHaveTextContent('0');
+
+    // Tüm Zamanlar'a dön -> kayıtlar geri gelmeli
+    fireEvent.click(screen.getByRole('button', { name: 'Tüm Zamanlar' }));
+    expect(screen.getByTestId('finance-kpi-income')).toHaveTextContent('220.000');
+
+    // Satır içinden sezon etiketi değiştirme çalışmalı
+    const seasonSelect = screen.getByLabelText('Ürün Satışı kaydı sezonu');
+    fireEvent.change(seasonSelect, { target: { value: 's1' } });
+    expect(onUpdateSeason).toHaveBeenCalledWith('fin-2', 's1');
+  });
+
+  it('FinanceFormModal tek tarlada sezon seçici gösterir ve seçili sezonu kaydeder', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <FinanceFormModal
+        open={true}
+        fields={fields}
+        seasons={seasons}
+        defaultType="income"
+        defaultFieldId="f1"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    const seasonSelect = screen.getByLabelText('Ait olduğu sezon');
+    expect(seasonSelect).toHaveValue('s1');
+
+    fireEvent.change(screen.getByLabelText('Toplam tutar TL'), {
+      target: { value: '25000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          fieldIds: ['f1'],
+          seasonId: 's1',
+          amountTry: 25000,
+        }),
+      );
+    });
+  });
 });

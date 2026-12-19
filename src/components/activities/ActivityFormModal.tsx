@@ -38,6 +38,10 @@ import {
 } from '../../utils/activityCalculations';
 import { calculateHarvestLeaseSplit } from '../../utils/leaseCalculator';
 import { formatWeatherNoteSnippet } from '../../utils/sprayingAdvisor';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldMultiSelect,
+} from '../common/SearchableFieldPicker';
 import { PhotoPickerField } from './PhotoPickerField';
 
 export type FormActivityKind =
@@ -827,7 +831,9 @@ export function ActivityFormModal({
                       : `Tarla Seçimi (${selectedFields.length} tarla • ${selectedTotalDekar.toLocaleString('tr-TR')} Dekar)`}
                 </p>
 
-                {!isSingleFieldMode && actionableFields.length > 1 && (
+                {!isSingleFieldMode &&
+                  actionableFields.length > 1 &&
+                  actionableFields.length <= COMPACT_FIELD_PICKER_THRESHOLD && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -863,6 +869,26 @@ export function ActivityFormModal({
                   İşlem girebilmek için önce &quot;Tarlalarım&quot; veya &quot;Harita&quot;
                   sekmesinden en az bir tarla ekleyin.
                 </p>
+              ) : actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+                <div className="mt-2.5">
+                  <SearchableFieldMultiSelect
+                    fields={actionableFields}
+                    selectedIds={selectedFieldIds}
+                    onChange={setSelectedFieldIds}
+                    title={
+                      isHarvest
+                        ? 'Hasat Edilen Tarlayı Seçin'
+                        : isEditMode
+                          ? 'İşlem Yapılan Tarlayı Seçin'
+                          : 'İşlem Yapılacak Tarlaları Seçin'
+                    }
+                    emptyLabel="Tarla seçin..."
+                    singleSelect={isSingleFieldMode}
+                    allowEmpty={false}
+                    ariaLabel="İşlem yapılacak tarlaları seç"
+                    testId="activity-searchable-fields"
+                  />
+                </div>
               ) : (
                 <div className="mt-2.5 flex flex-wrap gap-2">
                   {actionableFields.map((field) => {

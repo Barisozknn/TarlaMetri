@@ -23,6 +23,7 @@ import {
   calculatePolygonEdges,
   createAccuracyCirclePolygon,
   findFieldContainingPoint,
+  findMergeCandidateField,
   formatCoordinatesTR,
   splitPolygonByLine,
 } from '../../utils/geoCalculations';
@@ -65,6 +66,7 @@ interface FarmMapProps {
   onUpdateField?: (updated: Field) => void;
   onDeleteField?: (fieldId: string) => void;
   onSplitField?: (originalField: Field, partA: PolygonGeometry, partB: PolygonGeometry) => void;
+  onMergeFields?: (fieldA: Field, fieldB: Field) => void;
   onFinishManualDraw?: (parcel: ParsedParcel) => void;
   onStartNewSeason?: (field: Field) => void;
   onQuickActionForField?: (field: Field) => void;
@@ -241,6 +243,7 @@ export function FarmMap({
   onUpdateField,
   onDeleteField,
   onSplitField,
+  onMergeFields,
   onFinishManualDraw,
   onStartNewSeason,
   onQuickActionForField,
@@ -317,6 +320,11 @@ export function FarmMap({
   const selectedField = useMemo(
     () => fields.find((f) => f.id === selectedFieldId) ?? null,
     [fields, selectedFieldId],
+  );
+
+  const selectedFieldMergeCandidate = useMemo(
+    () => (selectedField ? findMergeCandidateField(selectedField, fields) : null),
+    [selectedField, fields],
   );
 
   const selectedFieldSeasons = useMemo(
@@ -626,38 +634,46 @@ export function FarmMap({
 
       if (mode === 'draw') {
         const pt: [number, number] = [event.lngLat.lng, event.lngLat.lat];
-        setDrawPoints((prev) => [...prev, pt]);
+        const next = [...drawPointsRef.current, pt];
+        drawPointsRef.current = next;
+        setDrawPoints(next);
         return;
       }
 
       if (mode === 'split') {
         const pt: [number, number] = [event.lngLat.lng, event.lngLat.lat];
         setSplitError(null);
-        setDrawPoints((prev) => {
-          const next = [...prev, pt];
-          if (next.length === 2 && splittingFieldRef.current) {
-            const splitRes = splitPolygonByLine(
-              splittingFieldRef.current.geometry,
-              next[0],
-              next[1],
-            );
-            if (!splitRes) {
-              setSplitError(
-                'Kesme çizgisi tarla sınırını iki parçaya ayırmadı. Tarlanın bir kenarından diğer kenarına geçecek 2 nokta seçin.',
-              );
-              return [];
-            }
-            onSplitFieldRef.current?.(
-              splittingFieldRef.current,
-              splitRes[0],
-              splitRes[1],
-            );
-            setInteractionMode('view');
-            setSplittingField(null);
-            return [];
-          }
-          return next;
-        });
+        const targetField = splittingFieldRef.current;
+        const next = [...drawPointsRef.current, pt];
+
+        if (next.length < 2 || !targetField) {
+          drawPointsRef.current = next;
+          setDrawPoints(next);
+          return;
+        }
+
+        const splitRes = splitPolygonByLine(
+          targetField.geometry,
+          next[0],
+          next[1],
+        );
+        if (!splitRes) {
+          drawPointsRef.current = [];
+          setDrawPoints([]);
+          setSplitError(
+            'Kesme çizgisi tarla sınırını iki parçaya ayırmadı. Tarlanın bir kenarından diğer kenarına geçecek 2 nokta seçin.',
+          );
+          return;
+        }
+
+        // Yan etkileri state updater dışında ve senkron ref temizliğiyle tek seferde çalıştır
+        interactionModeRef.current = 'view';
+        splittingFieldRef.current = null;
+        drawPointsRef.current = [];
+        setDrawPoints([]);
+        setInteractionMode('view');
+        setSplittingField(null);
+        onSplitFieldRef.current?.(targetField, splitRes[0], splitRes[1]);
         return;
       }
 
@@ -958,6 +974,9 @@ export function FarmMap({
 
   const handleStartManualDraw = useCallback(() => {
     onSelectField?.(null);
+    splittingFieldRef.current = null;
+    drawPointsRef.current = [];
+    interactionModeRef.current = 'draw';
     setSplittingField(null);
     setSplitError(null);
     setDrawPoints([]);
@@ -966,6 +985,9 @@ export function FarmMap({
 
   const handleStartSplit = useCallback(
     (field: Field) => {
+      splittingFieldRef.current = field;
+      drawPointsRef.current = [];
+      interactionModeRef.current = 'split';
       setSplittingField(field);
       setSplitError(null);
       setDrawPoints([]);
@@ -994,6 +1016,9 @@ export function FarmMap({
   }, [drawPoints, fields.length, onFinishManualDraw]);
 
   const handleCancelInteraction = useCallback(() => {
+    interactionModeRef.current = 'view';
+    drawPointsRef.current = [];
+    splittingFieldRef.current = null;
     setInteractionMode('view');
     setDrawPoints([]);
     setSplittingField(null);
@@ -1222,6 +1247,8 @@ export function FarmMap({
           onDeleteField={onDeleteField}
           onFocusField={focusOnField}
           onStartSplitField={handleStartSplit}
+          mergeCandidate={selectedFieldMergeCandidate}
+          onMergeFields={onMergeFields}
           onStartNewSeason={onStartNewSeason}
           onAddActivity={onQuickActionForField}
           onOpenPhotos={onOpenPhotosForField}
@@ -1236,7 +1263,11 @@ export function FarmMap({
         totalPerimeterMeters={drawEdgeStats.totalPerimeterMeters}
         splittingField={splittingField}
         splitError={splitError}
-        onUndoPoint={() => setDrawPoints((prev) => prev.slice(0, -1))}
+        onUndoPoint={() => {
+          const next = drawPointsRef.current.slice(0, -1);
+          drawPointsRef.current = next;
+          setDrawPoints(next);
+        }}
         onCompleteDraw={handleCompleteManualDraw}
         onCancel={handleCancelInteraction}
       />

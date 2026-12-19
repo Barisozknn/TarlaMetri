@@ -15,9 +15,18 @@ import {
   getDefaultSeasonLabel,
   isNonCropLandUse,
 } from '../../constants/crops';
+import { FERTILIZER_OPTIONS } from '../../constants/fertilizers';
 import type { StartCropSeasonInput } from '../../db/database';
 import type { CropSeason, Field } from '../../types';
+import {
+  calculateAmountPerDekar,
+  calculateTotalFromPerDekar,
+} from '../../utils/activityCalculations';
 import { evaluateCropRotation } from '../../utils/rotationAdvisor';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldSingleSelect,
+} from '../common/SearchableFieldPicker';
 
 interface CropSeasonModalProps {
   open: boolean;
@@ -57,7 +66,19 @@ export function CropSeasonModal({
   const [plantingDate, setPlantingDate] = useState(getTodayIsoDate());
   const [seasonLabel, setSeasonLabel] = useState(getDefaultSeasonLabel());
   const [seedPerDekar, setSeedPerDekar] = useState('');
+  const [plantingCost, setPlantingCost] = useState('');
   const [notes, setNotes] = useState('');
+  // Ekimle birlikte taban gübresi alanları
+  const [withBaseFertilizer, setWithBaseFertilizer] = useState(false);
+  const [fertPreset, setFertPreset] = useState(
+    FERTILIZER_OPTIONS[1] ?? FERTILIZER_OPTIONS[0],
+  );
+  const [isCustomFert, setIsCustomFert] = useState(false);
+  const [customFertName, setCustomFertName] = useState('');
+  const [fertAmountMode, setFertAmountMode] = useState<'perDekar' | 'total'>('perDekar');
+  const [fertAmount, setFertAmount] = useState('');
+  const [fertUnit, setFertUnit] = useState<'kg' | 'litre' | 'ton'>('kg');
+  const [fertCost, setFertCost] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -95,7 +116,16 @@ export function CropSeasonModal({
     setPlantingDate(today);
     setSeasonLabel(getDefaultSeasonLabel(today));
     setSeedPerDekar('');
+    setPlantingCost('');
     setNotes('');
+    setWithBaseFertilizer(false);
+    setFertPreset(FERTILIZER_OPTIONS[1] ?? FERTILIZER_OPTIONS[0]);
+    setIsCustomFert(false);
+    setCustomFertName('');
+    setFertAmountMode('perDekar');
+    setFertAmount('');
+    setFertUnit('kg');
+    setFertCost('');
     setErrorMsg(null);
     setSubmitting(false);
   }, [open, field]);
@@ -125,6 +155,45 @@ export function CropSeasonModal({
       ? Math.round(parsedSeed * targetField.calculatedAreaDekar * 10) / 10
       : null;
 
+  const isPastSeasonEntry =
+    Boolean(plantingDate) &&
+    fieldPreviousSeasons.some(
+      (s) => s.plantingDate.slice(0, 10) > plantingDate.slice(0, 10),
+    );
+
+  const parsedPlantingCost = plantingCost.trim()
+    ? Number(plantingCost.replace(',', '.'))
+    : undefined;
+  const parsedFertAmount = fertAmount.trim()
+    ? Number(fertAmount.replace(',', '.'))
+    : NaN;
+  const parsedFertCost = fertCost.trim()
+    ? Number(fertCost.replace(',', '.'))
+    : undefined;
+  const effectiveFertName = isCustomFert ? customFertName.trim() : fertPreset;
+
+  const liveFertPreview =
+    withBaseFertilizer &&
+    targetField &&
+    Number.isFinite(parsedFertAmount) &&
+    parsedFertAmount > 0
+      ? fertAmountMode === 'perDekar'
+        ? {
+            total: calculateTotalFromPerDekar(
+              parsedFertAmount,
+              targetField.calculatedAreaDekar,
+            ),
+            perDekar: Math.round(parsedFertAmount * 100) / 100,
+          }
+        : {
+            total: Math.round(parsedFertAmount * 100) / 100,
+            perDekar: calculateAmountPerDekar(
+              parsedFertAmount,
+              targetField.calculatedAreaDekar,
+            ),
+          }
+      : null;
+
   const handlePlantingDateChange = (nextDate: string) => {
     setPlantingDate(nextDate);
     if (nextDate) {
@@ -147,6 +216,17 @@ export function CropSeasonModal({
       return;
     }
 
+    if (withBaseFertilizer) {
+      if (!effectiveFertName) {
+        setErrorMsg('Lütfen ekimle birlikte atılan gübre çeşidini seçin veya yazın.');
+        return;
+      }
+      if (!Number.isFinite(parsedFertAmount) || parsedFertAmount <= 0) {
+        setErrorMsg('Lütfen geçerli bir taban gübresi miktarı girin.');
+        return;
+      }
+    }
+
     setSubmitting(true);
     setErrorMsg(null);
     try {
@@ -160,7 +240,27 @@ export function CropSeasonModal({
           parsedSeed && Number.isFinite(parsedSeed) && parsedSeed > 0
             ? parsedSeed
             : undefined,
+        plantingCost:
+          parsedPlantingCost !== undefined &&
+          Number.isFinite(parsedPlantingCost) &&
+          parsedPlantingCost > 0
+            ? parsedPlantingCost
+            : undefined,
         notes: notes.trim() || undefined,
+        baseFertilizer: withBaseFertilizer
+          ? {
+              fertilizerType: effectiveFertName,
+              amount: parsedFertAmount,
+              amountMode: fertAmountMode,
+              unit: fertUnit,
+              cost:
+                parsedFertCost !== undefined &&
+                Number.isFinite(parsedFertCost) &&
+                parsedFertCost > 0
+                  ? parsedFertCost
+                  : undefined,
+            }
+          : undefined,
       });
       onClose();
     } catch (err) {
@@ -218,25 +318,45 @@ export function CropSeasonModal({
                 <label className="block text-xs font-semibold text-stone-700">
                   Ekim Yapılacak Tarla
                 </label>
-                <select
-                  aria-label="Ekim yapılacak tarla"
-                  value={targetField?.id ?? ''}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setSelectedFieldId(nextId);
-                    const nextField = actionableFields.find((f) => f.id === nextId);
-                    if (nextField?.currentCrop) {
-                      setSelectedPreset(nextField.currentCrop);
-                    }
-                  }}
-                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
-                >
-                  {actionableFields.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
-                    </option>
-                  ))}
-                </select>
+                {actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+                  <div className="mt-1">
+                    <SearchableFieldSingleSelect
+                      fields={actionableFields}
+                      value={targetField?.id ?? ''}
+                      onChange={(nextId) => {
+                        setSelectedFieldId(nextId);
+                        const nextField = actionableFields.find((f) => f.id === nextId);
+                        if (nextField?.currentCrop) {
+                          setSelectedPreset(nextField.currentCrop);
+                        }
+                      }}
+                      title="Ekim Yapılacak Tarlayı Seçin"
+                      ariaLabel="Ekim yapılacak tarla"
+                      buttonClassName="h-10 w-full border-stone-300"
+                      testId="planting-searchable-field-select"
+                    />
+                  </div>
+                ) : (
+                  <select
+                    aria-label="Ekim yapılacak tarla"
+                    value={targetField?.id ?? ''}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedFieldId(nextId);
+                      const nextField = actionableFields.find((f) => f.id === nextId);
+                      if (nextField?.currentCrop) {
+                        setSelectedPreset(nextField.currentCrop);
+                      }
+                    }}
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
+                  >
+                    {actionableFields.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             )}
 
@@ -247,15 +367,29 @@ export function CropSeasonModal({
               </div>
             )}
 
-            {effectiveActiveSeason && (
-              <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            {isPastSeasonEntry ? (
+              <div
+                data-testid="past-season-info-banner"
+                className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs text-sky-900"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
                 <span>
-                  Mevcut aktif sezon (<strong>{effectiveActiveSeason.cropName}</strong> —{' '}
-                  {effectiveActiveSeason.seasonLabel}) otomatik olarak geçmiş sezonlara
-                  arşivlenecektir.
+                  Bu tarih tarladaki mevcut daha yeni sezondan eski olduğu için{' '}
+                  <strong>geçmiş sezon</strong> olarak kaydedilecek; haritadaki güncel ekili
+                  ürün değişmeyecektir.
                 </span>
               </div>
+            ) : (
+              effectiveActiveSeason && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <span>
+                    Mevcut aktif sezon (<strong>{effectiveActiveSeason.cropName}</strong> —{' '}
+                    {effectiveActiveSeason.seasonLabel}) otomatik olarak geçmiş sezonlara
+                    arşivlenecektir.
+                  </span>
+                </div>
+              )
             )}
 
             {/* Ürün Seçimi veya Özel Ürün */}
@@ -433,19 +567,191 @@ export function CropSeasonModal({
               </div>
             </div>
 
-            {/* Ekim Notu */}
-            <div>
-              <label className="block text-xs font-semibold text-stone-700">
-                Ekim Notu (Opsiyonel)
+            {/* Ekim Maliyeti & Ekim Notu */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Ekim / Tohum Gideri (TL - Opsiyonel)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  aria-label="Ekim maliyeti TL"
+                  value={plantingCost}
+                  onChange={(e) => setPlantingCost(e.target.value)}
+                  placeholder="Örn: 14500"
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] text-stone-500">
+                  Girilirse Gelir &amp; Gider dağılımına &quot;Ekim / Tohum&quot; olarak işlenir.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Ekim Notu (Opsiyonel)
+                </label>
+                <input
+                  type="text"
+                  aria-label="Ekim notu"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Örn: Mibzer ile 5 cm derinliğe ekildi"
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Ekimle Birlikte Taban Gübresi Seçeneği */}
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5">
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs font-bold text-emerald-950">
+                <input
+                  type="checkbox"
+                  checked={withBaseFertilizer}
+                  onChange={(e) => setWithBaseFertilizer(e.target.checked)}
+                  className="h-4 w-4 rounded border-emerald-400 text-emerald-700 focus:ring-emerald-600"
+                />
+                <span>Ekimle birlikte taban gübresi attım</span>
               </label>
-              <input
-                type="text"
-                aria-label="Ekim notu"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Örn: Mibzer ile 5 cm derinliğe ekildi"
-                className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-stone-900 focus:border-emerald-600 focus:outline-none"
-              />
+
+              {withBaseFertilizer && (
+                <div
+                  data-testid="planting-base-fertilizer-section"
+                  className="mt-3 space-y-3 border-t border-emerald-200/70 pt-3"
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[11px] font-semibold text-stone-700">
+                        Taban Gübresi Çeşidi
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setIsCustomFert((prev) => !prev)}
+                        className="text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                      >
+                        {isCustomFert ? 'Listeden Seç' : '+ Özel Gübre'}
+                      </button>
+                    </div>
+                    {!isCustomFert ? (
+                      <select
+                        aria-label="Taban gübresi çeşidi"
+                        value={fertPreset}
+                        onChange={(e) => setFertPreset(e.target.value)}
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
+                      >
+                        {FERTILIZER_OPTIONS.map((f) => (
+                          <option key={f} value={f}>
+                            {f}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        aria-label="Özel taban gübresi adı"
+                        value={customFertName}
+                        onChange={(e) => setCustomFertName(e.target.value)}
+                        placeholder="Örn: 18-18-18 + Çinko"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs text-stone-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                    <div>
+                      <span className="block text-[11px] font-semibold text-stone-700">
+                        Giriş Şekli
+                      </span>
+                      <div className="mt-1 grid grid-cols-2 rounded-lg border border-stone-200 bg-white p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setFertAmountMode('perDekar')}
+                          className={[
+                            'rounded-md py-1 font-semibold transition',
+                            fertAmountMode === 'perDekar'
+                              ? 'bg-emerald-700 text-white'
+                              : 'text-stone-600',
+                          ].join(' ')}
+                        >
+                          Dekara
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFertAmountMode('total')}
+                          className={[
+                            'rounded-md py-1 font-semibold transition',
+                            fertAmountMode === 'total'
+                              ? 'bg-emerald-700 text-white'
+                              : 'text-stone-600',
+                          ].join(' ')}
+                        >
+                          Toplam
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700">
+                        {fertAmountMode === 'perDekar' ? 'Dekara Miktar' : 'Toplam Miktar'}
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label="Taban gübresi miktarı"
+                        value={fertAmount}
+                        onChange={(e) => setFertAmount(e.target.value)}
+                        placeholder="Örn: 20"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs text-stone-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700">
+                        Birim
+                      </label>
+                      <select
+                        aria-label="Taban gübresi birimi"
+                        value={fertUnit}
+                        onChange={(e) =>
+                          setFertUnit(e.target.value as 'kg' | 'litre' | 'ton')
+                        }
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2 text-xs text-stone-900 focus:border-emerald-600 focus:outline-none"
+                      >
+                        <option value="kg">kg</option>
+                        <option value="ton">ton</option>
+                        <option value="litre">litre</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-700">
+                        Gübre Maliyeti (TL)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label="Taban gübresi maliyeti TL"
+                        value={fertCost}
+                        onChange={(e) => setFertCost(e.target.value)}
+                        placeholder="Opsiyonel"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs text-stone-900 focus:border-emerald-600 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {liveFertPreview && (
+                    <p className="text-[11px] font-semibold text-emerald-800">
+                      Hesaplanan: Toplam{' '}
+                      {liveFertPreview.total.toLocaleString('tr-TR')} {fertUnit} (
+                      {liveFertPreview.perDekar.toLocaleString('tr-TR')} {fertUnit}/da) •
+                      Taban Gübresi olarak ayrı işlem kaydı oluşturulur.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
 
             {errorMsg && (

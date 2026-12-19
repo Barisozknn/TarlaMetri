@@ -2,7 +2,7 @@ import type { ActivityType } from '../types';
 
 export const EXPENSE_CATEGORIES: string[] = [
   'Mazot / Yakıt',
-  'Tohum / Fidan',
+  'Ekim / Tohum',
   'Gübre',
   'İlaç',
   'Sulama / Elektrik',
@@ -26,7 +26,7 @@ export function mapActivityTypeToExpenseCategory(type: ActivityType): string {
     case 'pesticide':
       return 'İlaç';
     case 'planting':
-      return 'Tohum / Fidan';
+      return 'Ekim / Tohum';
     case 'irrigation':
       return 'Sulama / Elektrik';
     case 'tillage':

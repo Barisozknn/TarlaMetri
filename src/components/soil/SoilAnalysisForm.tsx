@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { X, FlaskConical, ChevronDown, ChevronUp } from 'lucide-react';
 import type { SaveSoilAnalysisInput } from '../../db/database';
-import type { Field } from '../../types';
+import type { Field, SoilAnalysis } from '../../types';
 import {
   SOIL_SAMPLE_DEPTHS,
   SOIL_TEXTURES,
@@ -11,13 +11,19 @@ import {
   evaluatePhosphorus,
   evaluatePotassium,
   evaluateSalinity,
+  readMicroElementValue,
   type SoilRatingLevel,
 } from '../../utils/soilEvaluator';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldSingleSelect,
+} from '../common/SearchableFieldPicker';
 
 interface SoilAnalysisFormProps {
   open: boolean;
   fields: Field[];
   defaultFieldId?: string | null;
+  initialAnalysis?: SoilAnalysis | null;
   onClose: () => void;
   onSave: (input: SaveSoilAnalysisInput) => Promise<void> | void;
 }
@@ -61,9 +67,11 @@ export function SoilAnalysisForm({
   open,
   fields,
   defaultFieldId = null,
+  initialAnalysis = null,
   onClose,
   onSave,
 }: SoilAnalysisFormProps) {
+  const isEditing = Boolean(initialAnalysis);
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
     [fields],
@@ -95,6 +103,59 @@ export function SoilAnalysisForm({
 
   useEffect(() => {
     if (!open) return;
+    if (initialAnalysis) {
+      const feVal = readMicroElementValue(initialAnalysis.microElements, 'Fe');
+      const znVal = readMicroElementValue(initialAnalysis.microElements, 'Zn');
+      const mnVal = readMicroElementValue(initialAnalysis.microElements, 'Mn');
+      const cuVal = readMicroElementValue(initialAnalysis.microElements, 'Cu');
+      const hasExtras =
+        initialAnalysis.nitrogenPercent !== undefined ||
+        feVal !== undefined ||
+        znVal !== undefined ||
+        mnVal !== undefined ||
+        cuVal !== undefined;
+
+      setFieldId(initialAnalysis.fieldId);
+      setAnalysisDate(initialAnalysis.analysisDate || getTodayIso());
+      setLabName(initialAnalysis.labName ?? '');
+      setSampleDepthCm(initialAnalysis.sampleDepthCm || SOIL_SAMPLE_DEPTHS[0]);
+      setTexture(initialAnalysis.texture ?? '');
+      setPh(initialAnalysis.ph !== undefined ? String(initialAnalysis.ph) : '');
+      setOrganicMatter(
+        initialAnalysis.organicMatterPercent !== undefined
+          ? String(initialAnalysis.organicMatterPercent)
+          : '',
+      );
+      setPhosphorus(
+        initialAnalysis.phosphorus !== undefined ? String(initialAnalysis.phosphorus) : '',
+      );
+      setPotassium(
+        initialAnalysis.potassium !== undefined ? String(initialAnalysis.potassium) : '',
+      );
+      setLime(
+        initialAnalysis.limePercent !== undefined
+          ? String(initialAnalysis.limePercent)
+          : '',
+      );
+      setSalinity(
+        initialAnalysis.salinityEc !== undefined ? String(initialAnalysis.salinityEc) : '',
+      );
+      setShowExtras(hasExtras);
+      setNitrogen(
+        initialAnalysis.nitrogenPercent !== undefined
+          ? String(initialAnalysis.nitrogenPercent)
+          : '',
+      );
+      setFe(feVal !== undefined ? String(feVal) : '');
+      setZn(znVal !== undefined ? String(znVal) : '');
+      setMn(mnVal !== undefined ? String(mnVal) : '');
+      setCu(cuVal !== undefined ? String(cuVal) : '');
+      setRecommendations(initialAnalysis.recommendations ?? '');
+      setErrorMsg(null);
+      setSubmitting(false);
+      return;
+    }
+
     setFieldId(defaultFieldId || actionableFields[0]?.id || '');
     setAnalysisDate(getTodayIso());
     setLabName('');
@@ -115,7 +176,7 @@ export function SoilAnalysisForm({
     setRecommendations('');
     setErrorMsg(null);
     setSubmitting(false);
-  }, [open, defaultFieldId, actionableFields]);
+  }, [open, defaultFieldId, initialAnalysis, actionableFields]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,6 +212,17 @@ export function SoilAnalysisForm({
       return;
     }
 
+    const microElements: Record<string, number> = {};
+    const feNum = parseOptionalNumber(fe);
+    const znNum = parseOptionalNumber(zn);
+    const mnNum = parseOptionalNumber(mn);
+    const cuNum = parseOptionalNumber(cu);
+    const nNum = parseOptionalNumber(nitrogen);
+    if (feNum !== undefined) microElements['Fe (Demir)'] = feNum;
+    if (znNum !== undefined) microElements['Zn (Çinko)'] = znNum;
+    if (mnNum !== undefined) microElements['Mn (Mangan)'] = mnNum;
+    if (cuNum !== undefined) microElements['Cu (Bakır)'] = cuNum;
+
     const hasAnyValue =
       phNum !== undefined ||
       omNum !== undefined ||
@@ -158,6 +230,8 @@ export function SoilAnalysisForm({
       kNum !== undefined ||
       limeNum !== undefined ||
       ecNum !== undefined ||
+      nNum !== undefined ||
+      Object.keys(microElements).length > 0 ||
       Boolean(texture);
 
     if (!hasAnyValue) {
@@ -165,19 +239,10 @@ export function SoilAnalysisForm({
       return;
     }
 
-    const microElements: Record<string, number> = {};
-    const feNum = parseOptionalNumber(fe);
-    const znNum = parseOptionalNumber(zn);
-    const mnNum = parseOptionalNumber(mn);
-    const cuNum = parseOptionalNumber(cu);
-    if (feNum !== undefined) microElements['Fe (Demir)'] = feNum;
-    if (znNum !== undefined) microElements['Zn (Çinko)'] = znNum;
-    if (mnNum !== undefined) microElements['Mn (Mangan)'] = mnNum;
-    if (cuNum !== undefined) microElements['Cu (Bakır)'] = cuNum;
-
     setSubmitting(true);
     try {
       await onSave({
+        id: initialAnalysis?.id,
         fieldId,
         analysisDate,
         labName: labName.trim() || undefined,
@@ -189,7 +254,7 @@ export function SoilAnalysisForm({
         limePercent: limeNum,
         salinityEc: ecNum,
         texture: texture || undefined,
-        nitrogenPercent: parseOptionalNumber(nitrogen),
+        nitrogenPercent: nNum,
         microElements: Object.keys(microElements).length > 0 ? microElements : undefined,
         recommendations: recommendations.trim() || undefined,
       });
@@ -222,7 +287,7 @@ export function SoilAnalysisForm({
                 id="soil-form-title"
                 className="text-base font-bold text-stone-900 sm:text-lg"
               >
-                Toprak Analizi Sonucu Ekle
+                {isEditing ? 'Toprak Analizini Düzenle' : 'Toprak Analizi Sonucu Ekle'}
               </h2>
               <p className="text-xs text-stone-500">
                 Girilen değerler Türkiye toprak standartlarına göre anında yorumlanır
@@ -248,22 +313,36 @@ export function SoilAnalysisForm({
                 <label className="block text-xs font-semibold text-stone-700">
                   Tarla
                 </label>
-                <select
-                  aria-label="Analiz tarlası"
-                  value={fieldId}
-                  onChange={(e) => setFieldId(e.target.value)}
-                  required
-                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
-                >
-                  {actionableFields.length === 0 && (
-                    <option value="">Önce tarla ekleyin</option>
-                  )}
-                  {actionableFields.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
-                    </option>
-                  ))}
-                </select>
+                {actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+                  <div className="mt-1">
+                    <SearchableFieldSingleSelect
+                      fields={actionableFields}
+                      value={fieldId}
+                      onChange={setFieldId}
+                      title="Analiz Tarlasını Seçin"
+                      ariaLabel="Analiz tarlası"
+                      buttonClassName="h-10 w-full border-stone-300"
+                      testId="soil-form-searchable-field-select"
+                    />
+                  </div>
+                ) : (
+                  <select
+                    aria-label="Analiz tarlası"
+                    value={fieldId}
+                    onChange={(e) => setFieldId(e.target.value)}
+                    required
+                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                  >
+                    {actionableFields.length === 0 && (
+                      <option value="">Önce tarla ekleyin</option>
+                    )}
+                    {actionableFields.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
@@ -492,6 +571,7 @@ export function SoilAnalysisForm({
                     <input
                       type="number"
                       step="0.01"
+                      aria-label="Toplam azot yüzdesi"
                       value={nitrogen}
                       onChange={(e) => setNitrogen(e.target.value)}
                       placeholder="0.12"
@@ -505,6 +585,7 @@ export function SoilAnalysisForm({
                     <input
                       type="number"
                       step="0.01"
+                      aria-label="Demir ppm"
                       value={fe}
                       onChange={(e) => setFe(e.target.value)}
                       placeholder="3.5"
@@ -518,6 +599,7 @@ export function SoilAnalysisForm({
                     <input
                       type="number"
                       step="0.01"
+                      aria-label="Çinko ppm"
                       value={zn}
                       onChange={(e) => setZn(e.target.value)}
                       placeholder="0.6"
@@ -531,6 +613,7 @@ export function SoilAnalysisForm({
                     <input
                       type="number"
                       step="0.01"
+                      aria-label="Mangan ppm"
                       value={mn}
                       onChange={(e) => setMn(e.target.value)}
                       placeholder="6.2"
@@ -544,6 +627,7 @@ export function SoilAnalysisForm({
                     <input
                       type="number"
                       step="0.01"
+                      aria-label="Bakır ppm"
                       value={cu}
                       onChange={(e) => setCu(e.target.value)}
                       placeholder="1.1"
@@ -592,7 +676,11 @@ export function SoilAnalysisForm({
               disabled={submitting || actionableFields.length === 0}
               className="rounded-xl bg-emerald-700 px-5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-45"
             >
-              {submitting ? 'Kaydediliyor...' : 'Analizi Kaydet'}
+              {submitting
+                ? 'Kaydediliyor...'
+                : isEditing
+                  ? 'Değişiklikleri Kaydet'
+                  : 'Analizi Kaydet'}
             </button>
           </div>
         </form>

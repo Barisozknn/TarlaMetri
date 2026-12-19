@@ -4,6 +4,7 @@ import {
   Pencil,
   Trash2,
   Scissors,
+  Combine,
   Crosshair,
   Sprout,
   Save,
@@ -34,6 +35,7 @@ import type {
   OwnershipType,
 } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
+import { stripSplitSuffix } from '../../utils/geoCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
 import { calculateNpkBudget } from '../../utils/npkCalculator';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
@@ -48,6 +50,8 @@ interface FieldDetailSheetProps {
   onDeleteField: (fieldId: string) => void;
   onFocusField: (field: Field) => void;
   onStartSplitField: (field: Field) => void;
+  mergeCandidate?: Field | null;
+  onMergeFields?: (fieldA: Field, fieldB: Field) => void;
   onStartNewSeason?: (field: Field) => void;
   onAddActivity?: (field: Field) => void;
   onOpenPhotos?: (field: Field) => void;
@@ -62,12 +66,15 @@ export function FieldDetailSheet({
   onDeleteField,
   onFocusField,
   onStartSplitField,
+  mergeCandidate = null,
+  onMergeFields,
   onStartNewSeason,
   onAddActivity,
   onOpenPhotos,
 }: FieldDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmMerge, setConfirmMerge] = useState(false);
   const [customName, setCustomName] = useState('');
   const [ownershipType, setOwnershipType] = useState<OwnershipType>('own');
   const [landUseType, setLandUseType] = useState<LandUseType>('cropland');
@@ -463,6 +470,17 @@ export function FieldDetailSheet({
               <Scissors className="h-3.5 w-3.5" />
               2'ye Böl
             </button>
+            {mergeCandidate && onMergeFields && (
+              <button
+                type="button"
+                data-testid="merge-split-field-btn"
+                onClick={() => setConfirmMerge(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100"
+              >
+                <Combine className="h-3.5 w-3.5 text-emerald-700" />
+                Birleştir
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setConfirmDelete(true)}
@@ -650,6 +668,22 @@ export function FieldDetailSheet({
           onDeleteField(field.id);
         }}
       />
+
+      {mergeCandidate && onMergeFields && (
+        <ConfirmDeleteModal
+          open={confirmMerge}
+          variant="primary"
+          title="Bölünmüş Tarlayı Birleştir"
+          confirmLabel="Evet, Birleştir"
+          message={`"${field.customName}" (${field.calculatedAreaDekar.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} da) ve "${mergeCandidate.customName}" (${mergeCandidate.calculatedAreaDekar.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} da) parçaları tekrar "${field.splitMeta?.originalName || stripSplitSuffix(field.customName) || field.customName}" olarak tek tarlada birleştirilecek.`}
+          warningNote="Her iki parçaya ait ekim sezonları, işlem geçmişi, toprak analizleri ve gelir-gider kayıtları veri kaybı olmadan birleştirilen tarlaya aktarılacaktır."
+          onCancel={() => setConfirmMerge(false)}
+          onConfirm={() => {
+            setConfirmMerge(false);
+            onMergeFields(field, mergeCandidate);
+          }}
+        />
+      )}
     </section>
   );
 }

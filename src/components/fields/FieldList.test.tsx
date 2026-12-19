@@ -91,4 +91,49 @@ describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması',
     fireEvent.click(cards[1]);
     expect(onAddActivity).toHaveBeenCalledTimes(1);
   });
+
+  it('2 ye bölünmüş kardeş tarlalarda Birleştir butonunu gösterir ve onay sonrası birleştirir', () => {
+    const onMergeFields = vi.fn();
+    const splitA: Field = {
+      ...sampleField,
+      id: 'split-a',
+      customName: 'Tosba Çayırı (189/1) (A)',
+      splitMeta: {
+        splitGroupId: 'grp-1',
+        originalName: 'Tosba Çayırı (189/1)',
+        originalGeometryJson: JSON.stringify(sampleField.geometry),
+      },
+    };
+    const splitB: Field = {
+      ...sampleField,
+      id: 'split-b',
+      customName: 'Tosba Çayırı (189/1) (B)',
+      splitMeta: {
+        splitGroupId: 'grp-1',
+        originalName: 'Tosba Çayırı (189/1)',
+        originalGeometryJson: JSON.stringify(sampleField.geometry),
+      },
+    };
+
+    render(
+      <FieldList
+        fields={[splitA, splitB]}
+        onOpenImport={vi.fn()}
+        onStartDrawOnMap={vi.fn()}
+        onViewOnMap={vi.fn()}
+        onMergeFields={onMergeFields}
+        onDeleteField={vi.fn()}
+      />,
+    );
+
+    const mergeButtons = screen.getAllByRole('button', { name: /Birleştir/i });
+    expect(mergeButtons).toHaveLength(2);
+
+    fireEvent.click(mergeButtons[0]);
+    expect(screen.getByTestId('confirm-delete-modal')).toHaveTextContent(
+      /Bölünmüş Tarlayı Birleştir/i,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Evet, Birleştir' }));
+    expect(onMergeFields).toHaveBeenCalledWith(splitA, splitB);
+  });
 });

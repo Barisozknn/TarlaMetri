@@ -47,6 +47,77 @@ function round2(val: number): number {
   return Math.round(val * 100) / 100;
 }
 
+function addDaysIso(isoDate: string, deltaDays: number): string {
+  const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  if (!y || !m || !d) return isoDate.slice(0, 10);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(dt.getUTCDate()).padStart(2, '0');
+  return `${yy}-${mm}-${dd}`;
+}
+
+/**
+ * Bir sezonun etkin bitiş tarihini döndürür:
+ * - Hasat tarihi varsa doğrudan harvestDate,
+ * - Hasat tarihi yoksa ama aynı tarlada daha sonra başlayan bir sezon varsa
+ *   sonraki sezonun ekim tarihinden 1 gün öncesi (böylece eski sezon asla açık kalıp
+ *   sonraki sezonun yağış veya gelirini içine almaz).
+ */
+export function getEffectiveSeasonEndDate(
+  season: CropSeason,
+  allFieldSeasons: CropSeason[],
+): string | undefined {
+  if (season.harvestDate) {
+    return season.harvestDate.slice(0, 10);
+  }
+  const start = season.plantingDate.slice(0, 10);
+  const nextStarts = allFieldSeasons
+    .filter((s) => s.id !== season.id && s.fieldId === season.fieldId)
+    .map((s) => s.plantingDate.slice(0, 10))
+    .filter((d) => d > start)
+    .sort((a, b) => a.localeCompare(b));
+
+  if (nextStarts.length > 0) {
+    const dayBeforeNext = addDaysIso(nextStarts[0], -1);
+    return dayBeforeNext >= start ? dayBeforeNext : start;
+  }
+  return undefined;
+}
+
+/**
+ * seasonId boş olan eski kayıtları, tarihine göre en uygun TEK bir sezona eşler
+ * (çifte sezon atamasını tamamen önler).
+ */
+function resolveSeasonIdForUnlinkedDate(
+  dateStr: string,
+  allFieldSeasons: CropSeason[],
+): string | null {
+  const d = dateStr.slice(0, 10);
+  const sortedDesc = [...allFieldSeasons].sort((a, b) =>
+    b.plantingDate.localeCompare(a.plantingDate),
+  );
+
+  // Önce [plantingDate, effectiveEndDate] içine tam düşen en güncel sezonu bul
+  for (const s of sortedDesc) {
+    const start = s.plantingDate.slice(0, 10);
+    const end = getEffectiveSeasonEndDate(s, allFieldSeasons);
+    if (d >= start && (!end || d <= end)) {
+      return s.id;
+    }
+  }
+
+  // Hasat sonrası eklenen (ör. devlet desteği) tarih hiçbir açık aralığa düşmüyorsa
+  // tarihten önce başlamış en son sezona bağla (yalnızca tek sezon)
+  for (const s of sortedDesc) {
+    if (d >= s.plantingDate.slice(0, 10)) {
+      return s.id;
+    }
+  }
+
+  return null;
+}
+
 export function computeMetricDelta(
   baseVal: number | null,
   targetVal: number | null,
@@ -60,17 +131,6 @@ export function computeMetricDelta(
   return { delta, deltaPercent };
 }
 
-function isDateWithinSeason(dateStr: string, season: CropSeason): boolean {
-  const d = dateStr.slice(0, 10);
-  const start = season.plantingDate.slice(0, 10);
-  if (d < start) return false;
-  if (season.harvestDate) {
-    const end = season.harvestDate.slice(0, 10);
-    if (d > end) return false;
-  }
-  return true;
-}
-
 /**
  * Tek bir tarlanın tek bir ekim sezonu için verim, saf NPK, maliyet, gelir
  * ve net kâr metriklerini çifte sayım yapmadan hesaplar.
@@ -80,19 +140,23 @@ export function computeSeasonMetrics(
   season: CropSeason,
   activities: FieldActivity[],
   financialRecords: FinancialRecord[] = [],
+  allFieldSeasons: CropSeason[] = [season],
 ): SeasonMetrics {
   const area = field.calculatedAreaDekar > 0 ? field.calculatedAreaDekar : 0;
+  const knownSeasons = allFieldSeasons.some((s) => s.id === season.id)
+    ? allFieldSeasons
+    : [...allFieldSeasons, season];
 
   const seasonActivities = activities.filter((a) => {
     if (a.fieldId !== field.id) return false;
     if (a.seasonId) return a.seasonId === season.id;
-    return isDateWithinSeason(a.date, season);
+    return resolveSeasonIdForUnlinkedDate(a.date, knownSeasons) === season.id;
   });
 
   const seasonFinance = financialRecords.filter((r) => {
     if (r.fieldId !== field.id) return false;
     if (r.seasonId) return r.seasonId === season.id;
-    return isDateWithinSeason(r.date, season);
+    return resolveSeasonIdForUnlinkedDate(r.date, knownSeasons) === season.id;
   });
 
   const npk = calculateNpkBudget(seasonActivities, area);
@@ -189,9 +253,26 @@ export function compareTwoSeasons(
   seasonB: CropSeason,
   activities: FieldActivity[],
   financialRecords: FinancialRecord[] = [],
+  allFieldSeasons?: CropSeason[],
 ): SeasonComparisonResult {
-  const metricsA = computeSeasonMetrics(field, seasonA, activities, financialRecords);
-  const metricsB = computeSeasonMetrics(field, seasonB, activities, financialRecords);
+  const seasonScope =
+    allFieldSeasons && allFieldSeasons.length > 0
+      ? allFieldSeasons
+      : [seasonA, seasonB];
+  const metricsA = computeSeasonMetrics(
+    field,
+    seasonA,
+    activities,
+    financialRecords,
+    seasonScope,
+  );
+  const metricsB = computeSeasonMetrics(
+    field,
+    seasonB,
+    activities,
+    financialRecords,
+    seasonScope,
+  );
 
   return {
     field,

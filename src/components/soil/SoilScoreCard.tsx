@@ -2,6 +2,7 @@ import {
   Calendar,
   Building2,
   Layers,
+  Pencil,
   Trash2,
   CheckCircle2,
   AlertTriangle,
@@ -10,13 +11,17 @@ import {
 } from 'lucide-react';
 import type { SoilAnalysis } from '../../types';
 import {
+  evaluateMicroElement,
   evaluateSoilAnalysis,
+  evaluateTotalNitrogen,
+  parseMicroElementKey,
   type SoilRatingLevel,
 } from '../../utils/soilEvaluator';
 
 interface SoilScoreCardProps {
   analysis: SoilAnalysis;
   fieldName: string;
+  onEdit?: (analysis: SoilAnalysis) => void;
   onDelete: (id: string) => void;
 }
 
@@ -48,6 +53,7 @@ const LEVEL_STYLES: Record<
 export function SoilScoreCard({
   analysis,
   fieldName,
+  onEdit,
   onDelete,
 }: SoilScoreCardProps) {
   const evaluations = evaluateSoilAnalysis(analysis);
@@ -119,14 +125,29 @@ export function SoilScoreCard({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onDelete(analysis.id)}
-          aria-label="Toprak analizini sil"
-          className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit(analysis)}
+              aria-label="Toprak analizini düzenle"
+              title="Analizi düzenle"
+              className="inline-flex items-center gap-1 rounded-xl border border-stone-200 px-2.5 py-2 text-xs font-semibold text-stone-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-800"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Düzenle</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onDelete(analysis.id)}
+            aria-label="Toprak analizini sil"
+            title="Analizi sil"
+            className="rounded-xl border border-stone-200 p-2 text-stone-400 transition hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
       </div>
 
       {/* Parametre Değerlendirme Kartları */}
@@ -176,20 +197,43 @@ export function SoilScoreCard({
       {(analysis.nitrogenPercent !== undefined ||
         (analysis.microElements && Object.keys(analysis.microElements).length > 0)) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 text-xs">
-          {analysis.nitrogenPercent !== undefined && (
-            <span className="rounded-lg bg-stone-100 px-2.5 py-1 font-semibold text-stone-700">
-              Toplam Azot (N): %{analysis.nitrogenPercent.toLocaleString('tr-TR')}
-            </span>
-          )}
-          {analysis.microElements &&
-            Object.entries(analysis.microElements).map(([elem, val]) => (
+          {analysis.nitrogenPercent !== undefined && (() => {
+            const nEval = evaluateTotalNitrogen(analysis.nitrogenPercent);
+            const nBadge = LEVEL_STYLES[nEval.level].badgeClass;
+            return (
               <span
-                key={elem}
-                className="rounded-lg bg-stone-100 px-2.5 py-1 font-semibold text-stone-700"
+                className={[
+                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold',
+                  nBadge,
+                ].join(' ')}
               >
-                {elem}: {val.toLocaleString('tr-TR')} ppm
+                Toplam Azot (N): %{analysis.nitrogenPercent.toLocaleString('tr-TR')} ·{' '}
+                {nEval.statusLabel}
               </span>
-            ))}
+            );
+          })()}
+          {analysis.microElements &&
+            Object.entries(analysis.microElements).map(([elem, val]) => {
+              const normalizedKey = parseMicroElementKey(elem);
+              const microEval = normalizedKey
+                ? evaluateMicroElement(normalizedKey, val)
+                : null;
+              return (
+                <span
+                  key={elem}
+                  title={microEval ? `${microEval.advice} (${microEval.source})` : undefined}
+                  className={[
+                    'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 font-semibold',
+                    microEval
+                      ? LEVEL_STYLES[microEval.level].badgeClass
+                      : 'border-stone-200 bg-stone-100 text-stone-700',
+                  ].join(' ')}
+                >
+                  {elem}: {val.toLocaleString('tr-TR')} ppm
+                  {microEval ? ` · ${microEval.statusLabel}` : ''}
+                </span>
+              );
+            })}
         </div>
       )}
 

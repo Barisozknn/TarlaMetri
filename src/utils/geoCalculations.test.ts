@@ -10,8 +10,10 @@ import {
   calculatePolygonEdges,
   createAccuracyCirclePolygon,
   findFieldContainingPoint,
+  findMergeCandidateField,
   formatCoordinatesTR,
   formatDistanceLabelTR,
+  mergeAdjacentPolygons,
   splitPolygonByLine,
 } from './geoCalculations';
 
@@ -186,5 +188,26 @@ describe('geoCalculations — Alan, Merkez ve "Hangi Tarlamdayım?" Testleri', (
     expect(closed.edges[0].label).toMatch(/^\d+ m$/);
     expect(closed.totalPerimeterMeters).toBeGreaterThan(330);
     expect(closed.totalPerimeterMeters).toBeLessThan(355);
+  });
+
+  it('2 ye bölünmüş poligonu ortak kenardan tekrar tek poligona birleştirir ve eski/yeni kardeş eşleşmesini bulur', () => {
+    const originalArea = calculateAreaDekar(samplePolygon);
+    const split = splitPolygonByLine(
+      samplePolygon,
+      [32.50057, 37.869],
+      [32.50057, 37.872],
+    );
+    expect(split).not.toBeNull();
+    const [partA, partB] = split!;
+
+    const merged = mergeAdjacentPolygons(partA, partB);
+    expect(merged).not.toBeNull();
+    expect(calculateAreaDekar(merged!)).toBeCloseTo(originalArea, 1);
+
+    // Eski sürüm (splitMeta olmadan) (A) / (B) eşleşmesi
+    const legacyA = { id: 'a1', customName: 'Tosba Çayırı (189/1) (A)', geometry: partA };
+    const legacyB = { id: 'b1', customName: 'Tosba Çayırı (189/1) (B)', geometry: partB };
+    expect(findMergeCandidateField(legacyA, [legacyA, legacyB])?.id).toBe('b1');
+    expect(findMergeCandidateField(legacyB, [legacyA, legacyB])?.id).toBe('a1');
   });
 });

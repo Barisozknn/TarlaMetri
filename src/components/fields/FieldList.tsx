@@ -10,6 +10,7 @@ import {
   Calendar,
   AlertTriangle,
   Handshake,
+  Combine,
 } from 'lucide-react';
 import {
   LAND_USE_LABELS,
@@ -19,6 +20,10 @@ import {
 } from '../../constants/crops';
 import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
+import {
+  findMergeCandidateField,
+  stripSplitSuffix,
+} from '../../utils/geoCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 
@@ -32,6 +37,7 @@ interface FieldListProps {
   onViewOnMap: (field: Field) => void;
   onAddActivity?: (field: Field) => void;
   onStartNewSeason?: (field: Field) => void;
+  onMergeFields?: (fieldA: Field, fieldB: Field) => void;
   onDeleteField: (fieldId: string) => void;
 }
 
@@ -45,12 +51,14 @@ export function FieldList({
   onViewOnMap,
   onAddActivity,
   onStartNewSeason,
+  onMergeFields,
   onDeleteField,
 }: FieldListProps) {
   const [ownershipFilter, setOwnershipFilter] = useState<
     'all' | OwnershipType | 'meadow_pasture'
   >('all');
   const [pendingDeleteField, setPendingDeleteField] = useState<Field | null>(null);
+  const [pendingMergePair, setPendingMergePair] = useState<[Field, Field] | null>(null);
 
   const stats = useMemo(() => {
     const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
@@ -224,6 +232,9 @@ export function FieldList({
               activities.filter((a) => a.fieldId === field.id),
             );
             const leaseSummary = formatLeaseSummary(field);
+            const mergeCandidate = onMergeFields
+              ? findMergeCandidateField(field, fields)
+              : null;
             const canAddActivity =
               Boolean(onAddActivity) && field.ownershipType !== 'neighbor';
 
@@ -378,6 +389,20 @@ export function FieldList({
                         Ekim
                       </button>
                     )}
+                    {mergeCandidate && onMergeFields && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPendingMergePair([field, mergeCandidate]);
+                        }}
+                        title={`${mergeCandidate.customName} ile tekrar birleştir`}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                      >
+                        <Combine className="h-3.5 w-3.5 text-emerald-700" />
+                        Birleştir
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={(e) => {
@@ -412,6 +437,26 @@ export function FieldList({
             onDeleteField(pendingDeleteField.id);
           }
           setPendingDeleteField(null);
+        }}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(pendingMergePair)}
+        variant="primary"
+        title="Bölünmüş Tarlayı Birleştir"
+        confirmLabel="Evet, Birleştir"
+        message={
+          pendingMergePair
+            ? `"${pendingMergePair[0].customName}" ve "${pendingMergePair[1].customName}" parçaları tekrar "${pendingMergePair[0].splitMeta?.originalName || stripSplitSuffix(pendingMergePair[0].customName) || pendingMergePair[0].customName}" olarak birleştirilecek.`
+            : ''
+        }
+        warningNote="Her iki parçaya ait sezon, işlem, toprak analizi ve gelir-gider kayıtları veri kaybı olmadan birleştirilen tarlaya aktarılacaktır."
+        onCancel={() => setPendingMergePair(null)}
+        onConfirm={() => {
+          if (pendingMergePair && onMergeFields) {
+            onMergeFields(pendingMergePair[0], pendingMergePair[1]);
+          }
+          setPendingMergePair(null);
         }}
       />
     </div>

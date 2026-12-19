@@ -33,6 +33,10 @@ import {
   formatWindDirectionTR,
 } from '../../utils/sprayingAdvisor';
 import { SprayingAlertBanner } from './SprayingAlertBanner';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldSingleSelect,
+} from '../common/SearchableFieldPicker';
 
 interface FieldWeatherCardProps {
   fields: Field[];
@@ -311,23 +315,45 @@ export function FieldWeatherCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {actionableFields.length > 0 && (
-            <select
-              aria-label="Hava durumu tarlası seç"
-              value={selectedFieldId}
-              onChange={(e) => setSelectedFieldId(e.target.value)}
-              className="h-10 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
-            >
-              {liveUserLocation && (
-                <option value="__live_gps__">Anlık Konumunuz</option>
-              )}
-              {actionableFields.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
-                </option>
-              ))}
-            </select>
-          )}
+          {actionableFields.length > 0 &&
+            (actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+              <SearchableFieldSingleSelect
+                fields={actionableFields}
+                value={selectedFieldId}
+                onChange={setSelectedFieldId}
+                extraOptions={
+                  liveUserLocation
+                    ? [
+                        {
+                          value: '__live_gps__',
+                          label: 'Anlık Konumunuz',
+                          description: 'Cihazınızın GPS konumu',
+                        },
+                      ]
+                    : []
+                }
+                title="Hava Durumu Tarlası Seçin"
+                ariaLabel="Hava durumu tarlası seç"
+                buttonClassName="h-10"
+                testId="weather-searchable-field-select"
+              />
+            ) : (
+              <select
+                aria-label="Hava durumu tarlası seç"
+                value={selectedFieldId}
+                onChange={(e) => setSelectedFieldId(e.target.value)}
+                className="h-10 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
+              >
+                {liveUserLocation && (
+                  <option value="__live_gps__">Anlık Konumunuz</option>
+                )}
+                {actionableFields.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                  </option>
+                ))}
+              </select>
+            ))}
 
           <button
             type="button"

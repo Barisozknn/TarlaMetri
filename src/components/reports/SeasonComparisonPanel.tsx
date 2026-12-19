@@ -22,8 +22,13 @@ import type {
 import {
   compareTwoSeasons,
   computeMetricDelta,
+  getEffectiveSeasonEndDate,
   type MetricDelta,
 } from '../../utils/seasonComparator';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldSingleSelect,
+} from '../common/SearchableFieldPicker';
 
 interface SeasonComparisonPanelProps {
   fields: Field[];
@@ -184,8 +189,9 @@ export function SeasonComparisonPanel({
       seasonB,
       activities,
       financialRecords,
+      fieldSeasons,
     );
-  }, [selectedField, seasonA, seasonB, activities, financialRecords]);
+  }, [selectedField, seasonA, seasonB, activities, financialRecords, fieldSeasons]);
 
   // Her iki sezonun toplam yağış (mm) verisini paralel çek (IndexedDB önbellekli)
   useEffect(() => {
@@ -200,6 +206,8 @@ export function SeasonComparisonPanel({
     let cancelled = false;
     const [lng, lat] = selectedField.center;
     const forceRefresh = rainRefreshTick > 0;
+    const effectiveEndA = getEffectiveSeasonEndDate(seasonA, fieldSeasons);
+    const effectiveEndB = getEffectiveSeasonEndDate(seasonB, fieldSeasons);
 
     setRainLoading(true);
     setRainError(null);
@@ -210,7 +218,7 @@ export function SeasonComparisonPanel({
         lat,
         lng,
         seasonA.plantingDate,
-        seasonA.harvestDate,
+        effectiveEndA,
         { forceRefresh },
       ),
       rainfallFetcher(
@@ -218,7 +226,7 @@ export function SeasonComparisonPanel({
         lat,
         lng,
         seasonB.plantingDate,
-        seasonB.harvestDate,
+        effectiveEndB,
         { forceRefresh },
       ),
     ])
@@ -240,7 +248,7 @@ export function SeasonComparisonPanel({
     return () => {
       cancelled = true;
     };
-  }, [selectedField, seasonA, seasonB, rainfallFetcher, rainRefreshTick]);
+  }, [selectedField, seasonA, seasonB, fieldSeasons, rainfallFetcher, rainRefreshTick]);
 
   const rainfallDelta = computeMetricDelta(
     rainA ? rainA.totalPrecipitationMm : null,
@@ -271,21 +279,34 @@ export function SeasonComparisonPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Kıyaslanacak tarla"
-            value={effectiveFieldId}
-            onChange={(e) => setSelectedFieldId(e.target.value)}
-            className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
-          >
-            {actionableFields.map((f) => {
-              const count = seasonsByField.get(f.id)?.length ?? 0;
-              return (
-                <option key={f.id} value={f.id}>
-                  {f.customName} ({count} sezon)
-                </option>
-              );
-            })}
-          </select>
+          {actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+            <SearchableFieldSingleSelect
+              fields={actionableFields}
+              value={effectiveFieldId}
+              onChange={setSelectedFieldId}
+              title="Kıyaslanacak Tarlayı Seçin"
+              ariaLabel="Kıyaslanacak tarla"
+              buttonClassName="h-9"
+              renderFieldSuffix={(f) => `(${seasonsByField.get(f.id)?.length ?? 0} sezon)`}
+              testId="season-comparison-searchable-field-select"
+            />
+          ) : (
+            <select
+              aria-label="Kıyaslanacak tarla"
+              value={effectiveFieldId}
+              onChange={(e) => setSelectedFieldId(e.target.value)}
+              className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
+            >
+              {actionableFields.map((f) => {
+                const count = seasonsByField.get(f.id)?.length ?? 0;
+                return (
+                  <option key={f.id} value={f.id}>
+                    {f.customName} ({count} sezon)
+                  </option>
+                );
+              })}
+            </select>
+          )}
 
           {fieldSeasons.length >= 2 && (
             <button

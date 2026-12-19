@@ -116,4 +116,134 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('3 analiz arasında Baz (A) / Güncel (B) seçimi, yer değiştirme, derinlik uyarısı ve mikro element kıyaslamasını gösterir', () => {
+    const threeAnalyses: SoilAnalysis[] = [
+      {
+        ...twoYearAnalyses[0],
+        id: 'soil-2026',
+        analysisDate: '2026-03-15',
+        sampleDepthCm: '0-30 cm (Tarla Bitkileri)',
+        microElements: { Zn: 1.1, Fe: 3.1 },
+      },
+      {
+        ...twoYearAnalyses[1],
+        id: 'soil-2024',
+        analysisDate: '2024-03-10',
+        sampleDepthCm: '30-60 cm (Meyve / Derin Kök)',
+        microElements: { Zn: 0.4, Fe: 5.0 },
+      },
+      {
+        id: 'soil-2022',
+        fieldId: 'f-soil-1',
+        analysisDate: '2022-03-01',
+        labName: 'Eski Lab',
+        sampleDepthCm: '0-30 cm (Tarla Bitkileri)',
+        ph: 8.3,
+        organicMatterPercent: 0.9,
+        phosphorus: 2.5,
+        limePercent: 24,
+        salinityEc: 1.0,
+        createdAt: '2022-03-01T00:00:00Z',
+        updatedAt: '2022-03-01T00:00:00Z',
+      },
+    ];
+
+    render(
+      <SoilAnalysisView
+        fields={testFields}
+        analyses={threeAnalyses}
+        searchQuery=""
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    // Varsayılan: 2024 (A) vs 2026 (B) — farklı derinlik uyarısı ve DTPA mikro elementler görünmeli
+    expect(screen.getByTestId('soil-depth-mismatch-warning')).toBeInTheDocument();
+    const table = screen.getByTestId('soil-comparison-table');
+    expect(table).toHaveTextContent('Çinko (Zn — DTPA)');
+    expect(table).toHaveTextContent('Demir (Fe — DTPA)');
+
+    // Baz analizi 2022 (0-30 cm) olarak değiştir -> derinlik uyarısı kalkmalı
+    fireEvent.change(screen.getByLabelText('Baz analiz seçimi'), {
+      target: { value: 'soil-2022' },
+    });
+    expect(screen.queryByTestId('soil-depth-mismatch-warning')).not.toBeInTheDocument();
+    expect(table).toHaveTextContent('Eski Lab');
+
+    // A ↔ B yer değiştir
+    fireEvent.click(screen.getByLabelText('Karşılaştırılan analizlerin yerini değiştir'));
+    expect((screen.getByLabelText('Baz analiz seçimi') as HTMLSelectElement).value).toBe(
+      'soil-2026',
+    );
+    expect((screen.getByLabelText('Güncel analiz seçimi') as HTMLSelectElement).value).toBe(
+      'soil-2022',
+    );
+  });
+
+  it('kaydedilen toprak analizinde Düzenle butonuna basınca mevcut değerleri (mikro element dahil) doldurup aynı ID ile günceller', async () => {
+    const onEditAnalysis = vi.fn();
+    const existingWithMicro: SoilAnalysis = {
+      ...twoYearAnalyses[0],
+      id: 'soil-edit-1',
+      potassium: 25,
+      nitrogenPercent: 0.08,
+      microElements: { 'Zn (Çinko)': 0.45, 'Fe (Demir)': 3.2 },
+      recommendations: 'Tabana DAP önerildi',
+    };
+
+    render(
+      <SoilAnalysisView
+        fields={testFields}
+        analyses={[existingWithMicro]}
+        onOpenAddForm={vi.fn()}
+        onEditAnalysis={onEditAnalysis}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Toprak analizini düzenle' }));
+    expect(onEditAnalysis).toHaveBeenCalledWith(existingWithMicro);
+
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+
+    render(
+      <SoilAnalysisForm
+        open={true}
+        fields={testFields}
+        initialAnalysis={existingWithMicro}
+        onClose={onClose}
+        onSave={onSave}
+      />,
+    );
+
+    expect(screen.getByText('Toprak Analizini Düzenle')).toBeInTheDocument();
+    expect((screen.getByLabelText('Toprak pH değeri') as HTMLInputElement).value).toBe('7.2');
+    expect((screen.getByLabelText('Çinko ppm') as HTMLInputElement).value).toBe('0.45');
+    expect((screen.getByLabelText('Demir ppm') as HTMLInputElement).value).toBe('3.2');
+
+    fireEvent.change(screen.getByLabelText('Toprak pH değeri'), {
+      target: { value: '7.5' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Değişiklikleri Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: 'soil-edit-1',
+          fieldId: 'f-soil-1',
+          ph: 7.5,
+          potassium: 25,
+          nitrogenPercent: 0.08,
+          microElements: expect.objectContaining({
+            'Zn (Çinko)': 0.45,
+            'Fe (Demir)': 3.2,
+          }),
+        }),
+      );
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

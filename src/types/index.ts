@@ -35,6 +35,15 @@ export interface TkgmInfo {
   tapuAlanM2?: number;
 }
 
+export interface FieldSplitMeta {
+  /** Aynı bölme işleminden oluşan kardeş parçaları bağlayan kimlik */
+  splitGroupId: string;
+  /** Bölünmeden önceki tarlanın orijinal adı */
+  originalName: string;
+  /** Bölünmeden önceki tarlanın tam geometrisi (JSON — Firestore uyumlu) */
+  originalGeometryJson: string;
+}
+
 export interface Field {
   id: string;
   customName: string;
@@ -47,6 +56,7 @@ export interface Field {
   calculatedAreaDekar: number;
   geometry: Geometry;
   center: [number, number]; // [lng, lat]
+  splitMeta?: FieldSplitMeta;
   notes?: string;
   createdAt: string;
   updatedAt: string;

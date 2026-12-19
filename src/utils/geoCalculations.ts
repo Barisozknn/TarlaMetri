@@ -283,3 +283,194 @@ export function splitPolygonByLine(
 
   return [polyA, polyB];
 }
+
+const POINT_MATCH_EPS = 1e-6;
+
+function pointsClose(a: [number, number], b: [number, number]): boolean {
+  return (
+    Math.abs(a[0] - b[0]) <= POINT_MATCH_EPS &&
+    Math.abs(a[1] - b[1]) <= POINT_MATCH_EPS
+  );
+}
+
+function getOpenRing2D(geometry: Geometry): [number, number][] | null {
+  const rawRing =
+    geometry.type === 'Polygon'
+      ? geometry.coordinates[0]
+      : geometry.coordinates[0]?.[0];
+  if (!rawRing || rawRing.length < 4) return null;
+
+  const pts: [number, number][] = rawRing.map((p) => [p[0], p[1]]);
+  // Kapanış noktasını çıkar
+  if (pts.length > 1 && pointsClose(pts[0], pts[pts.length - 1])) {
+    pts.pop();
+  }
+  // Ardışık tekrar eden noktaları temizle
+  const deduped: [number, number][] = [];
+  for (const pt of pts) {
+    if (deduped.length === 0 || !pointsClose(deduped[deduped.length - 1], pt)) {
+      deduped.push(pt);
+    }
+  }
+  if (deduped.length > 1 && pointsClose(deduped[0], deduped[deduped.length - 1])) {
+    deduped.pop();
+  }
+  return deduped.length >= 3 ? deduped : null;
+}
+
+function signedArea2D(ring: [number, number][]): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i += 1) {
+    const [x1, y1] = ring[i];
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    sum += x1 * y2 - x2 * y1;
+  }
+  return sum / 2;
+}
+
+function removeCollinearPoints(ring: [number, number][]): [number, number][] {
+  if (ring.length <= 3) return ring;
+  const cleaned: [number, number][] = [];
+  const n = ring.length;
+  for (let i = 0; i < n; i += 1) {
+    const prev = ring[(i - 1 + n) % n];
+    const curr = ring[i];
+    const next = ring[(i + 1) % n];
+    const dx1 = curr[0] - prev[0];
+    const dy1 = curr[1] - prev[1];
+    const dx2 = next[0] - curr[0];
+    const dy2 = next[1] - curr[1];
+    const cross = Math.abs(dx1 * dy2 - dy1 * dx2);
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 < 1e-10 || len2 < 1e-10) continue;
+    // Sinüs açısı çok küçükse ve aynı yöndeyse gereksiz bölme noktasını sadeleştir
+    const dot = dx1 * dx2 + dy1 * dy2;
+    if (cross / (len1 * len2) < 1e-5 && dot > 0) {
+      continue;
+    }
+    cleaned.push(curr);
+  }
+  return cleaned.length >= 3 ? cleaned : ring;
+}
+
+/**
+ * Ortak bir kesme kenarını paylaşan iki bitişik poligonu (ör. 2'ye bölünmüş A ve B parseli)
+ * ortak iç kenarı kaldırarak tek bir poligonda birleştirir.
+ */
+export function mergeAdjacentPolygons(
+  geomA: Geometry,
+  geomB: Geometry,
+): PolygonGeometry | null {
+  const openA = getOpenRing2D(geomA);
+  const openB = getOpenRing2D(geomB);
+  if (!openA || !openB) return null;
+
+  // Her iki halkayı da aynı yöne (saat yönünün tersi - CCW) normalize et;
+  // böylece ortak kesme kenarı iki halkada birbirine zıt yönde geçer.
+  const ringA = signedArea2D(openA) < 0 ? [...openA].reverse() : [...openA];
+  const ringB = signedArea2D(openB) < 0 ? [...openB].reverse() : [...openB];
+
+  // Ortak kenarı bul: ringA[i] -> ringA[i+1] == ringB[j+1] -> ringB[j]
+  let matchI = -1;
+  let matchJ = -1;
+  for (let i = 0; i < ringA.length; i += 1) {
+    const a1 = ringA[i];
+    const a2 = ringA[(i + 1) % ringA.length];
+    for (let j = 0; j < ringB.length; j += 1) {
+      const b1 = ringB[j];
+      const b2 = ringB[(j + 1) % ringB.length];
+      if (pointsClose(a1, b2) && pointsClose(a2, b1)) {
+        matchI = i;
+        matchJ = j;
+        break;
+      }
+    }
+    if (matchI !== -1) break;
+  }
+
+  if (matchI === -1 || matchJ === -1) return null;
+
+  // Birleştirilmiş dış sınırı ör:
+  // ringA[(matchI + 1) .. matchI] (ortak kenar a1->a2 hariç) +
+  // ringB[(matchJ + 1) .. matchJ] (ortak kenar b1->b2 hariç)
+  const stitched: [number, number][] = [];
+  for (let k = 1; k < ringA.length; k += 1) {
+    stitched.push(ringA[(matchI + k) % ringA.length]);
+  }
+  for (let k = 1; k < ringB.length; k += 1) {
+    stitched.push(ringB[(matchJ + k) % ringB.length]);
+  }
+
+  const simplified = removeCollinearPoints(stitched);
+  if (simplified.length < 3) return null;
+
+  const closedRing: [number, number][] = [...simplified, simplified[0]];
+  const merged: PolygonGeometry = {
+    type: 'Polygon',
+    coordinates: [closedRing],
+  };
+
+  // Alan bütünlüğü kontrolü: birleşen alan ≈ alanA + alanB olmalı
+  const areaA = calculateAreaDekar(geomA);
+  const areaB = calculateAreaDekar(geomB);
+  const mergedArea = calculateAreaDekar(merged);
+  const expected = areaA + areaB;
+  if (expected <= 0 || Math.abs(mergedArea - expected) / expected > 0.08) {
+    return null;
+  }
+
+  return merged;
+}
+
+/**
+ * Bölünmüş bir tarla adına eklenen " (A)" / " (B)" son ekini temizler.
+ */
+export function stripSplitSuffix(name: string): string {
+  return name.replace(/\s*\((A|B)\)\s*$/i, '').trim();
+}
+
+/**
+ * Bir tarlanın tekrar birleştirilebileceği kardeş (bölünmüş) parçasını bulur.
+ * 1. Öncelik: Aynı `splitMeta.splitGroupId` kimliğine sahip kardeş parça.
+ * 2. Öncelik (Geriye dönük uyumluluk): Eski sürümlerde bölünmüş "(A)" / "(B)" isimli bitişik parça.
+ */
+export function findMergeCandidateField<
+  T extends {
+    id: string;
+    customName: string;
+    geometry: Geometry;
+    splitMeta?: { splitGroupId: string; originalName: string; originalGeometryJson: string };
+  },
+>(field: T, allFields: T[]): T | null {
+  if (field.splitMeta?.splitGroupId) {
+    const groupMatch = allFields.find(
+      (other) =>
+        other.id !== field.id &&
+        other.splitMeta?.splitGroupId === field.splitMeta?.splitGroupId,
+    );
+    if (groupMatch) return groupMatch;
+  }
+
+  const suffixMatch = field.customName.match(/^(.*?)\s*\((A|B)\)\s*$/i);
+  if (!suffixMatch) return null;
+
+  const baseName = suffixMatch[1].trim().toLocaleLowerCase('tr-TR');
+  const counterpartSuffix = suffixMatch[2].toUpperCase() === 'A' ? 'B' : 'A';
+
+  for (const other of allFields) {
+    if (other.id === field.id) continue;
+    const otherMatch = other.customName.match(/^(.*?)\s*\((A|B)\)\s*$/i);
+    if (!otherMatch) continue;
+    if (
+      otherMatch[1].trim().toLocaleLowerCase('tr-TR') === baseName &&
+      otherMatch[2].toUpperCase() === counterpartSuffix
+    ) {
+      if (mergeAdjacentPolygons(field.geometry, other.geometry)) {
+        return other;
+      }
+    }
+  }
+
+  return null;
+}

@@ -1,13 +1,15 @@
 import { useEffect } from 'react';
-import { AlertTriangle, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Combine, Trash2, X } from 'lucide-react';
 
 interface ConfirmDeleteModalProps {
   open: boolean;
   title: string;
+  subtitle?: string;
   message: string;
   warningNote?: string;
   confirmLabel?: string;
   cancelLabel?: string;
+  variant?: 'danger' | 'primary';
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -15,13 +17,18 @@ interface ConfirmDeleteModalProps {
 export function ConfirmDeleteModal({
   open,
   title,
+  subtitle,
   message,
   warningNote,
   confirmLabel = 'Evet, Sil',
   cancelLabel = 'Vazgeç',
+  variant = 'danger',
   onConfirm,
   onCancel,
 }: ConfirmDeleteModalProps) {
+  const isPrimary = variant === 'primary';
+  const effectiveSubtitle =
+    subtitle ?? (isPrimary ? 'Kayıtlarınız korunarak birleştirilir' : 'Bu işlem geri alınamaz');
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -55,8 +62,17 @@ export function ConfirmDeleteModal({
       >
         <div className="flex items-start justify-between gap-3 px-5 pt-5">
           <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-red-100 text-red-600">
-              <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+            <div
+              className={[
+                'flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl',
+                isPrimary ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-600',
+              ].join(' ')}
+            >
+              {isPrimary ? (
+                <Combine className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="h-5 w-5" aria-hidden="true" />
+              )}
             </div>
             <div>
               <h2
@@ -65,7 +81,7 @@ export function ConfirmDeleteModal({
               >
                 {title}
               </h2>
-              <p className="text-xs text-stone-500">Bu işlem geri alınamaz</p>
+              <p className="text-xs text-stone-500">{effectiveSubtitle}</p>
             </div>
           </div>
 
@@ -87,7 +103,14 @@ export function ConfirmDeleteModal({
             {message}
           </p>
           {warningNote && (
-            <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+            <p
+              className={[
+                'rounded-xl border px-3 py-2 text-xs',
+                isPrimary
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-red-200 bg-red-50 text-red-800',
+              ].join(' ')}
+            >
               {warningNote}
             </p>
           )}
@@ -104,9 +127,18 @@ export function ConfirmDeleteModal({
           <button
             type="button"
             onClick={onConfirm}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-red-700"
+            className={[
+              'inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-white shadow-xs transition',
+              isPrimary
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-red-600 hover:bg-red-700',
+            ].join(' ')}
           >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            {isPrimary ? (
+              <Combine className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
             {confirmLabel}
           </button>
         </div>

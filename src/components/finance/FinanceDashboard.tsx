@@ -9,6 +9,7 @@ import {
   Calendar,
   PieChart,
   Scale,
+  RotateCcw,
 } from 'lucide-react';
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from '../../constants/finance';
 import type {
@@ -21,8 +22,24 @@ import {
   downloadFinanceCsv,
   openPrintableFinanceReport,
 } from '../../utils/exportReports';
+import {
+  getDateRangeForPreset,
+  type DatePresetId,
+} from '../../utils/historyFilter';
 import { calculateProfitability } from '../../utils/profitCalculator';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldSingleSelect,
+} from '../common/SearchableFieldPicker';
+
+const FINANCE_DATE_PRESETS: { id: DatePresetId; label: string }[] = [
+  { id: 'all', label: 'Tüm Zamanlar' },
+  { id: 'last30', label: 'Son 30 Gün' },
+  { id: 'thisYear', label: 'Bu Yıl' },
+  { id: 'lastSeason', label: 'Geçen Sezon' },
+  { id: 'last3Years', label: 'Son 3 Yıl' },
+];
 
 interface FinanceDashboardProps {
   fields: Field[];
@@ -31,6 +48,7 @@ interface FinanceDashboardProps {
   searchQuery?: string;
   onOpenNewRecord: (type: FinancialRecordType, fieldId?: string) => void;
   onDeleteRecord: (id: string) => void;
+  onUpdateRecordSeason?: (recordId: string, seasonId?: string) => void;
 }
 
 export function FinanceDashboard({
@@ -40,7 +58,9 @@ export function FinanceDashboard({
   searchQuery = '',
   onOpenNewRecord,
   onDeleteRecord,
+  onUpdateRecordSeason,
 }: FinanceDashboardProps) {
+  const [activeDatePreset, setActiveDatePreset] = useState<DatePresetId | 'custom'>('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [fieldFilter, setFieldFilter] = useState('all');
@@ -57,6 +77,45 @@ export function FinanceDashboard({
     () => new Map(fields.map((f) => [f.id, f.customName])),
     [fields],
   );
+  const seasonMap = useMemo(
+    () => new Map(seasons.map((s) => [s.id, s])),
+    [seasons],
+  );
+  const seasonsByFieldId = useMemo(() => {
+    const map = new Map<string, CropSeason[]>();
+    for (const s of seasons) {
+      const list = map.get(s.fieldId) ?? [];
+      list.push(s);
+      map.set(s.fieldId, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => b.plantingDate.localeCompare(a.plantingDate));
+    }
+    return map;
+  }, [seasons]);
+
+  const applyDatePreset = (preset: DatePresetId) => {
+    const range = getDateRangeForPreset(preset);
+    setActiveDatePreset(preset);
+    setStartDate(range.startDate);
+    setEndDate(range.endDate);
+  };
+
+  const hasActiveFilters =
+    Boolean(startDate) ||
+    Boolean(endDate) ||
+    fieldFilter !== 'all' ||
+    typeFilter !== 'all' ||
+    categoryFilter !== 'all';
+
+  const resetAllFilters = () => {
+    setActiveDatePreset('all');
+    setStartDate('');
+    setEndDate('');
+    setFieldFilter('all');
+    setTypeFilter('all');
+    setCategoryFilter('all');
+  };
 
   const allCategories = useMemo(
     () => [...EXPENSE_CATEGORIES, ...INCOME_CATEGORIES],
@@ -65,30 +124,36 @@ export function FinanceDashboard({
 
   const filteredRecords = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
-    return records.filter((rec) => {
-      const recDate = rec.date.slice(0, 10);
-      if (startDate && recDate < startDate) return false;
-      if (endDate && recDate > endDate) return false;
-      if (fieldFilter === 'general' && rec.fieldId) return false;
-      if (
-        fieldFilter !== 'all' &&
-        fieldFilter !== 'general' &&
-        rec.fieldId !== fieldFilter
-      ) {
-        return false;
-      }
-      if (typeFilter !== 'all' && rec.recordType !== typeFilter) return false;
-      if (categoryFilter !== 'all' && rec.category !== categoryFilter) return false;
-      if (q) {
-        const fname = rec.fieldId ? fieldMap.get(rec.fieldId) ?? '' : 'Genel İşletme';
-        const hay = [rec.category, fname, rec.counterparty, rec.notes]
-          .filter(Boolean)
-          .join(' ')
-          .toLocaleLowerCase('tr-TR');
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+    return records
+      .filter((rec) => {
+        const recDate = rec.date.slice(0, 10);
+        if (startDate && recDate < startDate) return false;
+        if (endDate && recDate > endDate) return false;
+        if (fieldFilter === 'general' && rec.fieldId) return false;
+        if (
+          fieldFilter !== 'all' &&
+          fieldFilter !== 'general' &&
+          rec.fieldId !== fieldFilter
+        ) {
+          return false;
+        }
+        if (typeFilter !== 'all' && rec.recordType !== typeFilter) return false;
+        if (categoryFilter !== 'all' && rec.category !== categoryFilter) return false;
+        if (q) {
+          const fname = rec.fieldId ? fieldMap.get(rec.fieldId) ?? '' : 'Genel İşletme';
+          const hay = [rec.category, fname, rec.counterparty, rec.notes]
+            .filter(Boolean)
+            .join(' ')
+            .toLocaleLowerCase('tr-TR');
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const dateCmp = b.date.slice(0, 10).localeCompare(a.date.slice(0, 10));
+        if (dateCmp !== 0) return dateCmp;
+        return b.createdAt.localeCompare(a.createdAt);
+      });
   }, [
     records,
     startDate,
@@ -100,9 +165,21 @@ export function FinanceDashboard({
     fieldMap,
   ]);
 
+  // Dekara Net Kazanç hesabında sadece seçili tarlanın (veya tüm tarlaların) alanını kullan
+  const scopedFields = useMemo(() => {
+    if (fieldFilter === 'all') return fields;
+    if (fieldFilter === 'general') return [];
+    return fields.filter((f) => f.id === fieldFilter);
+  }, [fields, fieldFilter]);
+
+  const selectedFieldName =
+    fieldFilter !== 'all' && fieldFilter !== 'general'
+      ? fieldMap.get(fieldFilter) ?? null
+      : null;
+
   const report = useMemo(
-    () => calculateProfitability(fields, seasons, filteredRecords),
-    [fields, seasons, filteredRecords],
+    () => calculateProfitability(scopedFields, seasons, filteredRecords),
+    [scopedFields, seasons, filteredRecords],
   );
 
   const dateRangeLabel =
@@ -162,67 +239,126 @@ export function FinanceDashboard({
       </div>
 
       {/* Filtre Şeridi */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
-        <div className="flex items-center gap-1.5">
-          <Calendar className="h-3.5 w-3.5 text-stone-400" />
-          <input
-            type="date"
-            aria-label="Finans başlangıç tarihi"
-            value={startDate}
-            onChange={(e) => setStartDate(e.target.value)}
-            className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
-          />
-          <span className="text-xs text-stone-400">—</span>
-          <input
-            type="date"
-            aria-label="Finans bitiş tarihi"
-            value={endDate}
-            onChange={(e) => setEndDate(e.target.value)}
-            className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
-          />
+      <div className="space-y-3 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FINANCE_DATE_PRESETS.map((preset) => {
+              const isActive = activeDatePreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  aria-pressed={isActive}
+                  onClick={() => applyDatePreset(preset.id)}
+                  className={[
+                    'rounded-full px-3 py-1 text-xs font-semibold transition',
+                    isActive
+                      ? 'bg-emerald-800 text-white shadow-2xs'
+                      : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
+                  ].join(' ')}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-100"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Filtreleri Sıfırla
+            </button>
+          )}
         </div>
 
-        <select
-          aria-label="Finans tarla filtresi"
-          value={fieldFilter}
-          onChange={(e) => setFieldFilter(e.target.value)}
-          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
-        >
-          <option value="all">Tüm Tarlalar &amp; Genel</option>
-          <option value="general">Sadece Genel İşletme</option>
-          {actionableFields.map((f) => (
-            <option key={f.id} value={f.id}>
-              {f.customName}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            <Calendar className="h-3.5 w-3.5 text-stone-400" />
+            <input
+              type="date"
+              aria-label="Finans başlangıç tarihi"
+              value={startDate}
+              onChange={(e) => {
+                setStartDate(e.target.value);
+                setActiveDatePreset(e.target.value || endDate ? 'custom' : 'all');
+              }}
+              className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
+            />
+            <span className="text-xs text-stone-400">—</span>
+            <input
+              type="date"
+              aria-label="Finans bitiş tarihi"
+              value={endDate}
+              onChange={(e) => {
+                setEndDate(e.target.value);
+                setActiveDatePreset(startDate || e.target.value ? 'custom' : 'all');
+              }}
+              className="h-8 rounded-lg border border-stone-200 px-2 text-xs"
+            />
+          </div>
 
-        <select
-          aria-label="Gelir gider türü filtresi"
-          value={typeFilter}
-          onChange={(e) =>
-            setTypeFilter(e.target.value as 'all' | FinancialRecordType)
-          }
-          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
-        >
-          <option value="all">Gelir + Gider</option>
-          <option value="income">Sadece Gelirler</option>
-          <option value="expense">Sadece Giderler</option>
-        </select>
+          {actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+            <SearchableFieldSingleSelect
+              fields={actionableFields}
+              value={fieldFilter}
+              onChange={setFieldFilter}
+              extraOptions={[
+                { value: 'all', label: 'Tüm Tarlalar & Genel' },
+                { value: 'general', label: 'Sadece Genel İşletme' },
+              ]}
+              title="Finans Tarlası Seçin"
+              ariaLabel="Finans tarla filtresi"
+              buttonClassName="h-8 rounded-lg"
+              testId="finance-searchable-field-select"
+            />
+          ) : (
+            <select
+              aria-label="Finans tarla filtresi"
+              value={fieldFilter}
+              onChange={(e) => setFieldFilter(e.target.value)}
+              className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+            >
+              <option value="all">Tüm Tarlalar &amp; Genel</option>
+              <option value="general">Sadece Genel İşletme</option>
+              {actionableFields.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.customName}
+                </option>
+              ))}
+            </select>
+          )}
 
-        <select
-          aria-label="Kategori filtresi"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
-        >
-          <option value="all">Tüm Kategoriler</option>
-          {allCategories.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
+          <select
+            aria-label="Gelir gider türü filtresi"
+            value={typeFilter}
+            onChange={(e) =>
+              setTypeFilter(e.target.value as 'all' | FinancialRecordType)
+            }
+            className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">Gelir + Gider</option>
+            <option value="income">Sadece Gelirler</option>
+            <option value="expense">Sadece Giderler</option>
+          </select>
+
+          <select
+            aria-label="Kategori filtresi"
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value)}
+            className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">Tüm Kategoriler</option>
+            {allCategories.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* 4 Özet KPI Kartı */}
@@ -283,11 +419,24 @@ export function FinanceDashboard({
             data-testid="finance-kpi-per-dekar"
             className="mt-1 text-xl font-extrabold text-amber-950 sm:text-2xl"
           >
-            {report.avgNetProfitPerDekarTry.toLocaleString('tr-TR')}{' '}
-            <span className="text-xs font-semibold">TL/da</span>
+            {fieldFilter === 'general' ? (
+              '—'
+            ) : (
+              <>
+                {report.avgNetProfitPerDekarTry.toLocaleString('tr-TR')}{' '}
+                <span className="text-xs font-semibold">TL/da</span>
+              </>
+            )}
           </p>
-          <p className="mt-0.5 text-[11px] text-amber-900/75">
-            {report.totalTrackedDekar.toLocaleString('tr-TR')} dekar toplam
+          <p
+            data-testid="finance-kpi-dekar-scope"
+            className="mt-0.5 text-[11px] text-amber-900/75"
+          >
+            {fieldFilter === 'general'
+              ? 'Genel işletme (alan bağımsız)'
+              : selectedFieldName
+                ? `${report.totalTrackedDekar.toLocaleString('tr-TR')} dekar (${selectedFieldName})`
+                : `${report.totalTrackedDekar.toLocaleString('tr-TR')} dekar toplam`}
           </p>
         </div>
       </div>
@@ -425,6 +574,10 @@ export function FinanceDashboard({
               const fieldLabel = rec.fieldId
                 ? fieldMap.get(rec.fieldId) ?? 'Silinmiş Tarla'
                 : 'Genel İşletme';
+              const fieldSeasons = rec.fieldId
+                ? seasonsByFieldId.get(rec.fieldId) ?? []
+                : [];
+              const linkedSeason = rec.seasonId ? seasonMap.get(rec.seasonId) : undefined;
 
               return (
                 <div
@@ -450,6 +603,30 @@ export function FinanceDashboard({
                       <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
                         {fieldLabel}
                       </span>
+                      {fieldSeasons.length > 0 && onUpdateRecordSeason ? (
+                        <select
+                          aria-label={`${rec.category} kaydı sezonu`}
+                          value={rec.seasonId ?? ''}
+                          onChange={(e) =>
+                            onUpdateRecordSeason(rec.id, e.target.value || undefined)
+                          }
+                          className="h-6 rounded-md border border-emerald-200 bg-emerald-50/70 px-1.5 text-[10px] font-semibold text-emerald-900 focus:border-emerald-600 focus:outline-none"
+                        >
+                          <option value="">Sezon Seçilmedi</option>
+                          {fieldSeasons.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.seasonLabel.replace(' Sezonu', '')} • {s.cropName}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        linkedSeason && (
+                          <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                            {linkedSeason.seasonLabel.replace(' Sezonu', '')} •{' '}
+                            {linkedSeason.cropName}
+                          </span>
+                        )
+                      )}
                       <span className="text-xs text-stone-500">
                         {new Date(rec.date).toLocaleDateString('tr-TR')}
                       </span>

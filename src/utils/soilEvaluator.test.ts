@@ -1,14 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import type { SoilAnalysis } from '../types';
 import {
+  buildDetailedSoilComparison,
   compareSoilAnalyses,
   evaluateLime,
+  evaluateMicroElement,
   evaluateOrganicMatter,
   evaluatePh,
   evaluatePhosphorus,
   evaluatePotassium,
   evaluateSalinity,
   evaluateSoilAnalysis,
+  evaluateTotalNitrogen,
 } from './soilEvaluator';
 
 describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme Testleri', () => {
@@ -92,5 +95,94 @@ describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme
     expect(byKey.get('potassium')).toMatchObject({ delta: 0, trend: 'unchanged' });
     expect(byKey.get('limePercent')).toMatchObject({ delta: -4, trend: 'improved' });
     expect(byKey.get('salinityEc')).toMatchObject({ delta: 1.5, trend: 'worsened' });
+  });
+
+  it('Lindsay & Norvell (1978) DTPA mikro element kritik sınırlarını doğru değerlendirir', () => {
+    expect(evaluateMicroElement('Zn', 0.35)).toMatchObject({
+      level: 'critical',
+      statusLabel: 'Eksik',
+      criticalThresholdPpm: 0.8,
+    });
+    expect(evaluateMicroElement('Zn', 0.65)).toMatchObject({
+      level: 'warning',
+      statusLabel: 'Sınırda / Düşük',
+    });
+    expect(evaluateMicroElement('Zn', 1.2)).toMatchObject({
+      level: 'ideal',
+      statusLabel: 'Yeterli',
+    });
+
+    expect(evaluateMicroElement('Fe', 2.0).level).toBe('critical');
+    expect(evaluateMicroElement('Fe', 3.8).level).toBe('warning');
+    expect(evaluateMicroElement('Fe', 5.2).level).toBe('ideal');
+
+    expect(evaluateMicroElement('Mn', 0.4).level).toBe('critical');
+    expect(evaluateMicroElement('Mn', 0.8).level).toBe('warning');
+    expect(evaluateMicroElement('Mn', 2.5).level).toBe('ideal');
+
+    expect(evaluateMicroElement('Cu', 0.15).level).toBe('critical');
+    expect(evaluateMicroElement('Cu', 0.4).level).toBe('ideal');
+  });
+
+  it('Toplam Azot (%) sınıflandırmasını ve ayrıntılı karşılaştırma raporunu (derinlik + mikro element) doğru üretir', () => {
+    expect(evaluateTotalNitrogen(0.03)).toMatchObject({ level: 'critical', statusLabel: 'Çok Az' });
+    expect(evaluateTotalNitrogen(0.07)).toMatchObject({ level: 'warning', statusLabel: 'Az' });
+    expect(evaluateTotalNitrogen(0.14)).toMatchObject({ level: 'ideal', statusLabel: 'Orta' });
+    expect(evaluateTotalNitrogen(0.25)).toMatchObject({ level: 'ideal', statusLabel: 'İyi' });
+
+    const older: SoilAnalysis = {
+      id: 's-1',
+      fieldId: 'f-1',
+      analysisDate: '2023-04-01',
+      sampleDepthCm: '0-30 cm (Tarla Bitkileri)',
+      texture: 'Killi-Tınlı',
+      ph: 7.9,
+      organicMatterPercent: 1.2,
+      nitrogenPercent: 0.06,
+      microElements: { Zn: 0.4, Fe: 5.0 },
+      createdAt: '2023-04-01T00:00:00Z',
+      updatedAt: '2023-04-01T00:00:00Z',
+    };
+
+    const newer: SoilAnalysis = {
+      id: 's-2',
+      fieldId: 'f-1',
+      analysisDate: '2026-04-01',
+      sampleDepthCm: '30-60 cm (Meyve / Derin Kök)',
+      texture: 'Killi',
+      ph: 7.3,
+      organicMatterPercent: 1.8,
+      nitrogenPercent: 0.11,
+      microElements: { Zn: 0.95, Fe: 3.2 },
+      createdAt: '2026-04-01T00:00:00Z',
+      updatedAt: '2026-04-01T00:00:00Z',
+    };
+
+    const report = buildDetailedSoilComparison(older, newer);
+    expect(report.depthComparison.mismatch).toBe(true);
+    expect(report.textureComparison.changed).toBe(true);
+    expect(report.daysBetween).toBeGreaterThan(1000);
+
+    const extraByKey = new Map(report.extraRows.map((r) => [r.key, r]));
+    expect(extraByKey.get('nitrogenPercent')).toMatchObject({
+      trend: 'improved',
+      olderStatus: { statusLabel: 'Az' },
+      newerStatus: { statusLabel: 'Orta' },
+    });
+    expect(extraByKey.get('micro_Zn')).toMatchObject({
+      trend: 'improved',
+      olderStatus: { statusLabel: 'Eksik' },
+      newerStatus: { statusLabel: 'Yeterli' },
+    });
+    expect(extraByKey.get('micro_Fe')).toMatchObject({
+      trend: 'worsened',
+      olderStatus: { statusLabel: 'Yeterli' },
+      newerStatus: { statusLabel: 'Sınırda / Düşük' },
+    });
+
+    // pH (+), OM (+), N (+), Zn (+) = 4 improved; Fe (-) = 1 worsened
+    expect(report.summary.improvedCount).toBe(4);
+    expect(report.summary.worsenedCount).toBe(1);
+    expect(report.summary.comparedMetricCount).toBe(5);
   });
 });

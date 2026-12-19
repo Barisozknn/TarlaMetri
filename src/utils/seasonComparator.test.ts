@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { CropSeason, Field, FieldActivity, FinancialRecord } from '../types';
-import { compareTwoSeasons } from './seasonComparator';
+import { compareTwoSeasons, getEffectiveSeasonEndDate } from './seasonComparator';
 
 const field: Field = {
   id: 'f-1',
@@ -151,5 +151,61 @@ describe('seasonComparator — Sezonlar Arası Verim, Saf NPK, Maliyet ve Net K�
     expect(result.deltas.nitrogenPerDekar).toEqual({ delta: 2.3, deltaPercent: 25 });
     expect(result.deltas.totalCost).toEqual({ delta: -15000, deltaPercent: -50 });
     expect(result.deltas.netProfit).toEqual({ delta: 55000, deltaPercent: 110 });
+  });
+
+  it('hasat tarihi olmayan eski sezona sonraki sezonun destek gelirini asla eklemez ve bitiş tarihini sınırlar', () => {
+    const unharvested2025: CropSeason = {
+      id: 's-2025-open',
+      fieldId: 'f-1',
+      seasonLabel: '2025-2026 Sezonu',
+      cropName: 'Ayçiçeği',
+      plantingDate: '2026-04-01',
+      status: 'harvested',
+      createdAt: '2026-04-01T00:00:00Z',
+      updatedAt: '2026-10-15T00:00:00Z',
+    };
+    const harvested2026: CropSeason = {
+      id: 's-2026-done',
+      fieldId: 'f-1',
+      seasonLabel: '2026-2027 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2026-10-15',
+      harvestDate: '2026-12-10',
+      totalYieldKg: 10000,
+      yieldPerDekarKg: 500,
+      totalRevenueTry: 180000,
+      status: 'harvested',
+      createdAt: '2026-10-15T00:00:00Z',
+      updatedAt: '2026-12-10T00:00:00Z',
+    };
+
+    // Hasat tarihi olmayan eski sezonun etkin bitiş tarihi yeni sezon ekiminden 1 gün önce olmalı
+    expect(
+      getEffectiveSeasonEndDate(unharvested2025, [unharvested2025, harvested2026]),
+    ).toBe('2026-10-14');
+
+    // 19.12.2026 tarihli seasonId'siz 25.000 TL destek geliri SADECE 2026-2027'ye yazılmalı
+    const supportIncome: FinancialRecord = {
+      id: 'fin-support',
+      fieldId: 'f-1',
+      recordType: 'income',
+      category: 'Destek / Hibeler',
+      date: '2026-12-19',
+      amountTry: 25000,
+      createdAt: '2026-12-19T00:00:00Z',
+      updatedAt: '2026-12-19T00:00:00Z',
+    };
+
+    const res = compareTwoSeasons(
+      field,
+      unharvested2025,
+      harvested2026,
+      [],
+      [supportIncome],
+      [unharvested2025, harvested2026],
+    );
+
+    expect(res.seasonA.totalRevenueTry).toBe(0);
+    expect(res.seasonB.totalRevenueTry).toBe(25000);
   });
 });

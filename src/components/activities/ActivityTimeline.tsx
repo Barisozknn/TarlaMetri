@@ -356,6 +356,23 @@ export function ActivityTimeline({
                     <span className="inline-flex items-center gap-1 text-xs text-stone-500">
                       <Calendar className="h-3.5 w-3.5" />
                       {new Date(entry.date).toLocaleDateString('tr-TR')}
+                      {(() => {
+                        const created =
+                          entry.rawActivity?.createdAt ??
+                          entry.rawSoilAnalysis?.createdAt;
+                        if (!created) return null;
+                        const dt = new Date(created);
+                        if (Number.isNaN(dt.getTime())) return null;
+                        return (
+                          <span className="text-[11px] text-stone-400">
+                            •{' '}
+                            {dt.toLocaleTimeString('tr-TR', {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        );
+                      })()}
                     </span>
                     {entry.cost !== undefined && entry.cost > 0 && (
                       <span className="rounded-lg bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">

@@ -12,12 +12,17 @@ import {
   INCOME_CATEGORIES,
 } from '../../constants/finance';
 import type { SaveFinancialRecordInput } from '../../db/database';
-import type { Field, FinancialRecordType } from '../../types';
+import type { CropSeason, Field, FinancialRecordType } from '../../types';
 import { distributeSharedFinancialAmount } from '../../utils/profitCalculator';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldMultiSelect,
+} from '../common/SearchableFieldPicker';
 
 interface FinanceFormModalProps {
   open: boolean;
   fields: Field[];
+  seasons?: CropSeason[];
   defaultType?: FinancialRecordType;
   defaultFieldId?: string | null;
   onClose: () => void;
@@ -35,6 +40,7 @@ function getTodayIso(): string {
 export function FinanceFormModal({
   open,
   fields,
+  seasons = [],
   defaultType = 'expense',
   defaultFieldId = null,
   onClose,
@@ -50,6 +56,7 @@ export function FinanceFormModal({
     defaultType === 'income' ? INCOME_CATEGORIES[0] : EXPENSE_CATEGORIES[0],
   );
   const [selectedFieldIds, setSelectedFieldIds] = useState<string[]>([]);
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [date, setDate] = useState(getTodayIso());
   const [quantity, setQuantity] = useState('');
   const [unit, setUnit] = useState('kg');
@@ -97,6 +104,28 @@ export function FinanceFormModal({
     () => actionableFields.filter((f) => selectedFieldIds.includes(f.id)),
     [actionableFields, selectedFieldIds],
   );
+
+  const singleFieldSeasons = useMemo(() => {
+    if (selectedFieldIds.length !== 1) return [];
+    const fid = selectedFieldIds[0];
+    return seasons
+      .filter((s) => s.fieldId === fid)
+      .sort((a, b) => b.plantingDate.localeCompare(a.plantingDate));
+  }, [selectedFieldIds, seasons]);
+
+  // Tek tarla seçildiğinde aktif veya en güncel sezonu otomatik ön-seç
+  useEffect(() => {
+    if (!open) return;
+    if (singleFieldSeasons.length === 0) {
+      setSelectedSeasonId('');
+      return;
+    }
+    setSelectedSeasonId((prev) => {
+      if (prev && singleFieldSeasons.some((s) => s.id === prev)) return prev;
+      const active = singleFieldSeasons.find((s) => s.status === 'active');
+      return active?.id ?? singleFieldSeasons[0].id;
+    });
+  }, [open, singleFieldSeasons]);
 
   const parsedAmount = Number(amountTry.replace(',', '.'));
   const sharePreview = useMemo(() => {
@@ -153,6 +182,10 @@ export function FinanceFormModal({
     try {
       await onSave({
         fieldIds: selectedFieldIds,
+        seasonId:
+          selectedFieldIds.length === 1 && singleFieldSeasons.length > 0
+            ? selectedSeasonId || null
+            : undefined,
         recordType,
         category,
         date,
@@ -366,7 +399,8 @@ export function FinanceFormModal({
                     (Boş bırakılırsa Genel İşletme; 2+ tarlada dekar oranında bölünür)
                   </span>
                 </p>
-                {actionableFields.length > 1 && (
+                {actionableFields.length > 1 &&
+                  actionableFields.length <= COMPACT_FIELD_PICKER_THRESHOLD && (
                   <button
                     type="button"
                     onClick={() =>
@@ -385,43 +419,81 @@ export function FinanceFormModal({
                 )}
               </div>
 
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFieldIds([])}
-                  className={[
-                    'rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
-                    selectedFieldIds.length === 0
-                      ? 'border-amber-400 bg-amber-100 text-amber-950'
-                      : 'border-stone-200 bg-stone-50 text-stone-600',
-                  ].join(' ')}
-                >
-                  Genel İşletme
-                </button>
-                {actionableFields.map((field) => {
-                  const active = selectedFieldIds.includes(field.id);
-                  return (
-                    <button
-                      key={field.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleField(field.id)}
-                      className={[
-                        'inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
-                        active
-                          ? 'border-emerald-700 bg-emerald-700 text-white'
-                          : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-400',
-                      ].join(' ')}
-                    >
-                      {active && <Check className="h-3.5 w-3.5" />}
-                      <span>{field.customName}</span>
-                      <span className={active ? 'text-amber-300' : 'text-stone-400'}>
-                        ({field.calculatedAreaDekar.toLocaleString('tr-TR')} da)
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+              {actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+                <div className="mt-2.5">
+                  <SearchableFieldMultiSelect
+                    fields={actionableFields}
+                    selectedIds={selectedFieldIds}
+                    onChange={setSelectedFieldIds}
+                    title="Gelir / Gider Uygulanacak Tarlalar"
+                    emptyLabel="Genel İşletme (Tarla Seçilmedi)"
+                    emptyOptionLabel="Genel İşletme"
+                    allowEmpty={true}
+                    ariaLabel="Finans kaydı tarlalarını seç"
+                    testId="finance-form-searchable-fields"
+                  />
+                </div>
+              ) : (
+                <div className="mt-2.5 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedFieldIds([])}
+                    className={[
+                      'rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+                      selectedFieldIds.length === 0
+                        ? 'border-amber-400 bg-amber-100 text-amber-950'
+                        : 'border-stone-200 bg-stone-50 text-stone-600',
+                    ].join(' ')}
+                  >
+                    Genel İşletme
+                  </button>
+                  {actionableFields.map((field) => {
+                    const active = selectedFieldIds.includes(field.id);
+                    return (
+                      <button
+                        key={field.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => toggleField(field.id)}
+                        className={[
+                          'inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-semibold transition',
+                          active
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-stone-200 bg-white text-stone-700 hover:border-emerald-400',
+                        ].join(' ')}
+                      >
+                        {active && <Check className="h-3.5 w-3.5" />}
+                        <span>{field.customName}</span>
+                        <span className={active ? 'text-amber-300' : 'text-stone-400'}>
+                          ({field.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {singleFieldSeasons.length > 0 && (
+                <div className="mt-3 border-t border-stone-200/80 pt-3">
+                  <label className="block text-[11px] font-semibold text-stone-700">
+                    Ait Olduğu Sezon
+                  </label>
+                  <select
+                    aria-label="Ait olduğu sezon"
+                    value={selectedSeasonId}
+                    onChange={(e) => setSelectedSeasonId(e.target.value)}
+                    className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
+                  >
+                    {singleFieldSeasons.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.seasonLabel} — {s.cropName}
+                        {s.status === 'active' ? ' (Aktif)' : ' (Hasat Edildi)'}
+                      </option>
+                    ))}
+                    <option value="">Sezon Bağımsız</option>
+                  </select>
+                </div>
+              )}
 
               {sharePreview.length > 0 && (
                 <div

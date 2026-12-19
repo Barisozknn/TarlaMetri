@@ -8,6 +8,10 @@ import {
   type HistoryFilterCriteria,
   type TimelineEntryType,
 } from '../../utils/historyFilter';
+import {
+  COMPACT_FIELD_PICKER_THRESHOLD,
+  SearchableFieldMultiSelect,
+} from '../common/SearchableFieldPicker';
 
 interface FilterBarProps {
   fields: Field[];
@@ -228,45 +232,63 @@ export function FilterBar({
             })}
           </div>
 
-          {/* Tarla Çoklu Seçimi */}
-          {actionableFields.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] font-semibold text-stone-500">
-                Tarlalar:
-              </span>
-              <button
-                type="button"
-                onClick={() => onChange({ ...value, fieldIds: [] })}
-                className={[
-                  'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
-                  value.fieldIds.length === 0
-                    ? 'border-amber-400 bg-amber-100 text-amber-950'
-                    : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
-                ].join(' ')}
-              >
-                Tüm Tarlalar
-              </button>
-              {actionableFields.map((field) => {
-                const selected = value.fieldIds.includes(field.id);
-                return (
-                  <button
-                    key={field.id}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleField(field.id)}
-                    className={[
-                      'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
-                      selected
-                        ? 'border-amber-400 bg-amber-100 text-amber-950'
-                        : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
-                    ].join(' ')}
-                  >
-                    {field.customName}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {/* Tarla Çoklu Seçimi (<=10 hızlı butonlar, >10 aramalı kompakt seçici) */}
+          {actionableFields.length > 0 &&
+            (actionableFields.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+              <div className="space-y-1">
+                <span className="block text-[11px] font-semibold text-stone-500">
+                  Tarlalar:
+                </span>
+                <SearchableFieldMultiSelect
+                  fields={actionableFields}
+                  selectedIds={value.fieldIds}
+                  onChange={(nextIds) => onChange({ ...value, fieldIds: nextIds })}
+                  title="Filtrelenecek Tarlaları Seçin"
+                  emptyLabel={`Tüm Tarlalar (${actionableFields.length})`}
+                  emptyOptionLabel="Tüm Tarlalar"
+                  allowEmpty={true}
+                  ariaLabel="Filtrelenecek tarlaları seç"
+                  testId="filterbar-searchable-fields"
+                />
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-semibold text-stone-500">
+                  Tarlalar:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...value, fieldIds: [] })}
+                  className={[
+                    'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                    value.fieldIds.length === 0
+                      ? 'border-amber-400 bg-amber-100 text-amber-950'
+                      : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
+                  ].join(' ')}
+                >
+                  Tüm Tarlalar
+                </button>
+                {actionableFields.map((field) => {
+                  const selected = value.fieldIds.includes(field.id);
+                  return (
+                    <button
+                      key={field.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => toggleField(field.id)}
+                      className={[
+                        'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                        selected
+                          ? 'border-amber-400 bg-amber-100 text-amber-950'
+                          : 'border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
+                      ].join(' ')}
+                    >
+                      {field.customName}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
         </div>
       )}
     </section>

@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import type { Field } from '../types';
+import type { PolygonGeometry } from '../types/geojson';
 import {
   TarlaMetriDatabase,
   addFields,
   deleteCropSeason,
   deleteFieldCascade,
+  mergeSplitFieldsRecord,
   migrateLegacyLocalStorageFields,
   recordFieldActivities,
   recordHarvestActivity,
+  saveSoilAnalysis,
+  splitFieldRecord,
   startNewCropSeason,
   updateFieldActivity,
   updateFieldRecord,
@@ -386,5 +390,157 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     const rentExpense = finRecords.find((r) => r.category === 'Kira (İcar)');
     expect(rentExpense?.amountTry).toBe(30000);
     expect(rentExpense?.counterparty).toBe('Hasan Ağa');
+  });
+
+  it('ekim kaydında ekim giderini (Ekim / Tohum), taban gübresini (Gübre) kaydeder ve geçmiş sezon girilince güncel ürünü değiştirmez', async () => {
+    const field = makeField('ekim-1', 'Kışla Tarlası');
+    field.calculatedAreaDekar = 25;
+    await addFields([field], testDb);
+
+    // 1) Güncel 2026-2027 Buğday ekimi + ekim gideri + taban gübresi
+    const newSeason = await startNewCropSeason(
+      {
+        fieldId: 'ekim-1',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-20',
+        seedAmountKgPerDekar: 22,
+        plantingCost: 14000,
+        baseFertilizer: {
+          fertilizerType: 'DAP (18-46-0)',
+          amount: 20,
+          amountMode: 'perDekar',
+          unit: 'kg',
+          cost: 18500,
+        },
+      },
+      testDb,
+    );
+    expect(newSeason.status).toBe('active');
+
+    const acts = await testDb.field_activities
+      .where('fieldId')
+      .equals('ekim-1')
+      .toArray();
+    expect(acts).toHaveLength(2);
+    expect(acts.find((a) => a.activityType === 'planting')?.cost).toBe(14000);
+    const fertAct = acts.find((a) => a.activityType === 'fertilizer');
+    expect(fertAct?.fertilizerDetails?.fertilizerType).toBe('DAP (18-46-0)');
+    expect(fertAct?.fertilizerDetails?.totalAmount).toBe(500);
+    expect(fertAct?.fertilizerDetails?.applicationStage).toBe('Taban Gübresi');
+
+    const fins = await testDb.financial_records
+      .where('fieldId')
+      .equals('ekim-1')
+      .toArray();
+    expect(fins.find((f) => f.category === 'Ekim / Tohum')?.amountTry).toBe(14000);
+    expect(fins.find((f) => f.category === 'Gübre')?.amountTry).toBe(18500);
+
+    // 2) Sonradan geçmiş 2025-2026 Ayçiçeği ekimi girilirse güncel ürün Buğday kalmalı!
+    const pastSeason = await startNewCropSeason(
+      {
+        fieldId: 'ekim-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Ayçiçeği',
+        plantingDate: '2025-04-15',
+      },
+      testDb,
+    );
+    expect(pastSeason.status).toBe('harvested');
+
+    const updatedField = await testDb.fields.get('ekim-1');
+    expect(updatedField?.currentCrop).toBe('Buğday');
+
+    const stillActive = await testDb.crop_seasons.get(newSeason.id);
+    expect(stillActive?.status).toBe('active');
+  });
+
+  it('tarla bölme işlemi atomiktir (çift çağrıda 4 değil tam 2 parça üretir) ve tekrar birleştirme tüm kayıtları korur', async () => {
+    const field = makeField('split-orig-1', 'Tosba Çayırı (189/1)');
+    await addFields([field], testDb);
+
+    const partA: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.501, 37.87],
+          [32.501, 37.872],
+          [32.5, 37.872],
+          [32.5, 37.87],
+        ],
+      ],
+    };
+    const partB: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.501, 37.87],
+          [32.502, 37.87],
+          [32.502, 37.872],
+          [32.501, 37.872],
+          [32.501, 37.87],
+        ],
+      ],
+    };
+
+    // Aynı anda iki kez çağrılsa bile (StrictMode / çift tıklama simülasyonu) toplamda 2 parça oluşmalı
+    const [firstCall, secondCall] = await Promise.all([
+      splitFieldRecord('split-orig-1', partA, partB, testDb),
+      splitFieldRecord('split-orig-1', partA, partB, testDb),
+    ]);
+
+    const successfulSplit = firstCall ?? secondCall;
+    expect(successfulSplit).not.toBeNull();
+    expect(firstCall === null || secondCall === null).toBe(true);
+
+    const allAfterSplit = await testDb.fields.toArray();
+    expect(allAfterSplit).toHaveLength(2);
+    const [fieldA, fieldB] = successfulSplit!;
+    expect(fieldA.customName).toBe('Tosba Çayırı (189/1) (A)');
+    expect(fieldB.customName).toBe('Tosba Çayırı (189/1) (B)');
+    expect(fieldA.splitMeta?.splitGroupId).toBe(fieldB.splitMeta?.splitGroupId);
+
+    // Parça A'ya sezon + işlem, Parça B'ye toprak analizi ekleyelim
+    await startNewCropSeason(
+      {
+        fieldId: fieldA.id,
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-15',
+      },
+      testDb,
+    );
+    await saveSoilAnalysis(
+      {
+        fieldId: fieldB.id,
+        analysisDate: '2026-03-10',
+        ph: 7.4,
+      },
+      testDb,
+    );
+
+    // Tekrar birleştir
+    const merged = await mergeSplitFieldsRecord(fieldA.id, fieldB.id, testDb);
+    expect(merged).not.toBeNull();
+    expect(merged!.customName).toBe('Tosba Çayırı (189/1)');
+    expect(merged!.splitMeta).toBeUndefined();
+    expect(merged!.currentCrop).toBe('Buğday');
+
+    const allAfterMerge = await testDb.fields.toArray();
+    expect(allAfterMerge).toHaveLength(1);
+    expect(allAfterMerge[0].id).toBe(merged!.id);
+
+    // Her iki parçadaki kayıtlar birleştirilen tarlaya aktarılmış olmalı
+    const migratedSeasons = await testDb.crop_seasons
+      .where('fieldId')
+      .equals(merged!.id)
+      .toArray();
+    const migratedSoils = await testDb.soil_analyses
+      .where('fieldId')
+      .equals(merged!.id)
+      .toArray();
+    expect(migratedSeasons).toHaveLength(1);
+    expect(migratedSoils).toHaveLength(1);
   });
 });

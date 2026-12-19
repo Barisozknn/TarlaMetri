@@ -146,6 +146,7 @@ export function firestoreDocToField(
     calculatedAreaDekar: Number(raw.calculatedAreaDekar ?? 0),
     geometry,
     center: raw.center as [number, number],
+    splitMeta: (raw.splitMeta as Field['splitMeta'] | undefined) ?? undefined,
     notes: typeof raw.notes === 'string' ? raw.notes : undefined,
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
     updatedAt: String(raw.updatedAt ?? new Date().toISOString()),

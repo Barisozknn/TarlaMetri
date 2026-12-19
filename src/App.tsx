@@ -28,14 +28,17 @@ import {
   deleteFieldCascade,
   deleteFinancialRecord,
   deleteSoilAnalysis,
+  mergeSplitFieldsRecord,
   migrateLegacyLocalStorageFields,
   recordFieldActivities,
   recordFinancialEntries,
   recordHarvestActivity,
   saveSoilAnalysis,
+  splitFieldRecord,
   startNewCropSeason,
   updateFieldActivity,
   updateFieldRecord,
+  updateFinancialRecordSeason,
   type RecordActivityInput,
   type RecordHarvestInput,
   type SaveFinancialRecordInput,
@@ -53,9 +56,14 @@ import {
   syncWithFirebase,
   type SyncState,
 } from './services/syncService';
-import type { Field, FieldActivity, FinancialRecordType, TabId } from './types';
+import type {
+  Field,
+  FieldActivity,
+  FinancialRecordType,
+  SoilAnalysis,
+  TabId,
+} from './types';
 import type { PolygonGeometry } from './types/geojson';
-import { calculateAreaDekar, calculateCenter } from './utils/geoCalculations';
 import type { ParsedParcel } from './utils/tkgmParser';
 
 const FIRST_LAUNCH_AUTH_SEEN_KEY = 'tarlametri_first_launch_auth_seen_v1';
@@ -76,13 +84,6 @@ function markFirstLaunchAuthSeen(): void {
   } catch {
     // Depolama erişilemezse sessizce geç
   }
-}
-
-function createSplitId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID();
-  }
-  return `field-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
 export function App() {
@@ -110,6 +111,8 @@ export function App() {
   const [photoJournalFieldId, setPhotoJournalFieldId] = useState<string | null>(null);
   const [soilFormOpen, setSoilFormOpen] = useState(false);
   const [soilDefaultFieldId, setSoilDefaultFieldId] = useState<string | null>(null);
+  const [editingSoilAnalysis, setEditingSoilAnalysis] =
+    useState<SoilAnalysis | null>(null);
   const [financeModalOpen, setFinanceModalOpen] = useState(false);
   const [financeDefaultType, setFinanceDefaultType] =
     useState<FinancialRecordType>('expense');
@@ -296,31 +299,21 @@ export function App() {
       partA: PolygonGeometry,
       partB: PolygonGeometry,
     ) => {
-      const now = new Date().toISOString();
-      const fieldA: Field = {
-        ...originalField,
-        id: createSplitId(),
-        customName: `${originalField.customName} (A)`,
-        geometry: partA,
-        calculatedAreaDekar: calculateAreaDekar(partA),
-        center: calculateCenter(partA),
-        createdAt: now,
-        updatedAt: now,
-      };
-      const fieldB: Field = {
-        ...originalField,
-        id: createSplitId(),
-        customName: `${originalField.customName} (B)`,
-        geometry: partB,
-        calculatedAreaDekar: calculateAreaDekar(partB),
-        center: calculateCenter(partB),
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      await addFields([fieldA, fieldB]);
-      await deleteFieldCascade(originalField.id);
+      const splitResult = await splitFieldRecord(originalField.id, partA, partB);
+      if (!splitResult) return;
+      const [fieldA] = splitResult;
       setSelectedFieldId(fieldA.id);
+      setFocusNonce((n) => n + 1);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleMergeFields = useCallback(
+    async (fieldA: Field, fieldB: Field) => {
+      const merged = await mergeSplitFieldsRecord(fieldA.id, fieldB.id);
+      if (!merged) return;
+      setSelectedFieldId(merged.id);
       setFocusNonce((n) => n + 1);
       scheduleAutoSync();
     },
@@ -435,7 +428,14 @@ export function App() {
   );
 
   const handleOpenSoilForm = useCallback((fieldId?: string) => {
+    setEditingSoilAnalysis(null);
     setSoilDefaultFieldId(fieldId ?? null);
+    setSoilFormOpen(true);
+  }, []);
+
+  const handleEditSoilAnalysis = useCallback((analysis: SoilAnalysis) => {
+    setEditingSoilAnalysis(analysis);
+    setSoilDefaultFieldId(analysis.fieldId);
     setSoilFormOpen(true);
   }, []);
 
@@ -475,6 +475,14 @@ export function App() {
   const handleDeleteFinance = useCallback(
     async (id: string) => {
       await deleteFinancialRecord(id);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleUpdateFinanceSeason = useCallback(
+    async (recordId: string, seasonId?: string) => {
+      await updateFinancialRecordSeason(recordId, seasonId);
       scheduleAutoSync();
     },
     [scheduleAutoSync],
@@ -535,6 +543,7 @@ export function App() {
             onUpdateField={(u) => void handleUpdateField(u)}
             onDeleteField={(id) => void handleDeleteField(id)}
             onSplitField={(orig, a, b) => void handleSplitField(orig, a, b)}
+            onMergeFields={(a, b) => void handleMergeFields(a, b)}
             onFinishManualDraw={handleFinishManualDraw}
             onStartNewSeason={handleOpenSeasonModal}
             onOpenImport={handleOpenImport}
@@ -551,6 +560,7 @@ export function App() {
             onViewOnMap={handleViewOnMap}
             onAddActivity={handleQuickActionForField}
             onStartNewSeason={handleOpenSeasonModal}
+            onMergeFields={(a, b) => void handleMergeFields(a, b)}
             onDeleteField={(id) => void handleDeleteField(id)}
           />
         ) : activeTab === 'activities' ? (
@@ -570,7 +580,10 @@ export function App() {
           <SoilAnalysisView
             fields={fields}
             analyses={soilAnalyses}
+            seasons={seasons}
+            activities={activities}
             onOpenAddForm={handleOpenSoilForm}
+            onEditAnalysis={handleEditSoilAnalysis}
             onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
           />
         ) : activeTab === 'weather' ? (
@@ -586,6 +599,9 @@ export function App() {
             records={financialRecords}
             onOpenNewRecord={handleOpenFinanceModal}
             onDeleteRecord={(id) => void handleDeleteFinance(id)}
+            onUpdateRecordSeason={(id, seasonId) =>
+              void handleUpdateFinanceSeason(id, seasonId)
+            }
           />
         ) : activeTab === 'reports' ? (
           <ReportsDashboard
@@ -670,13 +686,18 @@ export function App() {
         open={soilFormOpen}
         fields={fields}
         defaultFieldId={soilDefaultFieldId}
-        onClose={() => setSoilFormOpen(false)}
+        initialAnalysis={editingSoilAnalysis}
+        onClose={() => {
+          setSoilFormOpen(false);
+          setEditingSoilAnalysis(null);
+        }}
         onSave={handleSaveSoilAnalysis}
       />
 
       <FinanceFormModal
         open={financeModalOpen}
         fields={fields}
+        seasons={seasons}
         defaultType={financeDefaultType}
         defaultFieldId={financeDefaultFieldId}
         onClose={() => setFinanceModalOpen(false)}

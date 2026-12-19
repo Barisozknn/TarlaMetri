@@ -124,4 +124,70 @@ describe('CropSeasonModal — Ekim Dönemi Başlatma ve Özel Ürün Ekleme', ()
     expect(adviceCard).toHaveAttribute('data-level', 'danger');
     expect(adviceCard).toHaveTextContent(/Üst üste Ayçiçeği/i);
   });
+
+  it('ekim gideri ve ekimle birlikte taban gübresi bilgisini aynı anda gönderir, geçmiş tarih uyarısını gösterir', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <CropSeasonModal
+        open={true}
+        field={sampleField}
+        seasons={[
+          {
+            id: 's-future',
+            fieldId: 'field-10',
+            seasonLabel: '2026-2027 Sezonu',
+            cropName: 'Buğday',
+            plantingDate: '2026-10-20',
+            status: 'active',
+            createdAt: '2026-10-20T00:00:00Z',
+            updatedAt: '2026-10-20T00:00:00Z',
+          },
+        ]}
+        onClose={vi.fn()}
+        onSubmit={onSubmit}
+      />,
+    );
+
+    // Geçmiş bir tarih seçildiğinde geçmiş sezon bilgi bandı görünmeli
+    fireEvent.change(screen.getByLabelText('Ekim Tarihi'), {
+      target: { value: '2025-04-10' },
+    });
+    expect(screen.getByTestId('past-season-info-banner')).toHaveTextContent(
+      /geçmiş sezon/i,
+    );
+
+    // Ekim gideri gir
+    fireEvent.change(screen.getByLabelText('Ekim maliyeti TL'), {
+      target: { value: '12500' },
+    });
+
+    // Ekimle birlikte taban gübresi kutusunu aç
+    fireEvent.click(screen.getByLabelText(/Ekimle birlikte taban gübresi attım/i));
+    expect(screen.getByTestId('planting-base-fertilizer-section')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Taban gübresi miktarı'), {
+      target: { value: '20' },
+    });
+    fireEvent.change(screen.getByLabelText('Taban gübresi maliyeti TL'), {
+      target: { value: '16000' },
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ekim Dönemini Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          plantingCost: 12500,
+          baseFertilizer: expect.objectContaining({
+            fertilizerType: 'DAP (18-46-0)',
+            amount: 20,
+            amountMode: 'perDekar',
+            unit: 'kg',
+            cost: 16000,
+          }),
+        }),
+      );
+    });
+  });
 });

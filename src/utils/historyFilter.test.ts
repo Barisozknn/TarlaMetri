@@ -254,4 +254,30 @@ describe('historyFilter — Çok Boyutlu Filtreleme ve Rapor İstatistik Testler
       endDate: '',
     });
   });
+
+  it('aynı tarihte girilen işlemleri kayıt saatine (createdAt) göre yeniden eskiye sıralar', () => {
+    const sameDayActs: FieldActivity[] = [
+      {
+        id: 'early',
+        fieldId: 'f1',
+        activityType: 'irrigation',
+        date: '2026-12-19',
+        notes: 'Sabah sulaması',
+        createdAt: '2026-12-19T08:15:00Z',
+        updatedAt: '2026-12-19T08:15:00Z',
+      },
+      {
+        id: 'late',
+        fieldId: 'f1',
+        activityType: 'tillage',
+        date: '2026-12-19',
+        notes: 'Akşam işleme',
+        createdAt: '2026-12-19T16:40:00Z',
+        updatedAt: '2026-12-19T16:40:00Z',
+      },
+    ];
+
+    const timeline = buildUnifiedTimeline(sampleFields, sampleSeasons, sameDayActs, []);
+    expect(timeline.map((e) => e.id)).toEqual(['late', 'early']);
+  });
 });

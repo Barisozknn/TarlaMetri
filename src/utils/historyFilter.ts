@@ -205,7 +205,13 @@ export function buildUnifiedTimeline(
     });
   }
 
-  return entries.sort((a, b) => b.date.localeCompare(a.date));
+  return entries.sort((a, b) => {
+    const dateCmp = b.date.localeCompare(a.date);
+    if (dateCmp !== 0) return dateCmp;
+    const timeA = a.rawActivity?.createdAt ?? a.rawSoilAnalysis?.createdAt ?? '';
+    const timeB = b.rawActivity?.createdAt ?? b.rawSoilAnalysis?.createdAt ?? '';
+    return timeB.localeCompare(timeA);
+  });
 }
 
 /**
