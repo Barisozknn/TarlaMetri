@@ -24,12 +24,14 @@ import { FieldWeatherCard } from './components/weather/FieldWeatherCard';
 import {
   addFields,
   db,
+  deleteCropSeason,
   deleteFieldActivity,
   deleteFieldCascade,
   deleteFinancialRecord,
   deleteSoilAnalysis,
   mergeSplitFieldsRecord,
   migrateLegacyLocalStorageFields,
+  reconcileFieldSeasonsIntegrity,
   recordFieldActivities,
   recordFinancialEntries,
   recordHarvestActivity,
@@ -134,9 +136,12 @@ export function App() {
 
   const firebaseConfigured = isFirebaseConfigured();
 
-  // İlk açılışta eski localStorage kayıtları varsa IndexedDB'ye aktar
+  // İlk açılışta eski localStorage kayıtlarını aktar ve hasat/çift sezon bütünlüğünü onar
   useEffect(() => {
-    void migrateLegacyLocalStorageFields();
+    void (async () => {
+      await migrateLegacyLocalStorageFields();
+      await reconcileFieldSeasonsIntegrity();
+    })();
   }, []);
 
   const clearAutoSyncTimer = useCallback(() => {
@@ -354,6 +359,14 @@ export function App() {
     [scheduleAutoSync],
   );
 
+  const handleDeleteSeason = useCallback(
+    async (seasonId: string) => {
+      await deleteCropSeason(seasonId);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
   const handleOpenActivityModal = useCallback(
     (kind: FormActivityKind = 'fertilizer', fieldId?: string, note = '') => {
       setEditingActivity(null);
@@ -546,6 +559,7 @@ export function App() {
             onMergeFields={(a, b) => void handleMergeFields(a, b)}
             onFinishManualDraw={handleFinishManualDraw}
             onStartNewSeason={handleOpenSeasonModal}
+            onDeleteSeason={(seasonId) => void handleDeleteSeason(seasonId)}
             onOpenImport={handleOpenImport}
             onQuickActionForField={handleQuickActionForField}
             onOpenPhotosForField={handleOpenPhotosForField}

@@ -126,6 +126,10 @@ export function buildPrintableReportHtml(
     filterBadges.push(`Ürün: ${criteria.cropName}`);
   }
 
+  if (criteria.seasonLabel) {
+    filterBadges.push(`Sezon: ${criteria.seasonLabel}`);
+  }
+
   if (criteria.searchQuery.trim()) {
     filterBadges.push(`Arama: "${criteria.searchQuery.trim()}"`);
   }

@@ -98,9 +98,9 @@ function getStrictCropReason(family: RotationFamily, cropName: string): {
     case 'sunflower':
       return {
         reason:
-          'Ayçiçeğinin üst üste veya sık ekilmesi orobanş (canavar otu), kök çürüklüğü ve belirgin verim düşüşü riskini artırır.',
+          'Ayçiçeğinin üst üste ekilmesi orobanş (canavar otu), kök çürüklüğü ve belirgin verim düşüşü riskini artırır.',
         recommendation:
-          'Buğday, Arpa veya Nohut/Mercimek gibi farklı bir aileye geçip Ayçiçeği için en az 3–4 sezon ara bırakmanız önerilir.',
+          'Buğday, Arpa veya baklagillerle en az 1 sezon ara bırakarak (2 yıllık tahıl–ayçiçeği ekim nöbeti) ekmeniz önerilir.',
       };
     case 'beet':
       return {
@@ -229,8 +229,9 @@ export function evaluateCropRotation(
     };
   }
 
-  // Ayçiçeği veya Şeker Pancarı son 3 sezon içinde tekrarlanıyorsa (arada başka ürün olsa bile)
-  if (proposedFamily === 'sunflower' || proposedFamily === 'beet') {
+  // Şeker Pancarı son 3 sezon içinde tekrarlanıyorsa (arada başka ürün olsa bile)
+  // (Ayçiçeği 2 sezonluk tahıl-ayçiçeği münavebesine uygun olduğundan sadece üst üste ekimde uyarılır)
+  if (proposedFamily === 'beet') {
     const recentWindow = sortedHistory.slice(0, 3);
     const prevOccurrence = recentWindow.find(
       (s) => getCropRotationFamily(s.cropName) === proposedFamily,

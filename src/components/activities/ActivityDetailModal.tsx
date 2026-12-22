@@ -4,6 +4,7 @@ import {
   Calendar,
   MapPin,
   Sprout,
+  PauseCircle,
   FileText,
   Pencil,
   Trash2,
@@ -13,6 +14,7 @@ import {
   AlertTriangle,
   Camera,
 } from 'lucide-react';
+import { isFallowCrop } from '../../constants/crops';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
 import type { FieldActivity, FieldPhoto } from '../../types';
 import type { UnifiedTimelineEntry } from '../../utils/historyFilter';
@@ -125,12 +127,22 @@ export function ActivityDetailModal({
                 {isSoil && <FlaskConical className="h-3 w-3" aria-hidden="true" />}
                 {typeLabel}
               </span>
-              {entry.cropName && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200/70">
-                  <Sprout className="h-3 w-3" />
-                  {entry.cropName}
-                </span>
-              )}
+              {entry.cropName &&
+                (isFallowCrop(entry.cropName) ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-stone-200/80 px-2 py-0.5 text-[11px] font-semibold text-stone-800 ring-1 ring-stone-300">
+                    <PauseCircle
+                      className="h-3 w-3 text-stone-600"
+                      data-testid="fallow-crop-icon"
+                      aria-hidden="true"
+                    />
+                    {entry.cropName}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-900 ring-1 ring-amber-200/70">
+                    <Sprout className="h-3 w-3" aria-hidden="true" />
+                    {entry.cropName}
+                  </span>
+                ))}
               {entry.seasonLabel && (
                 <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-600">
                   {entry.seasonLabel}

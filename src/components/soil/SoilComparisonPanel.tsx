@@ -25,6 +25,7 @@ interface SoilComparisonPanelProps {
   fields: Field[];
   analyses: SoilAnalysis[];
   selectedFieldFilter: string;
+  showEmptyState?: boolean;
 }
 
 const STATUS_BADGE_CLASS: Record<SoilRatingLevel, string> = {
@@ -154,6 +155,7 @@ export function SoilComparisonPanel({
   fields,
   analyses,
   selectedFieldFilter,
+  showEmptyState = false,
 }: SoilComparisonPanelProps) {
   const fieldById = useMemo(
     () => new Map(fields.map((f) => [f.id, f])),
@@ -232,7 +234,25 @@ export function SoilComparisonPanel({
   }
 
   if (targetFieldAnalyses.length < 2) {
-    return null;
+    if (!showEmptyState) return null;
+    return (
+      <section
+        data-testid="soil-comparison-empty"
+        className="flex flex-col items-center justify-center rounded-3xl border border-dashed border-stone-300 bg-white px-6 py-12 text-center"
+      >
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">
+          <GitCompare className="h-6 w-6" aria-hidden="true" />
+        </div>
+        <h3 className="mt-3 text-sm font-bold text-stone-900">
+          Karşılaştırma için aynı tarlada en az 2 analiz gerekir
+        </h3>
+        <p className="mt-1 max-w-md text-xs leading-relaxed text-stone-500">
+          Aynı tarlaya farklı tarihlerde yapılmış en az 2 toprak analizi eklediğinizde pH,
+          organik madde, fosfor, potasyum, kireç, tuzluluk ve mikro element değişimleri
+          burada yan yana kıyaslanır.
+        </p>
+      </section>
+    );
   }
 
   // Geçerli A (Baz/Önceki) ve B (Karşılaştırılan/Güncel) analizlerini belirle
@@ -253,6 +273,9 @@ export function SoilComparisonPanel({
     setSelectedOlderId(validNewer.id);
     setSelectedNewerId(validOlder.id);
   };
+
+  const showInternalFieldPicker =
+    selectedFieldFilter === 'all' && comparableFields.length > 0;
 
   return (
     <section
@@ -289,7 +312,7 @@ export function SoilComparisonPanel({
 
         {/* Tarla & Analiz A / B Seçicileri */}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12 sm:items-end">
-          {selectedFieldFilter === 'all' && comparableFields.length > 1 && (
+          {showInternalFieldPicker && (
             <div className="sm:col-span-3">
               <label className="mb-1 block text-[11px] font-semibold text-emerald-900">
                 Karşılaştırılan Tarla
@@ -306,18 +329,22 @@ export function SoilComparisonPanel({
                   title="Karşılaştırma Tarlası Seçin"
                   ariaLabel="Karşılaştırılacak tarlayı seçin"
                   buttonClassName="h-9 w-full"
+                  renderFieldSuffix={(f) =>
+                    `(${analysesByField.get(f.id)?.length ?? 0} analiz)`
+                  }
                   testId="soil-compare-field-picker"
                 />
               ) : (
                 <select
                   aria-label="Karşılaştırılacak tarlayı seçin"
+                  data-testid="soil-compare-field-picker"
                   value={targetFieldId}
                   onChange={(e) => {
                     setManualFieldId(e.target.value);
                     setSelectedOlderId('');
                     setSelectedNewerId('');
                   }}
-                  className="h-9 w-full rounded-xl border border-emerald-200 bg-white px-2.5 text-xs font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
+                  className="h-9 w-full rounded-xl border border-emerald-300 bg-white px-2.5 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
                 >
                   {comparableFields.map((f) => (
                     <option key={f.id} value={f.id}>
@@ -331,9 +358,7 @@ export function SoilComparisonPanel({
 
           <div
             className={
-              selectedFieldFilter === 'all' && comparableFields.length > 1
-                ? 'sm:col-span-4'
-                : 'sm:col-span-5'
+              showInternalFieldPicker ? 'sm:col-span-4' : 'sm:col-span-5'
             }
           >
             <label
@@ -377,9 +402,7 @@ export function SoilComparisonPanel({
 
           <div
             className={
-              selectedFieldFilter === 'all' && comparableFields.length > 1
-                ? 'sm:col-span-4'
-                : 'sm:col-span-6'
+              showInternalFieldPicker ? 'sm:col-span-4' : 'sm:col-span-6'
             }
           >
             <label

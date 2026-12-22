@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   Check,
   ChevronDown,
   MapPin,
+  PauseCircle,
   Search,
   Sprout,
   X,
 } from 'lucide-react';
-import { getFieldUsageBadgeText } from '../../constants/crops';
+import { getFieldUsageBadgeText, isFallowCrop } from '../../constants/crops';
 import type { Field } from '../../types';
 
 /**
@@ -15,6 +16,49 @@ import type { Field } from '../../types';
  * 10'dan fazla tarla olduğunda aramalı ve kompakt tarla seçici devreye girer.
  */
 export const COMPACT_FIELD_PICKER_THRESHOLD = 10;
+
+function useVisualViewportOverlayStyle(active: boolean): CSSProperties | undefined {
+  const [metrics, setMetrics] = useState<{
+    height: number;
+    offsetTop: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!active || typeof window === 'undefined' || !window.visualViewport) {
+      setMetrics(null);
+      return;
+    }
+    const vv = window.visualViewport;
+    const sync = () => {
+      const isCompactOrKeyboardOpen =
+        window.innerWidth < 640 || vv.height < window.innerHeight - 40;
+      if (!isCompactOrKeyboardOpen) {
+        setMetrics(null);
+        return;
+      }
+      setMetrics({
+        height: Math.round(vv.height),
+        offsetTop: Math.max(0, Math.round(vv.offsetTop)),
+      });
+    };
+    sync();
+    vv.addEventListener('resize', sync);
+    vv.addEventListener('scroll', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      vv.removeEventListener('resize', sync);
+      vv.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [active]);
+
+  if (!metrics) return undefined;
+  return {
+    top: `${metrics.offsetTop}px`,
+    height: `${metrics.height}px`,
+    bottom: 'auto',
+  };
+}
 
 export function matchesFieldSearch(field: Field, query: string): boolean {
   const q = query.trim().toLocaleLowerCase('tr-TR');
@@ -86,11 +130,15 @@ export function SearchableFieldMultiSelect({
   const [query, setQuery] = useState('');
   const [activeGroupTab, setActiveGroupTab] = useState<'all' | 'crop' | 'location'>('all');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const viewportOverlayStyle = useVisualViewportOverlayStyle(open);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    const timer = window.setTimeout(
+      () => searchInputRef.current?.focus({ preventScroll: true }),
+      20,
+    );
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -241,18 +289,19 @@ export function SearchableFieldMultiSelect({
           aria-modal="true"
           aria-label={title}
           data-testid="searchable-field-picker-dialog"
+          style={viewportOverlayStyle}
           onClick={(e) => {
             e.stopPropagation();
             setOpen(false);
           }}
-          className="fixed inset-0 z-[65] flex items-end justify-center bg-stone-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 p-2 pt-3 backdrop-blur-xs sm:items-center sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-stone-200 bg-white shadow-2xl sm:max-w-lg sm:rounded-3xl"
+            className="flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl sm:max-h-[85dvh] sm:max-w-lg sm:rounded-3xl"
           >
             {/* Başlık */}
-            <div className="flex items-center justify-between border-b border-stone-200 px-4 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-stone-200 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-stone-900">{title}</h3>
                 <p className="text-[11px] text-stone-500">
@@ -272,7 +321,7 @@ export function SearchableFieldMultiSelect({
             </div>
 
             {/* Arama Kutusu & Hızlı Gruplar */}
-            <div className="space-y-2.5 border-b border-stone-100 bg-stone-50/70 p-3.5">
+            <div className="shrink-0 space-y-2 border-b border-stone-100 bg-stone-50/70 p-3">
               <div className="relative">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
@@ -285,7 +334,7 @@ export function SearchableFieldMultiSelect({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Tarla adı, köy/mevkii, ada/parsel veya ürün ara..."
                   aria-label="Tarla listesinde ara"
-                  className="h-10 w-full rounded-xl border border-stone-300 bg-white pl-9 pr-8 text-xs font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
+                  className="h-10 w-full rounded-xl border border-stone-300 bg-white pl-9 pr-8 text-base font-medium text-stone-900 focus:border-emerald-600 focus:outline-none sm:text-xs"
                 />
                 {query && (
                   <button
@@ -412,7 +461,7 @@ export function SearchableFieldMultiSelect({
             </div>
 
             {/* Kaydırılabilir Tarla Listesi */}
-            <div className="flex-1 divide-y divide-stone-100 overflow-y-auto px-2 py-1.5">
+            <div className="min-h-0 flex-1 divide-y divide-stone-100 overflow-y-auto overscroll-contain px-2 py-1.5">
               {filteredFields.length === 0 ? (
                 <p className="px-3 py-8 text-center text-xs text-stone-500">
                   “{query.trim()}” ile eşleşen tarla bulunamadı.
@@ -453,12 +502,22 @@ export function SearchableFieldMultiSelect({
                           </p>
                           {(usage || sub) && (
                             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                              {usage && (
-                                <span className="inline-flex items-center gap-0.5 font-semibold text-amber-800">
-                                  <Sprout className="h-3 w-3" />
-                                  {usage}
-                                </span>
-                              )}
+                              {usage &&
+                                (isFallowCrop(usage) ? (
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-stone-600">
+                                    <PauseCircle
+                                      className="h-3 w-3"
+                                      data-testid="fallow-crop-icon"
+                                      aria-hidden="true"
+                                    />
+                                    {usage}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-0.5 font-semibold text-amber-800">
+                                    <Sprout className="h-3 w-3" aria-hidden="true" />
+                                    {usage}
+                                  </span>
+                                ))}
                               {sub && <span className="truncate">{sub}</span>}
                             </p>
                           )}
@@ -475,7 +534,7 @@ export function SearchableFieldMultiSelect({
             </div>
 
             {/* Alt Kapat / Uygula */}
-            <div className="flex items-center justify-between border-t border-stone-200 bg-stone-50 px-4 py-3">
+            <div className="flex shrink-0 items-center justify-between border-t border-stone-200 bg-stone-50 px-4 py-3">
               <span className="text-[11px] font-medium text-stone-500">
                 {selectedFields.length} tarla seçili
               </span>
@@ -528,11 +587,15 @@ export function SearchableFieldSingleSelect({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const viewportOverlayStyle = useVisualViewportOverlayStyle(open);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    const timer = window.setTimeout(
+      () => searchInputRef.current?.focus({ preventScroll: true }),
+      20,
+    );
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
@@ -591,17 +654,18 @@ export function SearchableFieldSingleSelect({
           aria-modal="true"
           aria-label={title}
           data-testid="searchable-field-picker-dialog"
+          style={viewportOverlayStyle}
           onClick={(e) => {
             e.stopPropagation();
             setOpen(false);
           }}
-          className="fixed inset-0 z-[65] flex items-end justify-center bg-stone-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          className="fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 p-2 pt-3 backdrop-blur-xs sm:items-center sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-stone-200 bg-white shadow-2xl sm:max-w-md sm:rounded-3xl"
+            className="flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl sm:max-h-[82dvh] sm:max-w-md sm:rounded-3xl"
           >
-            <div className="flex items-center justify-between border-b border-stone-200 px-4 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-stone-200 px-4 py-3">
               <div>
                 <h3 className="text-sm font-bold text-stone-900">{title}</h3>
                 <p className="text-[11px] text-stone-500">
@@ -618,7 +682,7 @@ export function SearchableFieldSingleSelect({
               </button>
             </div>
 
-            <div className="border-b border-stone-100 bg-stone-50/70 p-3">
+            <div className="shrink-0 border-b border-stone-100 bg-stone-50/70 p-3">
               <div className="relative">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
@@ -631,7 +695,7 @@ export function SearchableFieldSingleSelect({
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="Tarla adı, köy/mevkii, ada/parsel veya ürün ara..."
                   aria-label="Tarla listesinde ara"
-                  className="h-10 w-full rounded-xl border border-stone-300 bg-white pl-9 pr-8 text-xs font-medium text-stone-900 focus:border-emerald-600 focus:outline-none"
+                  className="h-10 w-full rounded-xl border border-stone-300 bg-white pl-9 pr-8 text-base font-medium text-stone-900 focus:border-emerald-600 focus:outline-none sm:text-xs"
                 />
                 {query && (
                   <button
@@ -646,7 +710,7 @@ export function SearchableFieldSingleSelect({
               </div>
             </div>
 
-            <div className="flex-1 divide-y divide-stone-100 overflow-y-auto px-2 py-1.5">
+            <div className="min-h-0 flex-1 divide-y divide-stone-100 overflow-y-auto overscroll-contain px-2 py-1.5">
               {!query.trim() && extraOptions.length > 0 && (
                 <div className="space-y-1 pb-1.5">
                   {extraOptions.map((opt) => {
@@ -708,12 +772,22 @@ export function SearchableFieldSingleSelect({
                         </p>
                         {(usage || sub) && (
                           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
-                            {usage && (
-                              <span className="inline-flex items-center gap-0.5 font-semibold text-amber-800">
-                                <Sprout className="h-3 w-3" />
-                                {usage}
-                              </span>
-                            )}
+                            {usage &&
+                              (isFallowCrop(usage) ? (
+                                <span className="inline-flex items-center gap-0.5 font-semibold text-stone-600">
+                                  <PauseCircle
+                                    className="h-3 w-3"
+                                    data-testid="fallow-crop-icon"
+                                    aria-hidden="true"
+                                  />
+                                  {usage}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-0.5 font-semibold text-amber-800">
+                                  <Sprout className="h-3 w-3" aria-hidden="true" />
+                                  {usage}
+                                </span>
+                              ))}
                             {sub && <span className="truncate">{sub}</span>}
                           </p>
                         )}

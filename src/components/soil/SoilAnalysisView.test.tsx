@@ -64,14 +64,16 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       />,
     );
 
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(2);
+    expect(screen.getAllByText('İdeal / Nötr').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Fazla Kireçli').length).toBeGreaterThanOrEqual(1);
+
+    // Yıllar Arası Karşılaştırma sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
     const table = screen.getByTestId('soil-comparison-table');
     expect(table).toHaveTextContent('Yıllar Arası Karşılaştırma — Dere Boyu Tarla');
     expect(table).toHaveTextContent('İyileşti');
     expect(table).toHaveTextContent('Dikkat / Kötüleşti');
-
-    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(2);
-    expect(screen.getAllByText('İdeal / Nötr').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Fazla Kireçli').length).toBeGreaterThanOrEqual(1);
   });
 
   it('toprak analizi formunda canlı değerlendirme rozeti gösterir ve kaydeder', async () => {
@@ -159,6 +161,9 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       />,
     );
 
+    // Yıllar Arası Karşılaştırma alt sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
+
     // Varsayılan: 2024 (A) vs 2026 (B) — farklı derinlik uyarısı ve DTPA mikro elementler görünmeli
     expect(screen.getByTestId('soil-depth-mismatch-warning')).toBeInTheDocument();
     const table = screen.getByTestId('soil-comparison-table');
@@ -245,5 +250,65 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       );
     });
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('analiz yılı filtresi (2026/2024), maliyet girişi/gösterimi ve TAGEM sınırlar rehberi çalışır', async () => {
+    const withCost: SoilAnalysis[] = [
+      { ...twoYearAnalyses[0], costTry: 850 },
+      twoYearAnalyses[1],
+    ];
+
+    render(
+      <SoilAnalysisView
+        fields={testFields}
+        analyses={withCost}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(2);
+    expect(screen.getByTestId('soil-card-cost')).toHaveTextContent('850 TL');
+
+    // 2024 yılı seçilince yalnızca 1 kart kalmalı
+    const yearSelect = screen.getByLabelText('Toprak analizini yıla göre filtrele');
+    fireEvent.change(yearSelect, { target: { value: '2024' } });
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(1);
+
+    // Tüm Yıllar seçilince tekrar 2 kart görünmeli
+    fireEvent.change(yearSelect, { target: { value: 'all' } });
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(2);
+
+    // Bilimsel değerlendirme sınırları rehberi açılıp kapatılabilmeli
+    fireEvent.click(
+      screen.getByRole('button', { name: /Analiz Değerlendirme Sınırları/i }),
+    );
+    expect(screen.getByTestId('soil-standards-guide')).toHaveTextContent(
+      'Ülgen & Yurtsever (1995)',
+    );
+
+    // Formdan maliyet girişi onSave'e aktarılmalı
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SoilAnalysisForm
+        open={true}
+        fields={testFields}
+        defaultFieldId="f-soil-1"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText('Toprak pH değeri'), {
+      target: { value: '7.0' },
+    });
+    fireEvent.change(screen.getByLabelText('Toprak analizi maliyeti TL'), {
+      target: { value: '750' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Analizi Kaydet' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ costTry: 750 }),
+      );
+    });
   });
 });

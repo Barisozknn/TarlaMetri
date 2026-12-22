@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { CropSeason, Field, FieldActivity } from '../../types';
 import { SeasonComparisonPanel } from './SeasonComparisonPanel';
 
@@ -136,5 +136,77 @@ describe('SeasonComparisonPanel — Sezonlar Arası Yan Yana Kıyaslama Ekranı'
       expect(panel).toHaveTextContent('420 mm');
       expect(panel).toHaveTextContent('+110 mm');
     });
+  });
+
+  it('üst filtrede seçili tarlaya öncelik verir, sonradan elle başka tarla seçilmesine izin verir', () => {
+    const secondField: Field = {
+      ...fields[0],
+      id: 'f-2',
+      customName: 'Yeni Tarla 4',
+    };
+    const allSeasons: CropSeason[] = [
+      ...seasons,
+      {
+        id: 's-f2-only',
+        fieldId: 'f-2',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-15',
+        status: 'active',
+        createdAt: '2026-10-15T00:00:00Z',
+        updatedAt: '2026-10-15T00:00:00Z',
+      },
+    ];
+    const mockRain = vi.fn().mockResolvedValue({
+      summary: {
+        fieldId: 'f-1',
+        startDate: '2024-10-15',
+        endDate: '2025-07-05',
+        totalPrecipitationMm: 300,
+        rainyDaysCount: 30,
+        last30DaysMm: 10,
+        daysTracked: 200,
+        monthlyBreakdown: [],
+        fetchedAt: '2026-07-01T00:00:00Z',
+      },
+      fromCache: true,
+      offlineFallback: false,
+    });
+
+    const { rerender } = render(
+      <SeasonComparisonPanel
+        fields={[fields[0], secondField]}
+        seasons={allSeasons}
+        activities={activities}
+        filteredFieldIds={['f-2']}
+        rainfallFetcher={mockRain}
+      />,
+    );
+
+    // Üst filtrede Yeni Tarla 4 seçili -> öncelik onda (1 sezon uyarısı görünmeli)
+    const select = screen.getByLabelText('Kıyaslanacak tarla') as HTMLSelectElement;
+    expect(select.value).toBe('f-2');
+    expect(screen.getByTestId('season-comparison-panel')).toHaveTextContent(
+      'Yeni Tarla 4 tarlasında yan yana kıyaslama yapabilmek için en az 2 ekim sezonu',
+    );
+
+    // Kullanıcı panel içinden elle Köy Önü Tarla'ya (2 sezon) geçebilmeli
+    fireEvent.change(select, { target: { value: 'f-1' } });
+    expect(select.value).toBe('f-1');
+    expect(screen.getByTestId('season-comparison-panel')).toHaveTextContent(
+      '2024-2025 Sezonu',
+    );
+
+    // Üst filtre değiştiğinde tekrar üst filtre öncelikli olmalı
+    rerender(
+      <SeasonComparisonPanel
+        fields={[fields[0], secondField]}
+        seasons={allSeasons}
+        activities={activities}
+        filteredFieldIds={[]}
+        rainfallFetcher={mockRain}
+      />,
+    );
+    expect(select.value).toBe('f-1');
   });
 });

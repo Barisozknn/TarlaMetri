@@ -485,7 +485,11 @@ export function ActivityTimeline({
         warningNote={
           pendingDeleteEntry?.entryType === 'soil_analysis'
             ? 'Bu laboratuvar analiz sonucu geçmişten kalıcı olarak kaldırılacaktır.'
-            : 'Bu işleme bağlı otomatik gelir/gider kaydı varsa o da silinecektir.'
+            : pendingDeleteEntry?.entryType === 'planting'
+              ? 'Bu ekim kaydına bağlı ekim dönemi (sezon) de kaldırılacak, tarlanın güncel ekili ürünü güncellenecek ve varsa ekim gideri silinecektir.'
+              : pendingDeleteEntry?.entryType === 'harvest'
+                ? 'Bu hasat kaydına bağlı otomatik gelir/gider kayıtları silinecek ve başka hasat yoksa sezon tekrar aktif ekim durumuna dönecektir.'
+                : 'Bu işleme bağlı otomatik gelir/gider kaydı varsa o da silinecektir.'
         }
         onCancel={() => setPendingDeleteEntry(null)}
         onConfirm={() => {

@@ -6,6 +6,7 @@ import type {
   FieldActivity,
   SoilAnalysis,
 } from '../types';
+import { resolveSeasonIdForUnlinkedDate } from './seasonComparator';
 
 export type TimelineEntryType = ActivityType | 'soil_analysis';
 export type DatePresetId = 'all' | 'last30' | 'thisYear' | 'lastSeason' | 'last3Years';
@@ -16,6 +17,7 @@ export interface HistoryFilterCriteria {
   fieldIds: string[]; // boş = tüm tarlalar
   types: TimelineEntryType[]; // boş = tüm işlem türleri
   cropName: string; // '' = tüm ürünler
+  seasonLabel: string; // '' = tüm sezonlar
   searchQuery: string;
 }
 
@@ -25,6 +27,7 @@ export const DEFAULT_HISTORY_FILTER: HistoryFilterCriteria = {
   fieldIds: [],
   types: [],
   cropName: '',
+  seasonLabel: '',
   searchQuery: '',
 };
 
@@ -95,12 +98,25 @@ export function buildUnifiedTimeline(
 ): UnifiedTimelineEntry[] {
   const fieldById = new Map(fields.map((f) => [f.id, f]));
   const seasonById = new Map(seasons.map((s) => [s.id, s]));
+  const seasonsByFieldId = new Map<string, CropSeason[]>();
+  for (const s of seasons) {
+    const list = seasonsByFieldId.get(s.fieldId) ?? [];
+    list.push(s);
+    seasonsByFieldId.set(s.fieldId, list);
+  }
 
   const entries: UnifiedTimelineEntry[] = [];
 
   for (const act of activities) {
     const field = fieldById.get(act.fieldId);
-    const season = act.seasonId ? seasonById.get(act.seasonId) : undefined;
+    let season = act.seasonId ? seasonById.get(act.seasonId) : undefined;
+    if (!season) {
+      const fieldSeasons = seasonsByFieldId.get(act.fieldId);
+      if (fieldSeasons && fieldSeasons.length > 0) {
+        const resolvedId = resolveSeasonIdForUnlinkedDate(act.date, fieldSeasons);
+        if (resolvedId) season = seasonById.get(resolvedId);
+      }
+    }
     const cropName = season?.cropName ?? field?.currentCrop;
 
     let title = ACTIVITY_TYPE_META[act.activityType].label;
@@ -180,6 +196,12 @@ export function buildUnifiedTimeline(
 
   for (const soil of soilAnalyses) {
     const field = fieldById.get(soil.fieldId);
+    const fieldSeasons = seasonsByFieldId.get(soil.fieldId);
+    const resolvedSeasonId =
+      fieldSeasons && fieldSeasons.length > 0
+        ? resolveSeasonIdForUnlinkedDate(soil.analysisDate, fieldSeasons)
+        : null;
+    const season = resolvedSeasonId ? seasonById.get(resolvedSeasonId) : undefined;
     const parts: string[] = [];
     if (soil.ph !== undefined) parts.push(`pH: ${soil.ph}`);
     if (soil.organicMatterPercent !== undefined) {
@@ -197,9 +219,11 @@ export function buildUnifiedTimeline(
       fieldId: soil.fieldId,
       fieldName: field?.customName ?? 'Silinmiş Tarla',
       fieldAreaDekar: field?.calculatedAreaDekar ?? 0,
-      cropName: field?.currentCrop,
+      cropName: season?.cropName ?? field?.currentCrop,
+      seasonLabel: season?.seasonLabel,
       title: `Toprak Analizi${soil.labName ? ` — ${soil.labName}` : ''}`,
       summary: parts.join(' • ') || soil.texture || 'Toprak analizi kaydı',
+      cost: soil.costTry,
       notes: soil.recommendations,
       rawSoilAnalysis: soil,
     });
@@ -224,6 +248,7 @@ export function filterTimelineEntries(
 ): UnifiedTimelineEntry[] {
   const q = criteria.searchQuery.trim().toLocaleLowerCase('tr-TR');
   const cropNeedle = criteria.cropName.trim().toLocaleLowerCase('tr-TR');
+  const seasonNeedle = criteria.seasonLabel.trim().toLocaleLowerCase('tr-TR');
 
   return entries.filter((entry) => {
     if (criteria.startDate && entry.date < criteria.startDate) {
@@ -247,6 +272,12 @@ export function filterTimelineEntries(
     if (cropNeedle) {
       const entryCrop = (entry.cropName ?? '').toLocaleLowerCase('tr-TR');
       if (entryCrop !== cropNeedle) {
+        return false;
+      }
+    }
+    if (seasonNeedle) {
+      const entrySeason = (entry.seasonLabel ?? '').toLocaleLowerCase('tr-TR');
+      if (entrySeason !== seasonNeedle) {
         return false;
       }
     }

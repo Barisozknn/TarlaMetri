@@ -8,6 +8,8 @@ import {
   AlertTriangle,
   AlertOctagon,
   FileText,
+  Wallet,
+  Sprout,
 } from 'lucide-react';
 import type { SoilAnalysis } from '../../types';
 import {
@@ -21,6 +23,7 @@ import {
 interface SoilScoreCardProps {
   analysis: SoilAnalysis;
   fieldName: string;
+  onOpenAdvisor?: (analysis: SoilAnalysis) => void;
   onEdit?: (analysis: SoilAnalysis) => void;
   onDelete: (id: string) => void;
 }
@@ -53,6 +56,7 @@ const LEVEL_STYLES: Record<
 export function SoilScoreCard({
   analysis,
   fieldName,
+  onOpenAdvisor,
   onEdit,
   onDelete,
 }: SoilScoreCardProps) {
@@ -122,10 +126,31 @@ export function SoilScoreCard({
                 {analysis.sampleDepthCm}
               </span>
             )}
+            {analysis.costTry !== undefined && analysis.costTry > 0 && (
+              <span
+                data-testid="soil-card-cost"
+                className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-800"
+              >
+                <Wallet className="h-3 w-3" />
+                {analysis.costTry.toLocaleString('tr-TR')} TL
+              </span>
+            )}
           </div>
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onOpenAdvisor && (
+            <button
+              type="button"
+              onClick={() => onOpenAdvisor(analysis)}
+              aria-label="Ürün ve gübre danışmanında aç"
+              title="Ürün & Gübre Danışmanında Aç"
+              className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+            >
+              <Sprout className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Danışman</span>
+            </button>
+          )}
           {onEdit && (
             <button
               type="button"

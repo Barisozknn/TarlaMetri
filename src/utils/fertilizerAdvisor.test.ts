@@ -342,4 +342,29 @@ describe('fertilizerAdvisor — TAGEM / Ülgen & Yurtsever (1995) Gübre & Islah
     expect(goodN.soilClassLabel).toContain('Toplam Azot');
     expect(goodN.recommendedPerDekar).toEqual({ min: 4.2, max: 7 });
   });
+
+  it('Orta Fosfor (6–9 kg/da) için Bakım Dozu, 0–X kg/da Potasyum için Opsiyonel durum rozeti döndürür', () => {
+    const soil = makeAnalysis({
+      ph: 8.0,
+      organicMatterPercent: 1.5,
+      phosphorus: 6.0, // Orta (6-9 kg/da) -> Bakım Dozu
+      potassium: 15.0, // Düşük (10-20 kg/da), Buğday için 0-4 -> Opsiyonel
+    });
+
+    const report = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Buğday',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 10,
+    });
+
+    const pRec = report.nutrients.find((n) => n.nutrient === 'P2O5')!;
+    const kRec = report.nutrients.find((n) => n.nutrient === 'K2O')!;
+
+    expect(pRec.soilClassLabel).toBe('Orta (6–9 kg/da)');
+    expect(pRec.status).toBe('maintenance');
+    expect(kRec.soilClassLabel).toBe('Düşük (10–20 kg/da)');
+    expect(kRec.status).toBe('optional');
+  });
 });

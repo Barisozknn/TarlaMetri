@@ -93,6 +93,9 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
       />,
     );
 
+    // Ürün & Gübre Danışmanı alt sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+
     const advisor = screen.getByTestId('soil-agronomy-advisor');
     expect(advisor).toHaveTextContent('Bilimsel Ürün Uygunluğu & Gübre Danışmanı — Konya Kıraç Parsel');
     expect(advisor).toHaveTextContent('Toprak Verisi: 4/4 parametre');
@@ -132,6 +135,9 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
         onDeleteAnalysis={vi.fn()}
       />,
     );
+
+    // Ürün & Gübre Danışmanı alt sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
 
     // İl'i Edirne seç (Trakya nemli kuru kuşağı -> 500 kg/da referans, 3 dönemli takvim)
     fireEvent.change(screen.getByLabelText('Tarım ili seçimi'), {
@@ -180,5 +186,76 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
     expect(refs).toHaveTextContent('Ülgen & Yurtsever (1995)');
     expect(refs).toHaveTextContent('TTAE (TAGEM)');
     expect(refs).toHaveTextContent('Lindsay & Norvell (1978)');
+  });
+
+  it('TKGM ili olmayan elle çizilmiş tarlada harita koordinatından ili otomatik tespit eder', () => {
+    const handDrawnEdirneField: Field = {
+      ...sampleField,
+      id: 'f-drawn-edirne',
+      customName: 'Yeni Tarla 11',
+      tkgmInfo: undefined,
+      // Edirne koordinatı ([lng, lat])
+      center: [26.56, 41.67],
+    };
+    const analysisForDrawn: SoilAnalysis = {
+      ...sampleAnalysis,
+      id: 'soil-drawn-1',
+      fieldId: 'f-drawn-edirne',
+    };
+
+    render(
+      <SoilAnalysisView
+        fields={[handDrawnEdirneField]}
+        analyses={[analysisForDrawn]}
+        seasons={[]}
+        activities={[]}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+
+    const provinceSelect = screen.getByLabelText('Tarım ili seçimi') as HTMLSelectElement;
+    expect(provinceSelect.value).toBe('Edirne');
+    expect(screen.getByTestId('soil-agronomy-advisor')).toHaveTextContent(
+      'Edirne → Marmara & Trakya',
+    );
+  });
+
+  it('iç tarla seçici yalnızca üst filtrede Tüm Tarlalar seçiliyken hem Danışman hem Karşılaştırma sekmesinde görünür', () => {
+    const secondAnalysis: SoilAnalysis = {
+      ...sampleAnalysis,
+      id: 'soil-adv-2025',
+      analysisDate: '2025-03-10',
+    };
+
+    render(
+      <SoilAnalysisView
+        fields={[sampleField]}
+        analyses={[sampleAnalysis, secondAnalysis]}
+        seasons={sampleSeasons}
+        activities={sampleActivities}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    // 1) Üst filtre = Tüm Tarlalar -> Danışman sekmesinde iç tarla seçici görünmeli
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+    expect(screen.getByTestId('advisor-field-picker')).toBeInTheDocument();
+
+    // 2) Karşılaştırma sekmesinde de iç tarla seçici görünmeli
+    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
+    expect(screen.getByTestId('soil-compare-field-picker')).toBeInTheDocument();
+
+    // 3) Üst filtreden tek tarla seçilince her iki sekmedeki iç tarla seçici kaybolmalı
+    fireEvent.change(screen.getByLabelText('Toprak analizini tarlaya göre filtrele'), {
+      target: { value: sampleField.id },
+    });
+    expect(screen.queryByTestId('soil-compare-field-picker')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+    expect(screen.queryByTestId('advisor-field-picker')).not.toBeInTheDocument();
   });
 });

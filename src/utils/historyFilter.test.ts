@@ -187,11 +187,19 @@ describe('historyFilter — Çok Boyutlu Filtreleme ve Rapor İstatistik Testler
       fieldIds: ['f1'],
       types: ['fertilizer'],
       cropName: 'Buğday',
+      seasonLabel: '2025-2026 Sezonu',
       searchQuery: 'Üre',
     });
 
     expect(filtered).toHaveLength(1);
     expect(filtered[0].id).toBe('a1');
+
+    // Farklı sezon etiketi seçilince sonuç boş dönmeli
+    const otherSeason = filterTimelineEntries(timeline, {
+      ...DEFAULT_HISTORY_FILTER,
+      seasonLabel: '2024-2025 Sezonu',
+    });
+    expect(otherSeason).toHaveLength(0);
 
     // Eşleşmeyen arama kelimesinde boş dizi dönmeli
     const emptyRes = filterTimelineEntries(timeline, {

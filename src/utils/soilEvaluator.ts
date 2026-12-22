@@ -107,6 +107,17 @@ export function evaluateOrganicMatter(percent: number): SoilParameterEvaluation 
       advice: 'Organik madde takviyesi ve anızın toprağa karıştırılması verimi artırır.',
     };
   }
+  if (percent < 3.0) {
+    return {
+      key: 'organicMatterPercent',
+      label: 'Organik Madde',
+      value: percent,
+      unit: '%',
+      level: 'ideal',
+      statusLabel: 'Orta',
+      advice: 'Türkiye tarım toprakları ortalamasına göre orta düzeydedir; anız yönetimi ile korunmalıdır.',
+    };
+  }
   if (percent < 4.0) {
     return {
       key: 'organicMatterPercent',
@@ -114,8 +125,8 @@ export function evaluateOrganicMatter(percent: number): SoilParameterEvaluation 
       value: percent,
       unit: '%',
       level: 'ideal',
-      statusLabel: 'Orta / İyi',
-      advice: 'Türkiye tarım toprakları ortalamasına göre iyi seviyededir.',
+      statusLabel: 'İyi',
+      advice: 'Toprak yapısı ve su tutma kapasitesi açısından iyi düzeydedir.',
     };
   }
   return {
@@ -159,8 +170,19 @@ export function evaluatePhosphorus(kgPerDekar: number): SoilParameterEvaluation 
       value: kgPerDekar,
       unit: 'kg/da',
       level: 'ideal',
-      statusLabel: 'Yeterli / İdeal',
-      advice: 'Ürünün ihtiyacına göre bakım dozu yeterlidir.',
+      statusLabel: 'Orta (Bakım Dozu)',
+      advice: 'Toprak fosforu orta düzeydedir (6–9 kg/da); ürünün kaldırdığını yerine koymak için azaltılmış bakım dozu önerilir.',
+    };
+  }
+  if (kgPerDekar <= 12.0) {
+    return {
+      key: 'phosphorus',
+      label: 'Yarayışlı Fosfor (P₂O₅)',
+      value: kgPerDekar,
+      unit: 'kg/da',
+      level: 'ideal',
+      statusLabel: 'Yüksek',
+      advice: 'Toprak fosforu yüksektir (9–12 kg/da); yalnızca düşük başlangıç/idame dozu değerlendirilebilir.',
     };
   }
   return {
@@ -169,21 +191,32 @@ export function evaluatePhosphorus(kgPerDekar: number): SoilParameterEvaluation 
     value: kgPerDekar,
     unit: 'kg/da',
     level: 'ideal',
-    statusLabel: 'Yüksek',
-    advice: 'Toprakta fosfor birikimi yeterli; aşırı fosfor uygulaması çinko alımını baskılayabilir.',
+    statusLabel: 'Çok Yüksek',
+    advice: 'Toprakta fosfor birikimi çok yüksektir (>12 kg/da); ek fosfor uygulaması gerekmez ve çinko alımını baskılayabilir.',
   };
 }
 
 export function evaluatePotassium(kgPerDekar: number): SoilParameterEvaluation {
-  if (kgPerDekar < 15.0) {
+  if (kgPerDekar < 10.0) {
     return {
       key: 'potassium',
       label: 'Alınabilir Potasyum (K₂O)',
       value: kgPerDekar,
       unit: 'kg/da',
       level: 'critical',
+      statusLabel: 'Çok Düşük',
+      advice: 'Toprak potasyumu çok düşüktür (<10 kg/da); Potasyum Sülfat veya potasyumlu kompoze gübre önerilir.',
+    };
+  }
+  if (kgPerDekar < 20.0) {
+    return {
+      key: 'potassium',
+      label: 'Alınabilir Potasyum (K₂O)',
+      value: kgPerDekar,
+      unit: 'kg/da',
+      level: 'warning',
       statusLabel: 'Düşük',
-      advice: 'Potasyum Sülfat veya potasyumlu kompoze gübre takviyesi önerilir.',
+      advice: 'Toprak alınabilir potasyumu düşüktür (10–20 kg/da); ürünün ihtiyacına göre potasyum takviyesi önerilir.',
     };
   }
   if (kgPerDekar < 30.0) {
@@ -194,7 +227,7 @@ export function evaluatePotassium(kgPerDekar: number): SoilParameterEvaluation {
       unit: 'kg/da',
       level: 'warning',
       statusLabel: 'Orta',
-      advice: 'Potasyum seven bitkilerde (pancar, mısır, meyve) destek gübreleme faydalıdır.',
+      advice: 'Orta potasyum sınıfındadır (20–30 kg/da); potasyum seven bitkilerde (pancar, mısır, meyve) destek gübreleme faydalıdır.',
     };
   }
   if (kgPerDekar <= 90.0) {
@@ -205,7 +238,7 @@ export function evaluatePotassium(kgPerDekar: number): SoilParameterEvaluation {
       unit: 'kg/da',
       level: 'ideal',
       statusLabel: 'Yeterli / İdeal',
-      advice: 'Hastalık direnci ve kalite için toprak potasyum düzeyi yeterlidir.',
+      advice: 'Hastalık direnci ve kalite için toprak potasyum düzeyi yeterlidir (30–90 kg/da).',
     };
   }
   return {
@@ -215,7 +248,7 @@ export function evaluatePotassium(kgPerDekar: number): SoilParameterEvaluation {
     unit: 'kg/da',
     level: 'ideal',
     statusLabel: 'Çok Yüksek',
-    advice: 'Toprak potasyumca zengindir; ek potasyum gübrelemesine gerek yoktur.',
+    advice: 'Toprak potasyumca zengindir (>90 kg/da); ek potasyum gübrelemesine gerek yoktur.',
   };
 }
 
@@ -703,7 +736,7 @@ export function compareSoilAnalyses(
       else if (newerVal < 6 && delta < 0) trend = 'worsened';
     } else if (m.key === 'potassium') {
       if (olderVal < 30 && delta > 0) trend = 'improved';
-      else if (newerVal < 15 && delta < 0) trend = 'worsened';
+      else if (newerVal < 20 && delta < 0) trend = 'worsened';
     } else if (m.key === 'salinityEc') {
       trend = delta < 0 ? 'improved' : 'worsened';
     } else if (m.key === 'limePercent') {

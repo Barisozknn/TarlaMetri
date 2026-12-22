@@ -21,6 +21,8 @@ import {
 
 export type NutrientBalanceStatus =
   | 'needed'
+  | 'maintenance'
+  | 'optional'
   | 'within_range'
   | 'exceeded'
   | 'not_required'
@@ -176,9 +178,9 @@ function formatRangeText(range: NutrientRange): string {
 function computeBalanceStatus(
   recommended: NutrientRange,
   applied: number,
-  dataMissing = false,
+  options?: { dataMissing?: boolean; isMaintenance?: boolean },
 ): { remaining: NutrientRange; status: NutrientBalanceStatus } {
-  if (dataMissing) {
+  if (options?.dataMissing) {
     return {
       remaining: { min: 0, max: 0 },
       status: 'missing_soil_data',
@@ -196,10 +198,16 @@ function computeBalanceStatus(
   if (applied > recommended.max + 0.2) {
     return { remaining: { min: 0, max: 0 }, status: 'exceeded' };
   }
+  if (recommended.min <= 0 && applied <= 0.1) {
+    return { remaining: { min: remMin, max: remMax }, status: 'optional' };
+  }
   if (applied >= recommended.min - 0.1) {
     return { remaining: { min: remMin, max: remMax }, status: 'within_range' };
   }
-  return { remaining: { min: remMin, max: remMax }, status: 'needed' };
+  return {
+    remaining: { min: remMin, max: remMax },
+    status: options?.isMaintenance ? 'maintenance' : 'needed',
+  };
 }
 
 function computeTotalsAndBags(
@@ -571,9 +579,9 @@ export function generateFertilizerAdvice(
       'Düşük fosfor sınıfı için standart TAGEM taban fosfor dozu önerilir.';
   } else if (analysis.phosphorus <= 9.0) {
     pRange = scaleRange(yieldAdjustedP, 0.65);
-    pSoilClass = 'Orta / Yeterli (6–9 kg/da)';
+    pSoilClass = 'Orta (6–9 kg/da)';
     pExplanation =
-      'Toprak fosfor düzeyi orta-yeterli aralıkta olduğundan %35 azaltılmış bakım dozu yeterlidir.';
+      'Toprak fosfor düzeyi orta aralıktadır; ürünün topraktan kaldırdığını yerine koymak için %35 azaltılmış bakım dozu yeterlidir.';
   } else if (analysis.phosphorus <= 12.0) {
     pRange = scaleRange(yieldAdjustedP, 0.35);
     pSoilClass = 'Yüksek (9–12 kg/da)';
@@ -586,7 +594,15 @@ export function generateFertilizerAdvice(
       'Toprakta yarayışlı fosfor çok yüksektir (>12 kg/da). Ek fosforlu gübrelemeye gerek yoktur; aşırı fosfor çinko alımını baskılar.';
   }
 
-  const pBalance = computeBalanceStatus(pRange, appliedNpkSummary.phosphorusPerDekarKg);
+  const pIsMaintenance =
+    analysis.phosphorus !== undefined &&
+    analysis.phosphorus >= 6.0 &&
+    analysis.phosphorus <= 12.0;
+  const pBalance = computeBalanceStatus(
+    pRange,
+    appliedNpkSummary.phosphorusPerDekarKg,
+    { isMaintenance: pIsMaintenance },
+  );
 
   // ==================== 3. SAF POTASYUM (K₂O) ====================
   let kRange: NutrientRange;
@@ -601,12 +617,19 @@ export function generateFertilizerAdvice(
     kExplanation =
       'Potasyum (K₂O) analizi girilmemiştir. Türkiye topraklarının çoğu potasyumca zengin olduğundan laboratuvar sonucu olmadan K₂O dozu varsayılmamıştır.';
     kMissing = true;
-  } else if (analysis.potassium < 20.0) {
+  } else if (analysis.potassium < 10.0) {
     kRange = yieldAdjustedK;
-    kSoilClass = 'Düşük (<20 kg/da)';
+    kSoilClass = 'Çok Düşük (<10 kg/da)';
     kExplanation =
       yieldAdjustedK.max > 0
-        ? 'Toprak alınabilir potasyumu düşüktür (<20 kg/da); ürünün ihtiyacına göre potasyum takviyesi önerilir.'
+        ? 'Toprak alınabilir potasyumu çok düşüktür (<10 kg/da); ürünün ihtiyacına göre potasyum takviyesi önerilir.'
+        : 'Toprak potasyumu çok düşük olsa da bu ürünün ek K₂O ihtiyacı sınırlıdır.';
+  } else if (analysis.potassium < 20.0) {
+    kRange = yieldAdjustedK;
+    kSoilClass = 'Düşük (10–20 kg/da)';
+    kExplanation =
+      yieldAdjustedK.max > 0
+        ? 'Toprak alınabilir potasyumu düşüktür (10–20 kg/da); ürünün ihtiyacına göre potasyum takviyesi önerilir.'
         : 'Toprak potasyumu düşük olsa da bu ürünün ek K₂O ihtiyacı çok sınırlıdır.';
   } else if (analysis.potassium < 30.0) {
     kRange = scaleRange(yieldAdjustedK, 0.5);
@@ -625,7 +648,7 @@ export function generateFertilizerAdvice(
   const kBalance = computeBalanceStatus(
     kRange,
     appliedNpkSummary.potassiumPerDekarKg,
-    kMissing,
+    { dataMissing: kMissing },
   );
 
   const nutrients: PureNutrientRecommendation[] = [

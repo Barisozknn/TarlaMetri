@@ -24,9 +24,10 @@ function makeHour(overrides: Partial<HourlyWeatherPoint> = {}): HourlyWeatherPoi
 }
 
 describe('sprayingAdvisor — Akıllı İlaçlama Uygunluk Motoru Testleri', () => {
-  it('rüzgar hızına göre (8, 15, 22 km/s) doğru uygunluk seviyesini belirler', () => {
+  it('FAO/USDA rüzgar sınırlarına göre (8, 14, 16, 22 km/s) doğru uygunluk seviyesini belirler', () => {
     expect(evaluateSprayingHour(makeHour({ windSpeedKmh: 8 })).status).toBe('suitable');
-    expect(evaluateSprayingHour(makeHour({ windSpeedKmh: 15 })).status).toBe('caution');
+    expect(evaluateSprayingHour(makeHour({ windSpeedKmh: 14 })).status).toBe('suitable');
+    expect(evaluateSprayingHour(makeHour({ windSpeedKmh: 16 })).status).toBe('caution');
     const highWind = evaluateSprayingHour(makeHour({ windSpeedKmh: 22 }));
     expect(highWind.status).toBe('unsuitable');
     expect(highWind.summaryText).toMatch(/Rüzgar 22 km\/s/i);
@@ -48,12 +49,34 @@ describe('sprayingAdvisor — Akıllı İlaçlama Uygunluk Motoru Testleri', () 
     expect(result.summaryText).toMatch(/3 saat içinde yağış/i);
   });
 
-  it('düşük/yüksek sıcaklık ve nem sınırlarını doğru değerlendirir', () => {
+  it('sıcaklık, GRDC Delta-T ve gerçek çiy noktası sınırlarını doğru değerlendirir', () => {
     expect(evaluateSprayingHour(makeHour({ temperatureC: 3 })).status).toBe('unsuitable');
     expect(evaluateSprayingHour(makeHour({ temperatureC: 34 })).status).toBe('unsuitable');
+    expect(evaluateSprayingHour(makeHour({ temperatureC: 6.5 })).status).toBe('caution');
     expect(evaluateSprayingHour(makeHour({ temperatureC: 30 })).status).toBe('caution');
+    // Serin sabah %88 nem + 10°C + 7 km/s -> çiy noktası mesafesi yeterli, ideal olmalı
+    expect(
+      evaluateSprayingHour(
+        makeHour({ time: '2026-04-10T09:00', temperatureC: 10, humidityPercent: 88, windSpeedKmh: 7 }),
+      ).status,
+    ).toBe('suitable');
+    // Düşük nem / yüksek Delta-T -> caution
     expect(evaluateSprayingHour(makeHour({ humidityPercent: 30 })).status).toBe('caution');
-    expect(evaluateSprayingHour(makeHour({ humidityPercent: 90 })).status).toBe('caution');
+    // Yoğun çiy riski (%95 nem) -> caution
+    expect(evaluateSprayingHour(makeHour({ humidityPercent: 95 })).status).toBe('caution');
+  });
+
+  it('48 saatte tam yeşil pencere yoksa yağışsız/rüzgarsız en iyi dikkatli pencereleri yedek olarak döndürür', () => {
+    const coolHours: HourlyWeatherPoint[] = [
+      makeHour({ time: '2026-03-10T07:00', temperatureC: 6.5, windSpeedKmh: 6 }),
+      makeHour({ time: '2026-03-10T08:00', temperatureC: 7.2, windSpeedKmh: 7 }),
+      makeHour({ time: '2026-03-10T09:00', temperatureC: 7.5, windSpeedKmh: 24 }), // unsuitable
+    ];
+    const windows = findBestSprayingWindows(coolHours, 48);
+    expect(windows).toHaveLength(1);
+    expect(windows[0].quality).toBe('caution');
+    expect(windows[0].hoursCount).toBe(2);
+    expect(windows[0].cautionHint).toMatch(/Hava serin/i);
   });
 
   it('48 saatlik taramada ardışık uygun saatleri pencereler halinde gruplar', () => {

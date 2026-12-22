@@ -72,6 +72,7 @@ export function FieldWeatherCard({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [selectedHourTime, setSelectedHourTime] = useState<string | null>(null);
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
   const [rainfallResult, setRainfallResult] =
     useState<SeasonalRainfallFetchResult | null>(null);
@@ -476,7 +477,9 @@ export function FieldWeatherCard({
               <p className="mt-1.5 text-2xl font-extrabold text-stone-900">
                 %{Math.round(derived.currentHour.humidityPercent)}
               </p>
-              <p className="mt-0.5 text-xs text-stone-500">İdeal: %40–%85</p>
+              <p className="mt-0.5 text-xs text-stone-500">
+                Delta-T: {derived.currentEval.deltaT.toLocaleString('tr-TR')}°C (İdeal 2–8°C)
+              </p>
             </div>
 
             <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs">
@@ -515,9 +518,14 @@ export function FieldWeatherCard({
 
           {/* 24 Saatlik İlaçlama & Hava Şeridi */}
           <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-xs sm:p-5">
-            <h3 className="text-sm font-bold text-stone-900">
-              Önümüzdeki 24 Saat — Saatlik İlaçlama Uygunluğu
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-stone-900">
+                Önümüzdeki 24 Saat — Saatlik İlaçlama Uygunluğu
+              </h3>
+              <span className="text-[11px] text-stone-500">
+                Gerekçesini görmek için herhangi bir saate tıklayın
+              </span>
+            </div>
             <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
               {derived.next24Hours.map(({ point, eval: ev }) => {
                 const dotCls =
@@ -530,10 +538,24 @@ export function FieldWeatherCard({
                   hour: '2-digit',
                   minute: '2-digit',
                 });
+                const isSelected = selectedHourTime === point.time;
                 return (
-                  <div
+                  <button
                     key={point.time}
-                    className="flex w-24 shrink-0 flex-col items-center rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 text-center"
+                    type="button"
+                    data-testid="hourly-spray-card"
+                    aria-pressed={isSelected}
+                    onClick={() =>
+                      setSelectedHourTime((prev) =>
+                        prev === point.time ? null : point.time,
+                      )
+                    }
+                    className={[
+                      'flex w-24 shrink-0 flex-col items-center rounded-xl border p-2.5 text-center transition',
+                      isSelected
+                        ? 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/20'
+                        : 'border-stone-200 bg-stone-50/70 hover:border-stone-300 hover:bg-stone-100/70',
+                    ].join(' ')}
                   >
                     <span className="text-[11px] font-bold text-stone-700">
                       {hourLabel}
@@ -548,16 +570,68 @@ export function FieldWeatherCard({
                       {Math.round(point.windSpeedKmh)} km/s
                     </span>
                     <span className="text-[10px] text-blue-700">
-                      %{Math.round(point.precipitationProbability)}
+                      Yağış %{Math.round(point.precipitationProbability)}
+                    </span>
+                    <span className="text-[10px] text-stone-500">
+                      Nem %{Math.round(point.humidityPercent)}
                     </span>
                     <span
-                      title={ev.label}
+                      title={`${ev.label}: ${ev.summaryText}`}
                       className={`mt-1.5 h-2.5 w-2.5 rounded-full ${dotCls}`}
                     />
-                  </div>
+                  </button>
                 );
               })}
             </div>
+
+            {selectedHourTime &&
+              (() => {
+                const match = derived.next24Hours.find(
+                  (h) => h.point.time === selectedHourTime,
+                );
+                if (!match) return null;
+                const { point, eval: ev } = match;
+                const hourClock = new Date(point.time).toLocaleTimeString('tr-TR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                });
+                const badgeCls =
+                  ev.status === 'suitable'
+                    ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    : ev.status === 'caution'
+                      ? 'bg-amber-100 text-amber-900 border-amber-200'
+                      : 'bg-red-100 text-red-800 border-red-200';
+                return (
+                  <div
+                    data-testid="hourly-spray-detail"
+                    className="mt-3 rounded-xl border border-stone-200 bg-stone-50/80 p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-stone-900">
+                          Saat {hourClock} Değerlendirmesi
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeCls}`}
+                        >
+                          {ev.label}
+                        </span>
+                      </div>
+                      <span className="text-[11px] font-medium text-stone-600">
+                        {point.temperatureC.toFixed(1)}°C • Rüzgar{' '}
+                        {Math.round(point.windSpeedKmh)} km/s • Nem %
+                        {Math.round(point.humidityPercent)} • Delta-T{' '}
+                        {ev.deltaT.toLocaleString('tr-TR')}°C
+                      </span>
+                    </div>
+                    <ul className="mt-1.5 space-y-0.5 text-[11px] text-stone-700">
+                      {ev.reasons.map((r, idx) => (
+                        <li key={idx}>• {r}</li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
           </section>
 
           {/* Sezonluk Toplam Yağış (mm) Takibi */}

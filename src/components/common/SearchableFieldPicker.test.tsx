@@ -135,4 +135,23 @@ describe('SearchableFieldPicker — Hibrit (>10 Tarla) Aramalı ve Çoklu Seçic
     expect(onChange).toHaveBeenCalledWith('f-12');
     expect(screen.queryByTestId('searchable-field-picker-dialog')).not.toBeInTheDocument();
   });
+
+  it('mobil klavye açıldığında tarla arama penceresini üstte sabitler ve 16px input ile zoom engeller', () => {
+    const twelveFields = makeManyFields(12);
+    render(
+      <SearchableFieldMultiSelect
+        fields={twelveFields}
+        selectedIds={[]}
+        onChange={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tarla seçiciyi aç' }));
+    const dialog = screen.getByTestId('searchable-field-picker-dialog');
+    expect(dialog.className).toContain('items-start');
+    expect(dialog.className).not.toContain('items-end');
+
+    const searchInput = screen.getByLabelText('Tarla listesinde ara');
+    expect(searchInput.className).toContain('text-base');
+  });
 });

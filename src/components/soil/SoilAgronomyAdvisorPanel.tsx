@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Sprout,
   FlaskConical,
@@ -23,12 +23,14 @@ import {
   CROP_AGRONOMIC_PROFILES,
   DRYLAND_RAINFALL_BAND_LABELS,
   TURKISH_PROVINCES,
+  findNearestTurkishProvince,
   findTurkishProvince,
   getTurkishRegionLabel,
   type IrrigationMode,
   type NutrientRange,
   type TurkishProvinceMeta,
 } from '../../constants/agronomicStandards';
+import { reverseGeocodeTR } from '../../services/geocodingService';
 import {
   evaluateCropSuitabilityForField,
   type CropSuitabilityResult,
@@ -77,6 +79,14 @@ const BALANCE_STATUS_META: Record<
   needed: {
     label: 'İhtiyaç Var',
     cls: 'bg-amber-100 text-amber-900 border-amber-200',
+  },
+  maintenance: {
+    label: 'Bakım Dozu',
+    cls: 'bg-sky-100 text-sky-900 border-sky-200',
+  },
+  optional: {
+    label: 'Opsiyonel',
+    cls: 'bg-stone-100 text-stone-700 border-stone-200',
   },
   within_range: {
     label: 'Hedefte / Yeterli',
@@ -290,6 +300,20 @@ const POTASSIUM_FERT_OPTIONS = COMMERCIAL_FERTILIZER_CATALOG.filter(
   (f) => f.typicalRoles.includes('potasyum') && !f.typicalRoles.includes('taban'),
 );
 
+function formatFertilizerSelectOption(
+  name: string,
+  formulaLabel: string,
+  isDefault: boolean,
+): string {
+  const cleanName = name.trim();
+  const suffix = isDefault ? ' ★ Önerilen' : '';
+  // Gübre adında zaten formül yüzdesi veya NPK kodu varsa tekrar etme (mobilde taşmayı önler)
+  if (cleanName.includes('(')) {
+    return `${cleanName}${suffix}`;
+  }
+  return `${cleanName} (${formulaLabel})${suffix}`;
+}
+
 function ApplicationStepCard({
   step,
   onSelectFertilizer,
@@ -313,7 +337,7 @@ function ApplicationStepCard({
     <div
       data-testid={`fertilizer-step-${step.stepId}`}
       className={[
-        'space-y-2.5 rounded-2xl border p-3.5 text-xs',
+        'min-w-0 space-y-2.5 overflow-hidden rounded-2xl border p-3.5 text-xs',
         step.warning
           ? 'border-amber-300 bg-amber-50/40'
           : 'border-emerald-200 bg-emerald-50/35',
@@ -321,7 +345,7 @@ function ApplicationStepCard({
     >
       {/* Adım Başlığı ve Zamanlama */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
+        <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md bg-emerald-700 px-2 py-0.5 text-[10px] font-bold text-white">
               ADIM {step.stepNumber}
@@ -359,11 +383,11 @@ function ApplicationStepCard({
       </div>
 
       {/* İnteraktif Gübre Çeşidi Seçici */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white p-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-stone-200 bg-white p-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex w-full min-w-0 flex-col gap-1.5 sm:w-auto sm:flex-1 sm:flex-row sm:items-center sm:gap-2">
           <label
             htmlFor={`step-fert-select-${step.stepId}`}
-            className="text-[11px] font-bold text-stone-700"
+            className="shrink-0 text-[11px] font-bold text-stone-700"
           >
             Gübre Çeşidi:
           </label>
@@ -372,29 +396,38 @@ function ApplicationStepCard({
             aria-label={`Adım ${step.stepNumber} gübre seçimi`}
             value={step.selectedFertilizerId}
             onChange={(e) => onSelectFertilizer(step.stepId, e.target.value)}
-            className="h-8 rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
+            className="h-9 w-full min-w-0 max-w-full truncate rounded-lg border border-stone-300 bg-white px-2 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none sm:h-8 sm:max-w-sm"
           >
             <optgroup label="Taban / Kompoze Gübreler (N + P₂O₅)">
               {BASE_FERT_OPTIONS.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.formulaLabel})
-                  {f.id === step.defaultFertilizerId ? ' ★ Önerilen' : ''}
+                  {formatFertilizerSelectOption(
+                    f.name,
+                    f.formulaLabel,
+                    f.id === step.defaultFertilizerId,
+                  )}
                 </option>
               ))}
             </optgroup>
             <optgroup label="Azotlu Üst Gübreler (Saf N)">
               {TOP_FERT_OPTIONS.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.formulaLabel})
-                  {f.id === step.defaultFertilizerId ? ' ★ Önerilen' : ''}
+                  {formatFertilizerSelectOption(
+                    f.name,
+                    f.formulaLabel,
+                    f.id === step.defaultFertilizerId,
+                  )}
                 </option>
               ))}
             </optgroup>
             <optgroup label="Potasyumlu Gübreler (K₂O)">
               {POTASSIUM_FERT_OPTIONS.map((f) => (
                 <option key={f.id} value={f.id}>
-                  {f.name} ({f.formulaLabel})
-                  {f.id === step.defaultFertilizerId ? ' ★ Önerilen' : ''}
+                  {formatFertilizerSelectOption(
+                    f.name,
+                    f.formulaLabel,
+                    f.id === step.defaultFertilizerId,
+                  )}
                 </option>
               ))}
             </optgroup>
@@ -402,7 +435,7 @@ function ApplicationStepCard({
         </div>
 
         {contributions.length > 0 && (
-          <span className="rounded-lg bg-stone-100 px-2 py-1 text-[10px] font-semibold text-stone-700">
+          <span className="max-w-full self-start rounded-lg bg-stone-100 px-2 py-1 text-[10px] font-semibold text-stone-700 sm:self-auto">
             Saf Katkı: {contributions.join(' · ')} kg/da
           </span>
         )}
@@ -475,6 +508,9 @@ export function SoilAgronomyAdvisorPanel({
   const [manualProvinceByField, setManualProvinceByField] = useState<
     Record<string, string | 'none'>
   >({});
+  const [geocodedProvinceByField, setGeocodedProvinceByField] = useState<
+    Record<string, string>
+  >({});
   const [manualTargetYieldByKey, setManualTargetYieldByKey] = useState<
     Record<string, string>
   >({});
@@ -533,10 +569,55 @@ export function SoilAgronomyAdvisorPanel({
       ? activeSeason.cropName
       : targetField?.currentCrop;
 
-  const detectedProvince: TurkishProvinceMeta | null = useMemo(
+  // 1. Katman: TKGM parsel bilgisindeki il
+  const tkgmProvince: TurkishProvinceMeta | null = useMemo(
     () => findTurkishProvince(targetField?.tkgmInfo?.il),
     [targetField?.tkgmInfo?.il],
   );
+
+  // 2a. Katman (Çevrimdışı / Anında): Elle çizilmiş tarlanın harita koordinatından en yakın il
+  const coordFallbackProvince: TurkishProvinceMeta | null = useMemo(() => {
+    if (tkgmProvince || !targetField?.center) return null;
+    const [lng, lat] = targetField.center;
+    return findNearestTurkishProvince(lat, lng);
+  }, [tkgmProvince, targetField?.center]);
+
+  // 2b. Katman (Çevrimiçi Sınır Doğrulama): TKGM ili yoksa ücretsiz ters konum servisiyle il sınırını doğrula
+  useEffect(() => {
+    if (!targetField || tkgmProvince || !targetField.center) return;
+    if (geocodedProvinceByField[targetField.id]) return;
+
+    const [lng, lat] = targetField.center;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+    let cancelled = false;
+    reverseGeocodeTR(lat, lng)
+      .then((place) => {
+        if (cancelled || !place?.il) return;
+        const matched = findTurkishProvince(place.il);
+        if (!matched) return;
+        setGeocodedProvinceByField((prev) =>
+          prev[targetField.id] === matched.name
+            ? prev
+            : { ...prev, [targetField.id]: matched.name },
+        );
+      })
+      .catch(() => {
+        // Çevrimdışıysa 2a katmanı (koordinat tabanlı en yakın il) sessizce devrede kalır
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetField, tkgmProvince, geocodedProvinceByField]);
+
+  const detectedProvince: TurkishProvinceMeta | null = useMemo(() => {
+    if (tkgmProvince) return tkgmProvince;
+    if (targetFieldId && geocodedProvinceByField[targetFieldId]) {
+      return findTurkishProvince(geocodedProvinceByField[targetFieldId]) ?? coordFallbackProvince;
+    }
+    return coordFallbackProvince;
+  }, [tkgmProvince, targetFieldId, geocodedProvinceByField, coordFallbackProvince]);
 
   const effectiveProvince: TurkishProvinceMeta | null = useMemo(() => {
     if (!targetFieldId) return null;
@@ -718,39 +799,47 @@ export function SoilAgronomyAdvisorPanel({
         {/* Tarla & Analiz Seçici + Sekmeler */}
         <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {selectedFieldFilter === 'all' && fieldsWithAnalyses.length > 1 && (
-              fieldsWithAnalyses.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
-                <SearchableFieldSingleSelect
-                  fields={fieldsWithAnalyses}
-                  value={targetFieldId}
-                  onChange={(id) => {
-                    setManualFieldId(id);
-                    setSelectedAnalysisId('');
-                    setManualCropName('');
-                  }}
-                  title="Danışman Tarlası Seçin"
-                  ariaLabel="Danışman için tarla seçin"
-                  buttonClassName="h-9"
-                  testId="advisor-field-picker"
-                />
-              ) : (
-                <select
-                  aria-label="Danışman için tarla seçin"
-                  value={targetFieldId}
-                  onChange={(e) => {
-                    setManualFieldId(e.target.value);
-                    setSelectedAnalysisId('');
-                    setManualCropName('');
-                  }}
-                  className="h-9 rounded-xl border border-emerald-200 bg-white px-2.5 text-xs font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
-                >
-                  {fieldsWithAnalyses.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.customName}
-                    </option>
-                  ))}
-                </select>
-              )
+            {selectedFieldFilter === 'all' && fieldsWithAnalyses.length > 0 && (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-2.5 py-1 shadow-2xs">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-emerald-700" aria-hidden="true" />
+                <span className="text-[11px] font-bold text-emerald-900">Tarla:</span>
+                {fieldsWithAnalyses.length > COMPACT_FIELD_PICKER_THRESHOLD ? (
+                  <SearchableFieldSingleSelect
+                    fields={fieldsWithAnalyses}
+                    value={targetFieldId}
+                    onChange={(id) => {
+                      setManualFieldId(id);
+                      setSelectedAnalysisId('');
+                      setManualCropName('');
+                    }}
+                    title="Danışman Tarlası Seçin"
+                    ariaLabel="Danışman için tarla seçin"
+                    buttonClassName="h-7 border-0 px-1 shadow-none"
+                    renderFieldSuffix={(f) =>
+                      `(${analysesByField.get(f.id)?.length ?? 0} analiz)`
+                    }
+                    testId="advisor-field-picker"
+                  />
+                ) : (
+                  <select
+                    aria-label="Danışman için tarla seçin"
+                    data-testid="advisor-field-picker"
+                    value={targetFieldId}
+                    onChange={(e) => {
+                      setManualFieldId(e.target.value);
+                      setSelectedAnalysisId('');
+                      setManualCropName('');
+                    }}
+                    className="h-7 bg-transparent pr-1 text-xs font-bold text-stone-800 focus:outline-none"
+                  >
+                    {fieldsWithAnalyses.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.customName} ({analysesByField.get(f.id)?.length ?? 0} analiz)
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             )}
 
             {fieldAnalyses.length > 1 ? (

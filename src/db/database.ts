@@ -27,6 +27,7 @@ import {
 } from '../utils/geoCalculations';
 import { calculateHarvestLeaseSplit } from '../utils/leaseCalculator';
 import { distributeSharedFinancialAmount } from '../utils/profitCalculator';
+import { resolveSeasonIdForUnlinkedDate } from '../utils/seasonComparator';
 
 export interface WeatherCacheEntry {
   fieldId: string;
@@ -81,6 +82,15 @@ export class TarlaMetriDatabase extends Dexie {
       soil_analyses: 'id, fieldId, analysisDate',
       weather_cache: 'fieldId, fetchedAt',
       financial_records: 'id, fieldId, seasonId, activityId, recordType, category, date',
+      sync_deletions: 'key, collectionName, deletedAt',
+    });
+    this.version(4).stores({
+      fields: 'id, customName, ownershipType, currentCrop, createdAt, updatedAt',
+      crop_seasons: 'id, fieldId, seasonLabel, cropName, status, plantingDate, harvestDate',
+      field_activities: 'id, fieldId, seasonId, activityType, date',
+      soil_analyses: 'id, fieldId, analysisDate',
+      weather_cache: 'fieldId, fetchedAt',
+      financial_records: 'id, fieldId, seasonId, activityId, soilAnalysisId, recordType, category, date',
       sync_deletions: 'key, collectionName, deletedAt',
     });
   }
@@ -650,6 +660,90 @@ export async function startNewCropSeason(
   return createdSeason;
 }
 
+/**
+ * Bir tarlanın `currentCrop` alanını mevcut `crop_seasons` kayıtlarına göre yeniden hesaplar:
+ * - Aktif (`status === 'active'`) bir sezon varsa en güncel aktif sezonun ürünü atanır.
+ * - Tüm sezonlar hasat edilmişse veya hiç sezon kalmadıysa tarla boş (`currentCrop: undefined`) olur.
+ */
+async function recalculateFieldCurrentCrop(
+  fieldId: string,
+  targetDb: TarlaMetriDatabase,
+  now: string,
+): Promise<void> {
+  const field = await targetDb.fields.get(fieldId);
+  if (!field) return;
+
+  const activeSeasons = (
+    await targetDb.crop_seasons
+      .where('fieldId')
+      .equals(fieldId)
+      .filter((s) => s.status === 'active')
+      .toArray()
+  ).sort((a, b) => {
+    const dateCmp = b.plantingDate.localeCompare(a.plantingDate);
+    if (dateCmp !== 0) return dateCmp;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  const latestActive = activeSeasons[0];
+  const nextCrop = latestActive?.cropName;
+  const nextColor =
+    nextCrop && field.ownershipType !== 'neighbor'
+      ? getCropColor(nextCrop)
+      : field.color;
+
+  if (field.currentCrop !== nextCrop || field.color !== nextColor) {
+    await targetDb.fields.put({
+      ...field,
+      currentCrop: nextCrop,
+      color: nextColor,
+      updatedAt: now,
+    });
+  }
+}
+
+/**
+ * Bir ekim sezonu silindiğinde, daha önce yalnızca yeni ekim yüzünden otomatik arşivlenmiş
+ * (gerçekten hasat edilmemiş) en son önceki sezon varsa onu tekrar 'active' durumuna çeker.
+ */
+async function restoreLatestUnharvestedSeasonIfNeeded(
+  fieldId: string,
+  targetDb: TarlaMetriDatabase,
+  now: string,
+): Promise<void> {
+  const remainingSeasons = (
+    await targetDb.crop_seasons.where('fieldId').equals(fieldId).toArray()
+  ).sort((a, b) => {
+    const dateCmp = b.plantingDate.localeCompare(a.plantingDate);
+    if (dateCmp !== 0) return dateCmp;
+    return b.createdAt.localeCompare(a.createdAt);
+  });
+
+  if (remainingSeasons.length === 0) return;
+  if (remainingSeasons.some((s) => s.status === 'active')) return;
+
+  const latest = remainingSeasons[0];
+  const hasHarvestActivity =
+    (await targetDb.field_activities
+      .where('seasonId')
+      .equals(latest.id)
+      .filter((a) => a.activityType === 'harvest')
+      .count()) > 0;
+
+  const wasActuallyHarvested =
+    Boolean(latest.harvestDate) ||
+    latest.totalYieldKg !== undefined ||
+    hasHarvestActivity;
+
+  if (!wasActuallyHarvested) {
+    await targetDb.crop_seasons.put({
+      ...latest,
+      status: 'active',
+      updatedAt: now,
+    });
+  }
+}
+
 export async function deleteCropSeason(
   seasonId: string,
   targetDb: TarlaMetriDatabase = db,
@@ -661,6 +755,7 @@ export async function deleteCropSeason(
       targetDb.fields,
       targetDb.crop_seasons,
       targetDb.field_activities,
+      targetDb.financial_records,
       targetDb.sync_deletions,
     ],
     async () => {
@@ -670,29 +765,24 @@ export async function deleteCropSeason(
       const activityIds = (
         await targetDb.field_activities.where('seasonId').equals(seasonId).primaryKeys()
       ) as string[];
+      const financeIds = (
+        await targetDb.financial_records.where('seasonId').equals(seasonId).primaryKeys()
+      ) as string[];
 
       await targetDb.crop_seasons.delete(seasonId);
       await targetDb.field_activities.where('seasonId').equals(seasonId).delete();
+      if (financeIds.length > 0) {
+        await targetDb.financial_records.bulkDelete(financeIds);
+      }
 
       await queueSyncDeletions(targetDb, 'crop_seasons', [seasonId], deletedAt);
       await queueSyncDeletions(targetDb, 'field_activities', activityIds, deletedAt);
+      await queueSyncDeletions(targetDb, 'financial_records', financeIds, deletedAt);
 
-      // Silinen aktif sezonsa, tarlanın currentCrop değerini varsa son aktif sezona güncelle
       if (season.status === 'active') {
-        const remaining = await targetDb.crop_seasons
-          .where('fieldId')
-          .equals(season.fieldId)
-          .filter((s) => s.status === 'active')
-          .toArray();
-        const field = await targetDb.fields.get(season.fieldId);
-        if (field) {
-          await targetDb.fields.put({
-            ...field,
-            currentCrop: remaining[0]?.cropName,
-            updatedAt: new Date().toISOString(),
-          });
-        }
+        await restoreLatestUnharvestedSeasonIfNeeded(season.fieldId, targetDb, deletedAt);
       }
+      await recalculateFieldCurrentCrop(season.fieldId, targetDb, deletedAt);
     },
   );
 }
@@ -967,6 +1057,8 @@ export async function recordHarvestActivity(
       }
 
       await targetDb.crop_seasons.put(season);
+      // Hasat sonrası tarla boş durumuna geçsin (yeni ekime kadar ürün ekili görünmesin)
+      await recalculateFieldCurrentCrop(field.id, targetDb, now);
 
       const activity: FieldActivity = {
         id: createUuid(),
@@ -1428,20 +1520,240 @@ export async function deleteFieldActivity(
   const deletedAt = new Date().toISOString();
   await targetDb.transaction(
     'rw',
-    [targetDb.field_activities, targetDb.financial_records, targetDb.sync_deletions],
+    [
+      targetDb.fields,
+      targetDb.crop_seasons,
+      targetDb.field_activities,
+      targetDb.financial_records,
+      targetDb.sync_deletions,
+    ],
     async () => {
+      const existing = await targetDb.field_activities.get(activityId);
       const linkedFinanceIds = (
         await targetDb.financial_records
           .where('activityId')
           .equals(activityId)
           .primaryKeys()
       ) as string[];
+
       await targetDb.field_activities.delete(activityId);
       await targetDb.financial_records.where('activityId').equals(activityId).delete();
       await queueSyncDeletions(targetDb, 'field_activities', [activityId], deletedAt);
       await queueSyncDeletions(targetDb, 'financial_records', linkedFinanceIds, deletedAt);
+
+      if (!existing) return;
+
+      // 1) Ekim (planting) işlemi silindiyse bağlı sezon kaydını da temizle ve tarlanın durumunu güncelle
+      if (existing.activityType === 'planting') {
+        let targetSeason = existing.seasonId
+          ? await targetDb.crop_seasons.get(existing.seasonId)
+          : undefined;
+
+        if (!targetSeason) {
+          const datePrefix = existing.date.slice(0, 10);
+          targetSeason = await targetDb.crop_seasons
+            .where('fieldId')
+            .equals(existing.fieldId)
+            .filter((s) => s.plantingDate.slice(0, 10) === datePrefix)
+            .first();
+        }
+
+        if (targetSeason) {
+          await targetDb.crop_seasons.delete(targetSeason.id);
+          await queueSyncDeletions(targetDb, 'crop_seasons', [targetSeason.id], deletedAt);
+
+          // Aynı sezona bağlı kalmış diğer işlemleri/finansları silmeden yetim seasonId bağını temizle
+          const siblingActs = await targetDb.field_activities
+            .where('seasonId')
+            .equals(targetSeason.id)
+            .toArray();
+          if (siblingActs.length > 0) {
+            await targetDb.field_activities.bulkPut(
+              siblingActs.map((a) => ({ ...a, seasonId: undefined, updatedAt: deletedAt })),
+            );
+          }
+
+          const siblingFins = await targetDb.financial_records
+            .where('seasonId')
+            .equals(targetSeason.id)
+            .toArray();
+          if (siblingFins.length > 0) {
+            await targetDb.financial_records.bulkPut(
+              siblingFins.map((f) => ({ ...f, seasonId: undefined, updatedAt: deletedAt })),
+            );
+          }
+
+          if (targetSeason.status === 'active') {
+            await restoreLatestUnharvestedSeasonIfNeeded(
+              existing.fieldId,
+              targetDb,
+              deletedAt,
+            );
+          }
+        }
+
+        await recalculateFieldCurrentCrop(existing.fieldId, targetDb, deletedAt);
+      } else if (existing.activityType === 'harvest' && existing.seasonId) {
+        // 2) Hasat işlemi silindiyse o sezona ait başka hasat kalmadıysa sezonu geri aç
+        const remainingHarvests = await targetDb.field_activities
+          .where('seasonId')
+          .equals(existing.seasonId)
+          .filter((a) => a.activityType === 'harvest')
+          .count();
+
+        if (remainingHarvests === 0) {
+          const season = await targetDb.crop_seasons.get(existing.seasonId);
+          if (season) {
+            const hasNewerSeason =
+              (await targetDb.crop_seasons
+                .where('fieldId')
+                .equals(existing.fieldId)
+                .filter((s) => s.id !== season.id && s.plantingDate > season.plantingDate)
+                .count()) > 0;
+
+            await targetDb.crop_seasons.put({
+              ...season,
+              status: hasNewerSeason ? 'harvested' : 'active',
+              harvestDate: undefined,
+              totalYieldKg: undefined,
+              yieldPerDekarKg: undefined,
+              salePricePerKgTry: undefined,
+              totalRevenueTry: undefined,
+              landlordShareKg: undefined,
+              landlordShareTry: undefined,
+              farmerNetYieldKg: undefined,
+              farmerNetRevenueTry: undefined,
+              updatedAt: deletedAt,
+            });
+            await recalculateFieldCurrentCrop(existing.fieldId, targetDb, deletedAt);
+          }
+        }
+      }
     },
   );
+}
+
+/**
+ * Önceki sürümlerden kalmış veri tutarsızlıklarını açılışta güvenli biçimde onarır:
+ * 1. Birebir aynı tarla + sezon etiketi + ürün + ekim tarihine sahip olup hiçbir bağlı
+ *    işlemi/finansı/hasat verisi bulunmayan hayalet kopya sezonları temizler.
+ * 2. En az 1 sezonu bulunup tamamı hasat edilmiş (aktif sezonu olmayan) tarlaların
+ *    eski `currentCrop` değerini temizleyerek boş durumuna çeker.
+ */
+export async function reconcileFieldSeasonsIntegrity(
+  targetDb: TarlaMetriDatabase = db,
+): Promise<{ removedDuplicateSeasons: number; clearedStaleFields: number }> {
+  const now = new Date().toISOString();
+  let removedDuplicateSeasons = 0;
+  let clearedStaleFields = 0;
+
+  await targetDb.transaction(
+    'rw',
+    [
+      targetDb.fields,
+      targetDb.crop_seasons,
+      targetDb.field_activities,
+      targetDb.financial_records,
+      targetDb.sync_deletions,
+    ],
+    async () => {
+      const [allFields, allSeasons, allActivities, allFinances] = await Promise.all([
+        targetDb.fields.toArray(),
+        targetDb.crop_seasons.toArray(),
+        targetDb.field_activities.toArray(),
+        targetDb.financial_records.toArray(),
+      ]);
+
+      const activityCountBySeason = new Map<string, number>();
+      const hasPlantingBySeason = new Set<string>();
+      for (const act of allActivities) {
+        if (!act.seasonId) continue;
+        activityCountBySeason.set(
+          act.seasonId,
+          (activityCountBySeason.get(act.seasonId) ?? 0) + 1,
+        );
+        if (act.activityType === 'planting') {
+          hasPlantingBySeason.add(act.seasonId);
+        }
+      }
+
+      const financeCountBySeason = new Map<string, number>();
+      for (const fin of allFinances) {
+        if (!fin.seasonId) continue;
+        financeCountBySeason.set(
+          fin.seasonId,
+          (financeCountBySeason.get(fin.seasonId) ?? 0) + 1,
+        );
+      }
+
+      // 1) Aynı tarla + sezon + ürün + tarihli hayalet kopya sezonları temizle
+      const groups = new Map<string, CropSeason[]>();
+      for (const s of allSeasons) {
+        const key = `${s.fieldId}|${s.seasonLabel.trim().toLocaleLowerCase('tr-TR')}|${s.cropName.trim().toLocaleLowerCase('tr-TR')}|${s.plantingDate.slice(0, 10)}`;
+        const list = groups.get(key) ?? [];
+        list.push(s);
+        groups.set(key, list);
+      }
+
+      const duplicateIdsToDelete: string[] = [];
+      for (const list of groups.values()) {
+        if (list.length < 2) continue;
+        const hasRealSeason = list.some(
+          (s) =>
+            hasPlantingBySeason.has(s.id) ||
+            (activityCountBySeason.get(s.id) ?? 0) > 0 ||
+            (financeCountBySeason.get(s.id) ?? 0) > 0 ||
+            Boolean(s.harvestDate) ||
+            s.totalYieldKg !== undefined,
+        );
+        if (!hasRealSeason) continue;
+
+        for (const s of list) {
+          const isOrphan =
+            !hasPlantingBySeason.has(s.id) &&
+            (activityCountBySeason.get(s.id) ?? 0) === 0 &&
+            (financeCountBySeason.get(s.id) ?? 0) === 0 &&
+            !s.harvestDate &&
+            s.totalYieldKg === undefined;
+          if (isOrphan) {
+            duplicateIdsToDelete.push(s.id);
+          }
+        }
+      }
+
+      if (duplicateIdsToDelete.length > 0) {
+        await targetDb.crop_seasons.bulkDelete(duplicateIdsToDelete);
+        await queueSyncDeletions(targetDb, 'crop_seasons', duplicateIdsToDelete, now);
+        removedDuplicateSeasons = duplicateIdsToDelete.length;
+      }
+
+      // 2) Tamamı hasat edilmiş (0 aktif sezon) tarlalarda kalmış eski currentCrop'ları boşalt
+      const deletedSet = new Set(duplicateIdsToDelete);
+      const seasonsByField = new Map<string, CropSeason[]>();
+      for (const s of allSeasons) {
+        if (deletedSet.has(s.id)) continue;
+        const list = seasonsByField.get(s.fieldId) ?? [];
+        list.push(s);
+        seasonsByField.set(s.fieldId, list);
+      }
+
+      for (const field of allFields) {
+        const fSeasons = seasonsByField.get(field.id);
+        if (!fSeasons || fSeasons.length === 0) continue;
+        const hasActive = fSeasons.some((s) => s.status === 'active');
+        if (!hasActive && field.currentCrop) {
+          await targetDb.fields.put({
+            ...field,
+            currentCrop: undefined,
+            updatedAt: now,
+          });
+          clearedStaleFields += 1;
+        }
+      }
+    },
+  );
+
+  return { removedDuplicateSeasons, clearedStaleFields };
 }
 
 export interface SaveSoilAnalysisInput {
@@ -1460,6 +1772,7 @@ export interface SaveSoilAnalysisInput {
   nitrogenPercent?: number;
   microElements?: Record<string, number>;
   recommendations?: string;
+  costTry?: number;
 }
 
 export async function saveSoilAnalysis(
@@ -1467,33 +1780,102 @@ export async function saveSoilAnalysis(
   targetDb: TarlaMetriDatabase = db,
 ): Promise<SoilAnalysis> {
   const now = new Date().toISOString();
-  const existing = input.id ? await targetDb.soil_analyses.get(input.id) : undefined;
+  const sanitizedCost =
+    input.costTry !== undefined &&
+    Number.isFinite(input.costTry) &&
+    input.costTry > 0
+      ? Math.round(input.costTry * 100) / 100
+      : undefined;
 
-  const record: SoilAnalysis = {
-    id: input.id ?? createUuid(),
-    fieldId: input.fieldId,
-    analysisDate: input.analysisDate,
-    labName: input.labName?.trim() || undefined,
-    sampleDepthCm: input.sampleDepthCm?.trim() || undefined,
-    ph: input.ph,
-    organicMatterPercent: input.organicMatterPercent,
-    phosphorus: input.phosphorus,
-    potassium: input.potassium,
-    limePercent: input.limePercent,
-    salinityEc: input.salinityEc,
-    texture: input.texture || undefined,
-    nitrogenPercent: input.nitrogenPercent,
-    microElements:
-      input.microElements && Object.keys(input.microElements).length > 0
-        ? input.microElements
-        : undefined,
-    recommendations: input.recommendations?.trim() || undefined,
-    createdAt: existing?.createdAt ?? now,
-    updatedAt: now,
-  };
+  let savedRecord!: SoilAnalysis;
 
-  await targetDb.soil_analyses.put(record);
-  return record;
+  await targetDb.transaction(
+    'rw',
+    [
+      targetDb.soil_analyses,
+      targetDb.crop_seasons,
+      targetDb.financial_records,
+      targetDb.sync_deletions,
+    ],
+    async () => {
+      const existing = input.id ? await targetDb.soil_analyses.get(input.id) : undefined;
+
+      const record: SoilAnalysis = {
+        id: input.id ?? createUuid(),
+        fieldId: input.fieldId,
+        analysisDate: input.analysisDate,
+        labName: input.labName?.trim() || undefined,
+        sampleDepthCm: input.sampleDepthCm?.trim() || undefined,
+        ph: input.ph,
+        organicMatterPercent: input.organicMatterPercent,
+        phosphorus: input.phosphorus,
+        potassium: input.potassium,
+        limePercent: input.limePercent,
+        salinityEc: input.salinityEc,
+        texture: input.texture || undefined,
+        nitrogenPercent: input.nitrogenPercent,
+        microElements:
+          input.microElements && Object.keys(input.microElements).length > 0
+            ? input.microElements
+            : undefined,
+        recommendations: input.recommendations?.trim() || undefined,
+        costTry: sanitizedCost,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      await targetDb.soil_analyses.put(record);
+      savedRecord = record;
+
+      // Analiz maliyeti varsa Gelir & Gider sekmesine otomatik "Toprak Analizi" gideri olarak senkronize et
+      const existingFinRecords = await targetDb.financial_records
+        .where('soilAnalysisId')
+        .equals(record.id)
+        .toArray();
+
+      if (sanitizedCost !== undefined) {
+        const fieldSeasons = await targetDb.crop_seasons
+          .where('fieldId')
+          .equals(record.fieldId)
+          .toArray();
+        const resolvedSeasonId =
+          resolveSeasonIdForUnlinkedDate(record.analysisDate, fieldSeasons) ??
+          fieldSeasons.find((s) => s.status === 'active')?.id;
+
+        const primaryFin = existingFinRecords[0];
+        const finRecord: FinancialRecord = {
+          id: primaryFin?.id ?? createUuid(),
+          fieldId: record.fieldId,
+          seasonId: primaryFin?.seasonId ?? resolvedSeasonId,
+          soilAnalysisId: record.id,
+          recordType: 'expense',
+          category: 'Toprak Analizi',
+          date: record.analysisDate,
+          amountTry: sanitizedCost,
+          counterparty: record.labName,
+          notes: record.labName
+            ? `Toprak analizi (${record.labName})`
+            : 'Toprak analizi maliyeti',
+          createdAt: primaryFin?.createdAt ?? now,
+          updatedAt: now,
+        };
+        await targetDb.financial_records.put(finRecord);
+
+        // Varsa fazladan bağlı kayıtları temizle
+        if (existingFinRecords.length > 1) {
+          const extraIds = existingFinRecords.slice(1).map((r) => r.id);
+          await targetDb.financial_records.bulkDelete(extraIds);
+          await queueSyncDeletions(targetDb, 'financial_records', extraIds, now);
+        }
+      } else if (existingFinRecords.length > 0) {
+        const finIds = existingFinRecords.map((r) => r.id);
+        await targetDb.financial_records.bulkDelete(finIds);
+        await queueSyncDeletions(targetDb, 'financial_records', finIds, now);
+      }
+    },
+  );
+
+  return savedRecord;
 }
 
 export async function deleteSoilAnalysis(
@@ -1503,8 +1885,18 @@ export async function deleteSoilAnalysis(
   const deletedAt = new Date().toISOString();
   await targetDb.transaction(
     'rw',
-    [targetDb.soil_analyses, targetDb.sync_deletions],
+    [targetDb.soil_analyses, targetDb.financial_records, targetDb.sync_deletions],
     async () => {
+      const linkedFinIds = (
+        await targetDb.financial_records
+          .where('soilAnalysisId')
+          .equals(analysisId)
+          .primaryKeys()
+      ) as string[];
+      if (linkedFinIds.length > 0) {
+        await targetDb.financial_records.bulkDelete(linkedFinIds);
+        await queueSyncDeletions(targetDb, 'financial_records', linkedFinIds, deletedAt);
+      }
       await targetDb.soil_analyses.delete(analysisId);
       await queueSyncDeletions(targetDb, 'soil_analyses', [analysisId], deletedAt);
     },

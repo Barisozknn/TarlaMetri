@@ -4,6 +4,7 @@ import {
   PenTool,
   MapPin,
   Sprout,
+  PauseCircle,
   Trash2,
   Map as MapIcon,
   Layers,
@@ -16,6 +17,7 @@ import {
   LAND_USE_LABELS,
   OWNERSHIP_LABELS,
   getFieldLandUse,
+  isFallowCrop,
   isNonCropLandUse,
 } from '../../constants/crops';
 import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
@@ -297,12 +299,22 @@ export function FieldList({
                             {LAND_USE_LABELS[landUse].label}
                           </span>
                         ) : (
-                          field.currentCrop && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                              <Sprout className="h-3 w-3" />
+                          field.currentCrop &&
+                          (isFallowCrop(field.currentCrop) ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-stone-200/80 px-2 py-0.5 text-[10px] font-semibold text-stone-800">
+                              <PauseCircle
+                                className="h-3 w-3 text-stone-600"
+                                data-testid="fallow-crop-icon"
+                                aria-hidden="true"
+                              />
                               {field.currentCrop}
                             </span>
-                          )
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                              <Sprout className="h-3 w-3" aria-hidden="true" />
+                              {field.currentCrop}
+                            </span>
+                          ))
                         )}
                       </div>
                       <h3 className="mt-1.5 truncate text-sm font-bold text-stone-900">

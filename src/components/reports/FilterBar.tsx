@@ -68,12 +68,31 @@ export function FilterBar({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'tr-TR'));
   }, [fields, seasons]);
 
+  const availableSeasonLabels = useMemo(() => {
+    const latestPlantingByLabel = new Map<string, string>();
+    for (const s of seasons) {
+      const lbl = s.seasonLabel?.trim();
+      if (!lbl) continue;
+      const prev = latestPlantingByLabel.get(lbl) ?? '';
+      if (s.plantingDate > prev) {
+        latestPlantingByLabel.set(lbl, s.plantingDate);
+      }
+    }
+    return Array.from(latestPlantingByLabel.entries())
+      .sort(
+        (a, b) =>
+          b[1].localeCompare(a[1]) || b[0].localeCompare(a[0], 'tr-TR'),
+      )
+      .map(([lbl]) => lbl);
+  }, [seasons]);
+
   const hasActiveFilter =
     Boolean(value.startDate) ||
     Boolean(value.endDate) ||
     value.fieldIds.length > 0 ||
     value.types.length > 0 ||
-    Boolean(value.cropName);
+    Boolean(value.cropName) ||
+    Boolean(value.seasonLabel);
 
   const handlePresetClick = (preset: DatePresetId) => {
     setActivePreset(preset);
@@ -200,6 +219,20 @@ export function FilterBar({
                 {availableCrops.map((crop) => (
                   <option key={crop} value={crop}>
                     {crop}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Sezon etiketine göre filtrele"
+                value={value.seasonLabel}
+                onChange={(e) => onChange({ ...value, seasonLabel: e.target.value })}
+                className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="">Tüm Sezonlar</option>
+                {availableSeasonLabels.map((lbl) => (
+                  <option key={lbl} value={lbl}>
+                    {lbl}
                   </option>
                 ))}
               </select>

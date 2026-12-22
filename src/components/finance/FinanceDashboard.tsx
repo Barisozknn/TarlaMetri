@@ -27,6 +27,7 @@ import {
   type DatePresetId,
 } from '../../utils/historyFilter';
 import { calculateProfitability } from '../../utils/profitCalculator';
+import { resolveSeasonIdForUnlinkedDate } from '../../utils/seasonComparator';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import {
   COMPACT_FIELD_PICKER_THRESHOLD,
@@ -66,6 +67,7 @@ export function FinanceDashboard({
   const [fieldFilter, setFieldFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | FinancialRecordType>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [seasonLabelFilter, setSeasonLabelFilter] = useState('all');
   const [pendingDeleteRecord, setPendingDeleteRecord] =
     useState<FinancialRecord | null>(null);
 
@@ -94,6 +96,24 @@ export function FinanceDashboard({
     return map;
   }, [seasons]);
 
+  const availableSeasonLabels = useMemo(() => {
+    const latestByLabel = new Map<string, string>();
+    for (const s of seasons) {
+      const lbl = s.seasonLabel?.trim();
+      if (!lbl) continue;
+      const prev = latestByLabel.get(lbl) ?? '';
+      if (s.plantingDate > prev) {
+        latestByLabel.set(lbl, s.plantingDate);
+      }
+    }
+    return Array.from(latestByLabel.entries())
+      .sort(
+        (a, b) =>
+          b[1].localeCompare(a[1]) || b[0].localeCompare(a[0], 'tr-TR'),
+      )
+      .map(([lbl]) => lbl);
+  }, [seasons]);
+
   const applyDatePreset = (preset: DatePresetId) => {
     const range = getDateRangeForPreset(preset);
     setActiveDatePreset(preset);
@@ -106,7 +126,8 @@ export function FinanceDashboard({
     Boolean(endDate) ||
     fieldFilter !== 'all' ||
     typeFilter !== 'all' ||
-    categoryFilter !== 'all';
+    categoryFilter !== 'all' ||
+    seasonLabelFilter !== 'all';
 
   const resetAllFilters = () => {
     setActiveDatePreset('all');
@@ -115,6 +136,7 @@ export function FinanceDashboard({
     setFieldFilter('all');
     setTypeFilter('all');
     setCategoryFilter('all');
+    setSeasonLabelFilter('all');
   };
 
   const allCategories = useMemo(
@@ -139,6 +161,17 @@ export function FinanceDashboard({
         }
         if (typeFilter !== 'all' && rec.recordType !== typeFilter) return false;
         if (categoryFilter !== 'all' && rec.category !== categoryFilter) return false;
+        if (seasonLabelFilter !== 'all') {
+          let matchedSeason = rec.seasonId ? seasonMap.get(rec.seasonId) : undefined;
+          if (!matchedSeason && rec.fieldId) {
+            const fieldSeasons = seasonsByFieldId.get(rec.fieldId);
+            if (fieldSeasons && fieldSeasons.length > 0) {
+              const resolvedId = resolveSeasonIdForUnlinkedDate(recDate, fieldSeasons);
+              if (resolvedId) matchedSeason = seasonMap.get(resolvedId);
+            }
+          }
+          if (matchedSeason?.seasonLabel !== seasonLabelFilter) return false;
+        }
         if (q) {
           const fname = rec.fieldId ? fieldMap.get(rec.fieldId) ?? '' : 'Genel İşletme';
           const hay = [rec.category, fname, rec.counterparty, rec.notes]
@@ -161,8 +194,11 @@ export function FinanceDashboard({
     fieldFilter,
     typeFilter,
     categoryFilter,
+    seasonLabelFilter,
     searchQuery,
     fieldMap,
+    seasonMap,
+    seasonsByFieldId,
   ]);
 
   // Dekara Net Kazanç hesabında sadece seçili tarlanın (veya tüm tarlaların) alanını kullan
@@ -355,6 +391,20 @@ export function FinanceDashboard({
             {allCategories.map((c) => (
               <option key={c} value={c}>
                 {c}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Finans sezon filtresi"
+            value={seasonLabelFilter}
+            onChange={(e) => setSeasonLabelFilter(e.target.value)}
+            className="h-8 rounded-lg border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700"
+          >
+            <option value="all">Tüm Sezonlar</option>
+            {availableSeasonLabels.map((lbl) => (
+              <option key={lbl} value={lbl}>
+                {lbl}
               </option>
             ))}
           </select>
@@ -554,11 +604,16 @@ export function FinanceDashboard({
 
       {/* Gelir & Gider Kayıt Listesi */}
       <section className="rounded-2xl border border-stone-200 bg-white shadow-xs">
-        <div className="border-b border-stone-100 px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5">
           <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
             <Wallet className="h-4 w-4 text-emerald-700" />
             Finans Hareketleri ({filteredRecords.length})
           </h3>
+          {filteredRecords.length > 5 && (
+            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
+              Kaydırılabilir
+            </span>
+          )}
         </div>
 
         {filteredRecords.length === 0 ? (
@@ -568,7 +623,13 @@ export function FinanceDashboard({
             başlayabilirsiniz.
           </div>
         ) : (
-          <div className="divide-y divide-stone-100">
+          <div
+            data-testid="finance-ledger-list"
+            className={[
+              'divide-y divide-stone-100',
+              filteredRecords.length > 5 ? 'max-h-[380px] overflow-y-auto' : '',
+            ].join(' ')}
+          >
             {filteredRecords.map((rec) => {
               const isIncome = rec.recordType === 'income';
               const fieldLabel = rec.fieldId

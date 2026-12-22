@@ -96,6 +96,7 @@ export function SoilAnalysisForm({
   const [zn, setZn] = useState('');
   const [mn, setMn] = useState('');
   const [cu, setCu] = useState('');
+  const [costTry, setCostTry] = useState('');
   const [recommendations, setRecommendations] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
@@ -150,6 +151,9 @@ export function SoilAnalysisForm({
       setZn(znVal !== undefined ? String(znVal) : '');
       setMn(mnVal !== undefined ? String(mnVal) : '');
       setCu(cuVal !== undefined ? String(cuVal) : '');
+      setCostTry(
+        initialAnalysis.costTry !== undefined ? String(initialAnalysis.costTry) : '',
+      );
       setRecommendations(initialAnalysis.recommendations ?? '');
       setErrorMsg(null);
       setSubmitting(false);
@@ -173,6 +177,7 @@ export function SoilAnalysisForm({
     setZn('');
     setMn('');
     setCu('');
+    setCostTry('');
     setRecommendations('');
     setErrorMsg(null);
     setSubmitting(false);
@@ -241,6 +246,7 @@ export function SoilAnalysisForm({
 
     setSubmitting(true);
     try {
+      const costNum = parseOptionalNumber(costTry);
       await onSave({
         id: initialAnalysis?.id,
         fieldId,
@@ -257,6 +263,7 @@ export function SoilAnalysisForm({
         nitrogenPercent: nNum,
         microElements: Object.keys(microElements).length > 0 ? microElements : undefined,
         recommendations: recommendations.trim() || undefined,
+        costTry: costNum !== undefined && costNum > 0 ? costNum : undefined,
       });
       onClose();
     } catch (err) {
@@ -638,19 +645,40 @@ export function SoilAnalysisForm({
               )}
             </div>
 
-            {/* Laboratuvar Gübre Tavsiyesi */}
-            <div>
-              <label className="block text-xs font-semibold text-stone-700">
-                Laboratuvar Gübre Tavsiyesi / Not (Opsiyonel)
-              </label>
-              <textarea
-                rows={2}
-                aria-label="Laboratuvar gübre tavsiyesi"
-                value={recommendations}
-                onChange={(e) => setRecommendations(e.target.value)}
-                placeholder="Örn: Ekimle 20 kg/da DAP, baharda 25 kg/da Üre önerildi..."
-                className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
-              />
+            {/* Analiz Maliyeti & Laboratuvar Gübre Tavsiyesi */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-semibold text-stone-700">
+                  Analiz Maliyeti (TL — Opsiyonel)
+                </label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  aria-label="Toprak analizi maliyeti TL"
+                  value={costTry}
+                  onChange={(e) => setCostTry(e.target.value)}
+                  placeholder="Örn: 850"
+                  className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+                <p className="mt-1 text-[10px] leading-snug text-stone-500">
+                  Girilirse Gelir &amp; Gider&apos;e otomatik &quot;Toprak Analizi&quot; gideri olarak yansır.
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-stone-700">
+                  Laboratuvar Gübre Tavsiyesi / Not (Opsiyonel)
+                </label>
+                <textarea
+                  rows={2}
+                  aria-label="Laboratuvar gübre tavsiyesi"
+                  value={recommendations}
+                  onChange={(e) => setRecommendations(e.target.value)}
+                  placeholder="Örn: Ekimle 20 kg/da DAP, baharda 25 kg/da Üre önerildi..."
+                  className="mt-1 w-full rounded-xl border border-stone-300 bg-white px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none"
+                />
+              </div>
             </div>
 
             {errorMsg && (

@@ -9,6 +9,7 @@ export const EXPENSE_CATEGORIES: string[] = [
   'İşçilik / Biçerdöver',
   'Kira (İcar)',
   'Sigorta / TARSİM',
+  'Toprak Analizi',
   'Diğer Gider',
 ];
 

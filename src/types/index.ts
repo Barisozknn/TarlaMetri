@@ -181,6 +181,7 @@ export interface SoilAnalysis {
   nitrogenPercent?: number;
   microElements?: Record<string, number>;
   recommendations?: string;
+  costTry?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -192,6 +193,7 @@ export interface FinancialRecord {
   fieldId?: string;
   seasonId?: string;
   activityId?: string;
+  soilAnalysisId?: string;
   recordType: FinancialRecordType;
   category: string;
   date: string;

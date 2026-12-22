@@ -35,6 +35,8 @@ interface SeasonComparisonPanelProps {
   seasons: CropSeason[];
   activities: FieldActivity[];
   financialRecords?: FinancialRecord[];
+  /** Raporlar üst filtresinde seçili tarla ID'leri (öncelikli seçim olarak kullanılır) */
+  filteredFieldIds?: string[];
   rainfallFetcher?: (
     fieldId: string,
     lat: number,
@@ -110,6 +112,7 @@ export function SeasonComparisonPanel({
   seasons,
   activities,
   financialRecords = [],
+  filteredFieldIds = [],
   rainfallFetcher = fetchSeasonalRainfall,
 }: SeasonComparisonPanelProps) {
   const actionableFields = useMemo(
@@ -130,14 +133,28 @@ export function SeasonComparisonPanel({
     return map;
   }, [seasons]);
 
-  const defaultFieldId = useMemo(() => {
+  const filteredFieldIdsKey = filteredFieldIds.join(',');
+
+  const preferredFieldId = useMemo(() => {
+    if (filteredFieldIds.length > 0) {
+      const filterSet = new Set(filteredFieldIds);
+      const filteredActionable = actionableFields.filter((f) =>
+        filterSet.has(f.id),
+      );
+      if (filteredActionable.length > 0) {
+        const filteredWithMultiple = filteredActionable.find(
+          (f) => (seasonsByField.get(f.id)?.length ?? 0) >= 2,
+        );
+        return filteredWithMultiple?.id ?? filteredActionable[0].id;
+      }
+    }
     const withMultiple = actionableFields.find(
       (f) => (seasonsByField.get(f.id)?.length ?? 0) >= 2,
     );
     return withMultiple?.id ?? actionableFields[0]?.id ?? '';
-  }, [actionableFields, seasonsByField]);
+  }, [actionableFields, seasonsByField, filteredFieldIds]);
 
-  const [selectedFieldId, setSelectedFieldId] = useState<string>(defaultFieldId);
+  const [manualFieldId, setManualFieldId] = useState<string | null>(null);
   const [seasonAId, setSeasonAId] = useState<string>('');
   const [seasonBId, setSeasonBId] = useState<string>('');
   const [rainA, setRainA] = useState<SeasonalRainfallSummary | null>(null);
@@ -146,10 +163,16 @@ export function SeasonComparisonPanel({
   const [rainError, setRainError] = useState<string | null>(null);
   const [rainRefreshTick, setRainRefreshTick] = useState(0);
 
-  // Tarla listesi değiştiğinde geçerli seçimi koru
-  const effectiveFieldId = actionableFields.some((f) => f.id === selectedFieldId)
-    ? selectedFieldId
-    : defaultFieldId;
+  // Üst filtredeki tarla seçimi değiştiğinde manuel geçersiz kılmayı sıfırla (üst filtre önceliklidir)
+  useEffect(() => {
+    setManualFieldId(null);
+  }, [filteredFieldIdsKey]);
+
+  // Elle seçilen tarla hâlâ mevcutsa onu göster, yoksa üst filtre / varsayılan tarlayı kullan
+  const effectiveFieldId =
+    manualFieldId && actionableFields.some((f) => f.id === manualFieldId)
+      ? manualFieldId
+      : preferredFieldId;
 
   const selectedField = useMemo(
     () => actionableFields.find((f) => f.id === effectiveFieldId) ?? null,
@@ -283,7 +306,7 @@ export function SeasonComparisonPanel({
             <SearchableFieldSingleSelect
               fields={actionableFields}
               value={effectiveFieldId}
-              onChange={setSelectedFieldId}
+              onChange={(nextId) => setManualFieldId(nextId)}
               title="Kıyaslanacak Tarlayı Seçin"
               ariaLabel="Kıyaslanacak tarla"
               buttonClassName="h-9"
@@ -294,7 +317,7 @@ export function SeasonComparisonPanel({
             <select
               aria-label="Kıyaslanacak tarla"
               value={effectiveFieldId}
-              onChange={(e) => setSelectedFieldId(e.target.value)}
+              onChange={(e) => setManualFieldId(e.target.value)}
               className="h-9 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-800 focus:border-emerald-600 focus:outline-none"
             >
               {actionableFields.map((f) => {

@@ -36,6 +36,10 @@ export interface SprayingEvaluation {
   label: string;
   reasons: string[];
   summaryText: string;
+  /** GRDC / FAO Delta-T (Kuru − Yaş termometre farkı, °C; ideal 2–8°C) */
+  deltaT: number;
+  /** Hava sıcaklığı ile çiy noktası arasındaki fark (T − Td, °C; ≤1°C yoğun çiy riski) */
+  dewPointSpreadC: number;
 }
 
 export interface SprayingWindow {
@@ -45,6 +49,9 @@ export interface SprayingWindow {
   avgWindKmh: number;
   avgTempC: number;
   maxRainProb: number;
+  /** 'ideal' = tamamen yeşil saatler, 'caution' = yeşil saat yoksa yağışsız/rüzgarsız en iyi dikkatli pencereler */
+  quality: 'ideal' | 'caution';
+  cautionHint?: string;
 }
 
 export interface AgriculturalWeatherAlert {
@@ -78,7 +85,44 @@ export function formatWindDirectionTR(deg: number): string {
 }
 
 /**
+ * Stull (2011) ampirik yaş termometre formülü ile Delta-T (T − Tw, °C) hesaplar.
+ * Kaynak: Stull, R. (2011), Journal of Applied Meteorology and Climatology, 50(11), 2267–2269;
+ * GRDC / FAO Spray Application Delta-T Rehberi (İdeal: 2–8°C, >10°C yüksek buharlaşma).
+ */
+export function calculateDeltaT(temperatureC: number, humidityPercent: number): number {
+  const rh = Math.max(5, Math.min(100, humidityPercent));
+  const t = temperatureC;
+  const wetBulb =
+    t * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) +
+    Math.atan(t + rh) -
+    Math.atan(rh - 1.676331) +
+    0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh) -
+    4.686035;
+  return Math.round(Math.max(0, t - wetBulb) * 10) / 10;
+}
+
+/**
+ * Magnus-Tetens formülüyle çiy noktası sıcaklığını (Td, °C) hesaplar.
+ */
+export function calculateDewPointC(temperatureC: number, humidityPercent: number): number {
+  const rh = Math.max(1, Math.min(100, humidityPercent));
+  const a = 17.625;
+  const b = 243.04;
+  const gamma = Math.log(rh / 100) + (a * temperatureC) / (b + temperatureC);
+  const td = (b * gamma) / (a - gamma);
+  return Math.round(td * 10) / 10;
+}
+
+function extractHourOfDay(isoTime: string): number | null {
+  const match = /T(\d{2}):/.exec(isoTime);
+  if (!match) return null;
+  const h = Number(match[1]);
+  return Number.isFinite(h) ? h : null;
+}
+
+/**
  * Belirli bir saat dilimi (ve önümüzdeki 3 saatteki yağış beklentisi) için
+ * FAO (2001), USDA / ISO 22369, GRDC Delta-T ve BKÜ uygulama esaslarına göre
  * tarımsal ilaçlama uygunluğunu değerlendirir.
  */
 export function evaluateSprayingHour(
@@ -88,18 +132,30 @@ export function evaluateSprayingHour(
   const criticalReasons: string[] = [];
   const cautionReasons: string[] = [];
 
-  // 1. Rüzgar kontrolü (Sürüklenme / drift riski)
-  if (point.windSpeedKmh > 18) {
+  const deltaT = calculateDeltaT(point.temperatureC, point.humidityPercent);
+  const dewPointC = calculateDewPointC(point.temperatureC, point.humidityPercent);
+  const dewPointSpreadC =
+    Math.round(Math.max(0, point.temperatureC - dewPointC) * 10) / 10;
+  const hourOfDay = extractHourOfDay(point.time);
+  const isNightOrDawn =
+    hourOfDay !== null && (hourOfDay >= 20 || hourOfDay <= 6);
+
+  // 1. Rüzgar kontrolü — FAO (2001) & USDA / ISO 22369: 3–15 km/s ideal, 15–19 dikkatli, >19 uygun değil
+  if (point.windSpeedKmh > 19) {
     criticalReasons.push(
       `Rüzgar ${Math.round(point.windSpeedKmh)} km/s — Sürüklenme (drift) riski nedeniyle ilaçlama önerilmez.`,
     );
-  } else if (point.windSpeedKmh >= 12) {
+  } else if (point.windSpeedKmh >= 15) {
     cautionReasons.push(
-      `Rüzgar ${Math.round(point.windSpeedKmh)} km/s — Sürüklenme riskine karşı düşük basınç / drift önleyici meme kullanın.`,
+      `Rüzgar ${Math.round(point.windSpeedKmh)} km/s — 15 km/s üzeri sürüklenme riskine karşı düşük basınç / hava emişli (drift önleyici) meme kullanın.`,
+    );
+  } else if (point.windSpeedKmh < 2.5 && isNightOrDawn) {
+    cautionReasons.push(
+      `Çok durgun hava (${point.windSpeedKmh.toFixed(1)} km/s, gece/şafak) — Sıcaklık inversiyonu nedeniyle ince damlacıklar havada asılı kalabilir.`,
     );
   }
 
-  // 2. Anlık ve önümüzdeki 3 saatlik yağış kontrolü (İlacın yıkanma riski)
+  // 2. Anlık ve önümüzdeki 3 saatlik yağış kontrolü (Rainfastness / yıkanma riski)
   if (point.precipitationMm >= 0.2 || point.precipitationProbability >= 40) {
     criticalReasons.push(
       `Yağış riski yüksek (%${Math.round(point.precipitationProbability)}) — İlaç yapraktan yıkanabilir.`,
@@ -119,7 +175,7 @@ export function evaluateSprayingHour(
     }
   }
 
-  // 3. Sıcaklık kontrolü (Don / fitotoksisite / buharlaşma)
+  // 3. Sıcaklık kontrolü (FAO 2001 / BKÜ etiket esasları: 8–28°C ideal, 5–8 & 28–32 dikkatli, <5 & >32 uygun değil)
   if (point.temperatureC < 5) {
     criticalReasons.push(
       `Sıcaklık çok düşük (${point.temperatureC.toFixed(1)}°C) — Soğuk/don stresi nedeniyle ilaçlama uygun değil.`,
@@ -128,24 +184,28 @@ export function evaluateSprayingHour(
     criticalReasons.push(
       `Sıcaklık aşırı yüksek (${point.temperatureC.toFixed(1)}°C) — Buharlaşma ve bitki yanıklığı riski var.`,
     );
-  } else if (point.temperatureC < 10) {
+  } else if (point.temperatureC < 8) {
     cautionReasons.push(
-      `Hava serin (${point.temperatureC.toFixed(1)}°C) — İlaç etkinliği yavaşlayabilir.`,
+      `Hava serin (${point.temperatureC.toFixed(1)}°C) — Sistemik ot ilaçlarında etkinlik yavaşlayabilir; ürün etiketindeki alt sıcaklığı kontrol edin.`,
     );
   } else if (point.temperatureC > 28) {
     cautionReasons.push(
-      `Sıcaklık yükseliyor (${point.temperatureC.toFixed(1)}°C) — Buharlaşma riski artıyor.`,
+      `Sıcaklık yükseliyor (${point.temperatureC.toFixed(1)}°C) — Buharlaşma ve fitotoksisite riski artıyor.`,
     );
   }
 
-  // 4. Bağıl nem kontrolü
-  if (point.humidityPercent < 40) {
+  // 4. Delta-T (buharlaşma) ve Çiy Noktası (ıslak yaprak) kontrolü — GRDC / FAO Delta-T
+  if (deltaT > 10) {
     cautionReasons.push(
-      `Bağıl nem düşük (%${Math.round(point.humidityPercent)}) — Damlacıklar hızlı buharlaşabilir.`,
+      `Yüksek buharlaşma riski (Delta-T ${deltaT.toLocaleString('tr-TR')}°C, nem %${Math.round(point.humidityPercent)}) — Damlacıklar hedefe ulaşmadan buharlaşabilir; iri damla memesi veya serin saat seçin.`,
     );
-  } else if (point.humidityPercent > 85) {
+  } else if (deltaT > 8 || point.humidityPercent < 35) {
     cautionReasons.push(
-      `Bağıl nem çok yüksek (%${Math.round(point.humidityPercent)}) — Çiy / ıslak yaprak riski.`,
+      `Düşük nem / buharlaşma riski (Delta-T ${deltaT.toLocaleString('tr-TR')}°C, nem %${Math.round(point.humidityPercent)}) — İnce damlacıklar hızlı buharlaşabilir.`,
+    );
+  } else if (point.humidityPercent >= 93 || dewPointSpreadC <= 1.0) {
+    cautionReasons.push(
+      `Yoğun çiy / ıslak yaprak riski (nem %${Math.round(point.humidityPercent)}, çiy noktasına ${dewPointSpreadC.toLocaleString('tr-TR')}°C) — Yaprak yüzeyi ıslaksa ilaç akabilir.`,
     );
   }
 
@@ -155,6 +215,8 @@ export function evaluateSprayingHour(
       label: 'İlaçlamaya Uygun Değil',
       reasons: [...criticalReasons, ...cautionReasons],
       summaryText: criticalReasons[0],
+      deltaT,
+      dewPointSpreadC,
     };
   }
 
@@ -164,6 +226,8 @@ export function evaluateSprayingHour(
       label: 'Dikkatli / Sınırda',
       reasons: cautionReasons,
       summaryText: cautionReasons[0],
+      deltaT,
+      dewPointSpreadC,
     };
   }
 
@@ -171,61 +235,58 @@ export function evaluateSprayingHour(
     status: 'suitable',
     label: 'İlaçlamaya Uygun',
     reasons: [
-      `Rüzgar ${Math.round(point.windSpeedKmh)} km/s, sıcaklık ${point.temperatureC.toFixed(1)}°C ve yağış riski düşük — İlaçlama için ideal.`,
+      `Rüzgar ${Math.round(point.windSpeedKmh)} km/s, sıcaklık ${point.temperatureC.toFixed(1)}°C, Delta-T ${deltaT.toLocaleString('tr-TR')}°C ve yağış riski düşük — İlaçlama için ideal.`,
     ],
-    summaryText: `Rüzgar ${Math.round(point.windSpeedKmh)} km/s, sıcaklık ${point.temperatureC.toFixed(1)}°C — İlaçlama için ideal.`,
+    summaryText: `Rüzgar ${Math.round(point.windSpeedKmh)} km/s, sıcaklık ${point.temperatureC.toFixed(1)}°C (Delta-T ${deltaT.toLocaleString('tr-TR')}°C) — İlaçlama için ideal.`,
+    deltaT,
+    dewPointSpreadC,
   };
 }
 
-/**
- * Önümüzdeki 48 saat içindeki ardışık "suitable" (ilaçlamaya uygun) saatleri
- * en pratik zaman pencereleri halinde gruplar.
- */
-export function findBestSprayingWindows(
-  hourly: HourlyWeatherPoint[],
-  horizonHours = 48,
+function groupWindowsByStatus(
+  evaluated: { point: HourlyWeatherPoint; evalResult: SprayingEvaluation }[],
+  targetStatus: 'suitable' | 'caution',
 ): SprayingWindow[] {
-  const slice = hourly.slice(0, horizonHours);
   const windows: SprayingWindow[] = [];
-
-  let currentGroup: HourlyWeatherPoint[] = [];
+  let currentGroup: { point: HourlyWeatherPoint; evalResult: SprayingEvaluation }[] = [];
 
   const flushGroup = () => {
     if (currentGroup.length === 0) return;
     const avgWind =
       Math.round(
-        (currentGroup.reduce((s, p) => s + p.windSpeedKmh, 0) /
+        (currentGroup.reduce((s, item) => s + item.point.windSpeedKmh, 0) /
           currentGroup.length) *
           10,
       ) / 10;
     const avgTemp =
       Math.round(
-        (currentGroup.reduce((s, p) => s + p.temperatureC, 0) /
+        (currentGroup.reduce((s, item) => s + item.point.temperatureC, 0) /
           currentGroup.length) *
           10,
       ) / 10;
     const maxRainProb = Math.max(
-      ...currentGroup.map((p) => p.precipitationProbability),
+      ...currentGroup.map((item) => item.point.precipitationProbability),
     );
 
     windows.push({
-      startTime: currentGroup[0].time,
-      endTime: currentGroup[currentGroup.length - 1].time,
+      startTime: currentGroup[0].point.time,
+      endTime: currentGroup[currentGroup.length - 1].point.time,
       hoursCount: currentGroup.length,
       avgWindKmh: avgWind,
       avgTempC: avgTemp,
       maxRainProb,
+      quality: targetStatus === 'suitable' ? 'ideal' : 'caution',
+      cautionHint:
+        targetStatus === 'caution'
+          ? currentGroup[0].evalResult.summaryText
+          : undefined,
     });
     currentGroup = [];
   };
 
-  for (let i = 0; i < slice.length; i++) {
-    const point = slice[i];
-    const nextThree = hourly.slice(i + 1, i + 4);
-    const evalResult = evaluateSprayingHour(point, nextThree);
-
-    if (evalResult.status === 'suitable') {
-      currentGroup.push(point);
+  for (const item of evaluated) {
+    if (item.evalResult.status === targetStatus) {
+      currentGroup.push(item);
     } else {
       flushGroup();
     }
@@ -233,6 +294,32 @@ export function findBestSprayingWindows(
   flushGroup();
 
   return windows;
+}
+
+/**
+ * Önümüzdeki 48 saat içindeki ardışık "suitable" (ilaçlamaya uygun) saatleri
+ * pencereler halinde gruplar. Tam ideal pencere yoksa, yağışsız/rüzgarsız
+ * en iyi "caution" (dikkatli) pencerelerini gerekçesiyle birlikte yedek olarak döndürür.
+ */
+export function findBestSprayingWindows(
+  hourly: HourlyWeatherPoint[],
+  horizonHours = 48,
+): SprayingWindow[] {
+  const slice = hourly.slice(0, horizonHours);
+  const evaluated = slice.map((point, i) => ({
+    point,
+    evalResult: evaluateSprayingHour(point, hourly.slice(i + 1, i + 4)),
+  }));
+
+  const idealWindows = groupWindowsByStatus(evaluated, 'suitable');
+  if (idealWindows.length > 0) {
+    return idealWindows;
+  }
+
+  // Tam yeşil pencere yoksa yağışsız/uygun rüzgarlı en iyi "dikkatli" pencereleri göster
+  return groupWindowsByStatus(evaluated, 'caution').sort(
+    (a, b) => b.hoursCount - a.hoursCount,
+  );
 }
 
 /**

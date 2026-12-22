@@ -36,19 +36,27 @@ describe('rotationAdvisor — Münavebe (Ekim Nöbeti) Değerlendirme Motoru', (
     expect(getCropRotationFamily('Nadas')).toBe('fallow');
   });
 
-  it('üst üste Ayçiçeği veya 3 sezon içinde tekrar Ayçiçeği ekiminde yüksek risk verir', () => {
+  it('üst üste Ayçiçeği ekiminde yüksek risk verir, 1 sezon tahıl arası (2 yıllık münavebe) uyarısız onaylanır', () => {
     const prev = [makeSeason('s1', 'Ayçiçeği', '2025-04-10', '2024-2025 Sezonu')];
     const directRepeat = evaluateCropRotation('Ayçiçeği', prev);
     expect(directRepeat?.level).toBe('danger');
     expect(directRepeat?.title).toMatch(/Üst üste Ayçiçeği/i);
 
-    const within3 = [
+    const twoYearRotation = [
       makeSeason('s1', 'Ayçiçeği', '2024-04-10', '2023-2024 Sezonu'),
       makeSeason('s2', 'Buğday', '2025-10-15', '2025-2026 Sezonu'),
     ];
-    const frequentRepeat = evaluateCropRotation('Ayçiçeği', within3);
-    expect(frequentRepeat?.level).toBe('danger');
-    expect(frequentRepeat?.badgeLabel).toBe('Sık Ekim Riski');
+    const rotatedSunflower = evaluateCropRotation('Ayçiçeği', twoYearRotation);
+    expect(rotatedSunflower?.level).toBe('good');
+
+    // Şeker Pancarı 3 sezon kuralını korumalı
+    const beetWithin3 = [
+      makeSeason('b1', 'Şeker Pancarı', '2024-04-10', '2023-2024 Sezonu'),
+      makeSeason('b2', 'Buğday', '2025-10-15', '2025-2026 Sezonu'),
+    ];
+    const frequentBeet = evaluateCropRotation('Şeker Pancarı', beetWithin3);
+    expect(frequentBeet?.level).toBe('danger');
+    expect(frequentBeet?.badgeLabel).toBe('Sık Ekim Riski');
   });
 
   it('üst üste Buğday (2. kez warning, 3. kez danger) ve tahıl üstüne tahıl (warning) uyarısı üretir', () => {

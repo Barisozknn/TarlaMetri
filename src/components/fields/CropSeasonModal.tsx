@@ -145,9 +145,14 @@ export function CropSeasonModal({
   const fieldPreviousSeasons = targetField
     ? seasons.filter((s) => s.fieldId === targetField.id)
     : [];
+  const seasonsBeforePlanting = plantingDate
+    ? fieldPreviousSeasons.filter(
+        (s) => s.plantingDate.slice(0, 10) < plantingDate.slice(0, 10),
+      )
+    : fieldPreviousSeasons;
   const rotationAdvice =
-    effectiveCropName && fieldPreviousSeasons.length > 0
-      ? evaluateCropRotation(effectiveCropName, fieldPreviousSeasons)
+    effectiveCropName && seasonsBeforePlanting.length > 0
+      ? evaluateCropRotation(effectiveCropName, seasonsBeforePlanting)
       : null;
   const parsedSeed = seedPerDekar.trim() ? Number(seedPerDekar.replace(',', '.')) : undefined;
   const totalSeedKg =

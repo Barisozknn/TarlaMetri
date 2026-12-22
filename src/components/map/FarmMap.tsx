@@ -69,6 +69,7 @@ interface FarmMapProps {
   onMergeFields?: (fieldA: Field, fieldB: Field) => void;
   onFinishManualDraw?: (parcel: ParsedParcel) => void;
   onStartNewSeason?: (field: Field) => void;
+  onDeleteSeason?: (seasonId: string) => void;
   onQuickActionForField?: (field: Field) => void;
   onOpenPhotosForField?: (field: Field) => void;
   onOpenImport?: () => void;
@@ -246,6 +247,7 @@ export function FarmMap({
   onMergeFields,
   onFinishManualDraw,
   onStartNewSeason,
+  onDeleteSeason,
   onQuickActionForField,
   onOpenPhotosForField,
   onOpenImport,
@@ -1250,6 +1252,7 @@ export function FarmMap({
           mergeCandidate={selectedFieldMergeCandidate}
           onMergeFields={onMergeFields}
           onStartNewSeason={onStartNewSeason}
+          onDeleteSeason={onDeleteSeason}
           onAddActivity={onQuickActionForField}
           onOpenPhotos={onOpenPhotosForField}
         />

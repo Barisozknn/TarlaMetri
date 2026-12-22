@@ -136,4 +136,32 @@ describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması',
     fireEvent.click(screen.getByRole('button', { name: 'Evet, Birleştir' }));
     expect(onMergeFields).toHaveBeenCalledWith(splitA, splitB);
   });
+
+  it('Nadas seçili tarlada normal ürün filizi yerine farklı Nadas dinlendirme simgesi gösterir', () => {
+    const fallowField: Field = {
+      ...sampleField,
+      id: 'nadas-1',
+      customName: 'Amcamın Yer',
+      currentCrop: 'Nadas',
+    };
+    const wheatField: Field = {
+      ...sampleField,
+      id: 'wheat-1',
+      customName: 'Buğday Tarlası',
+      currentCrop: 'Buğday',
+    };
+
+    render(
+      <FieldList
+        fields={[fallowField, wheatField]}
+        onOpenImport={vi.fn()}
+        onStartDrawOnMap={vi.fn()}
+        onViewOnMap={vi.fn()}
+        onDeleteField={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('fallow-crop-icon')).toHaveLength(1);
+    expect(screen.getByText('Nadas')).toBeInTheDocument();
+  });
 });

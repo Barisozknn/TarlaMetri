@@ -7,6 +7,7 @@ import {
   Combine,
   Crosshair,
   Sprout,
+  PauseCircle,
   Save,
   MapPin,
   FileText,
@@ -24,6 +25,7 @@ import {
   OWNERSHIP_LABELS,
   getCropColor,
   getFieldLandUse,
+  isFallowCrop,
   isNonCropLandUse,
 } from '../../constants/crops';
 import type {
@@ -53,6 +55,7 @@ interface FieldDetailSheetProps {
   mergeCandidate?: Field | null;
   onMergeFields?: (fieldA: Field, fieldB: Field) => void;
   onStartNewSeason?: (field: Field) => void;
+  onDeleteSeason?: (seasonId: string) => void;
   onAddActivity?: (field: Field) => void;
   onOpenPhotos?: (field: Field) => void;
 }
@@ -69,12 +72,14 @@ export function FieldDetailSheet({
   mergeCandidate = null,
   onMergeFields,
   onStartNewSeason,
+  onDeleteSeason,
   onAddActivity,
   onOpenPhotos,
 }: FieldDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmMerge, setConfirmMerge] = useState(false);
+  const [pendingDeleteSeason, setPendingDeleteSeason] = useState<CropSeason | null>(null);
   const [customName, setCustomName] = useState('');
   const [ownershipType, setOwnershipType] = useState<OwnershipType>('own');
   const [landUseType, setLandUseType] = useState<LandUseType>('cropland');
@@ -191,12 +196,22 @@ export function FieldDetailSheet({
                 {LAND_USE_LABELS[currentLandUse].label}
               </span>
             ) : (
-              field.currentCrop && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
-                  <Sprout className="h-3 w-3" />
+              field.currentCrop &&
+              (isFallowCrop(field.currentCrop) ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-stone-300 bg-stone-200/80 px-2 py-0.5 text-[10px] font-semibold text-stone-800">
+                  <PauseCircle
+                    className="h-3 w-3 text-stone-600"
+                    data-testid="fallow-crop-icon"
+                    aria-hidden="true"
+                  />
                   {field.currentCrop}
                 </span>
-              )
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                  <Sprout className="h-3 w-3" aria-hidden="true" />
+                  {field.currentCrop}
+                </span>
+              ))
             )}
           </div>
           <h3 className="mt-1.5 truncate text-base font-bold text-stone-900">
@@ -410,12 +425,25 @@ export function FieldDetailSheet({
                     Önceki Sezonlar ({pastSeasons.length})
                   </p>
                   <div className="mt-1 flex flex-wrap gap-1">
-                    {pastSeasons.slice(0, 4).map((ps) => (
+                    {pastSeasons.slice(0, 6).map((ps) => (
                       <span
                         key={ps.id}
-                        className="rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200"
+                        className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200"
                       >
-                        {ps.seasonLabel.replace(' Sezonu', '')}: {ps.cropName}
+                        <span>
+                          {ps.seasonLabel.replace(' Sezonu', '')}: {ps.cropName}
+                        </span>
+                        {onDeleteSeason && (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteSeason(ps)}
+                            aria-label={`${ps.seasonLabel} ${ps.cropName} sezonunu sil`}
+                            title="Sezonu sil"
+                            className="rounded text-stone-400 hover:text-red-600"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        )}
                       </span>
                     ))}
                   </div>
@@ -681,6 +709,26 @@ export function FieldDetailSheet({
           onConfirm={() => {
             setConfirmMerge(false);
             onMergeFields(field, mergeCandidate);
+          }}
+        />
+      )}
+
+      {onDeleteSeason && (
+        <ConfirmDeleteModal
+          open={Boolean(pendingDeleteSeason)}
+          title="Sezon Kaydını Sil"
+          message={
+            pendingDeleteSeason
+              ? `"${field.customName}" tarlasına ait "${pendingDeleteSeason.seasonLabel} — ${pendingDeleteSeason.cropName}" sezonunu silmek istediğinizden emin misiniz?`
+              : ''
+          }
+          warningNote="Bu sezona bağlı ekim/işlem ve finans kayıtları da kalıcı olarak kaldırılacaktır."
+          onCancel={() => setPendingDeleteSeason(null)}
+          onConfirm={() => {
+            if (pendingDeleteSeason) {
+              onDeleteSeason(pendingDeleteSeason.id);
+            }
+            setPendingDeleteSeason(null);
           }}
         />
       )}

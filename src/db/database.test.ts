@@ -5,9 +5,12 @@ import {
   TarlaMetriDatabase,
   addFields,
   deleteCropSeason,
+  deleteFieldActivity,
   deleteFieldCascade,
+  deleteSoilAnalysis,
   mergeSplitFieldsRecord,
   migrateLegacyLocalStorageFields,
+  reconcileFieldSeasonsIntegrity,
   recordFieldActivities,
   recordHarvestActivity,
   saveSoilAnalysis,
@@ -542,5 +545,222 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
       .toArray();
     expect(migratedSeasons).toHaveLength(1);
     expect(migratedSoils).toHaveLength(1);
+  });
+
+  it('hasat sonrası tarla boş durumuna düşer; hasat silinirse aktif ürün geri gelir', async () => {
+    const field = makeField('harv-empty-1', 'Kışla Önü');
+    await addFields([field], testDb);
+
+    await startNewCropSeason(
+      {
+        fieldId: 'harv-empty-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+      },
+      testDb,
+    );
+    expect((await testDb.fields.get('harv-empty-1'))?.currentCrop).toBe('Buğday');
+
+    const harvestRes = await recordHarvestActivity(
+      {
+        fieldId: 'harv-empty-1',
+        harvestDate: '2026-07-05',
+        amount: 20,
+        unit: 'ton',
+      },
+      testDb,
+    );
+    expect(harvestRes).not.toBeNull();
+    expect((await testDb.fields.get('harv-empty-1'))?.currentCrop).toBeUndefined();
+
+    // Hasat yanlışlıkla girilip silinirse sezon tekrar aktif ve tarla tekrar Buğday olmalı
+    await deleteFieldActivity(harvestRes!.activity.id, testDb);
+    expect((await testDb.fields.get('harv-empty-1'))?.currentCrop).toBe('Buğday');
+    const reopenedSeason = await testDb.crop_seasons.get(harvestRes!.season.id);
+    expect(reopenedSeason?.status).toBe('active');
+    expect(reopenedSeason?.harvestDate).toBeUndefined();
+  });
+
+  it('ekim işlemini silince bağlı sezon da silinir, tarla durumu güncellenir ve aynı ekim tekrar girilince çift sezon oluşmaz', async () => {
+    const field = makeField('plant-del-1', 'Veli Başı');
+    await addFields([field], testDb);
+
+    // 1) Önceki hasat edilmiş Ayçiçeği sezonu
+    await startNewCropSeason(
+      {
+        fieldId: 'plant-del-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Ayçiçeği',
+        plantingDate: '2025-04-15',
+      },
+      testDb,
+    );
+    await recordHarvestActivity(
+      {
+        fieldId: 'plant-del-1',
+        harvestDate: '2025-09-10',
+        amount: 8,
+        unit: 'ton',
+      },
+      testDb,
+    );
+    expect((await testDb.fields.get('plant-del-1'))?.currentCrop).toBeUndefined();
+
+    // 2) Yeni Buğday ekimi ekle, sonra ekim işlemini sil
+    const wheatSeason1 = await startNewCropSeason(
+      {
+        fieldId: 'plant-del-1',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-20',
+      },
+      testDb,
+    );
+    expect((await testDb.fields.get('plant-del-1'))?.currentCrop).toBe('Buğday');
+
+    const plantingAct = await testDb.field_activities
+      .where('seasonId')
+      .equals(wheatSeason1.id)
+      .filter((a) => a.activityType === 'planting')
+      .first();
+    expect(plantingAct).toBeDefined();
+
+    await deleteFieldActivity(plantingAct!.id, testDb);
+
+    // Bağlı sezon silinmiş ve tarla (önceki sezon hasatlı olduğu için) boş düşmüş olmalı
+    expect(await testDb.crop_seasons.get(wheatSeason1.id)).toBeUndefined();
+    expect((await testDb.fields.get('plant-del-1'))?.currentCrop).toBeUndefined();
+
+    // 3) Aynı tarihte aynı Buğday ekimini tekrar ekle -> toplamda 1 Ayçiçeği + 1 Buğday = 2 sezon olmalı (3 değil!)
+    await startNewCropSeason(
+      {
+        fieldId: 'plant-del-1',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-20',
+      },
+      testDb,
+    );
+    const seasonsAfterReadd = await testDb.crop_seasons
+      .where('fieldId')
+      .equals('plant-del-1')
+      .toArray();
+    expect(seasonsAfterReadd).toHaveLength(2);
+    expect(seasonsAfterReadd.filter((s) => s.cropName === 'Buğday')).toHaveLength(1);
+    expect((await testDb.fields.get('plant-del-1'))?.currentCrop).toBe('Buğday');
+  });
+
+  it('reconcileFieldSeasonsIntegrity eski hayalet kopya sezonları ve hasatlı tarlalardaki eski currentCrop bilgisini güvenli temizler', async () => {
+    const field1 = makeField('rec-1', 'Hayalet Sezonlu Tarla');
+    const fieldManual = { ...makeField('rec-manual', 'Elle Ürünlü Tarla'), currentCrop: 'Arpa' };
+    await addFields([field1, fieldManual], testDb);
+
+    // Gerçek ekim (aktiviteli)
+    await startNewCropSeason(
+      {
+        fieldId: 'rec-1',
+        seasonLabel: '2026-2027 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2026-10-20',
+      },
+      testDb,
+    );
+    // Önceki hatadan kalmış hayalet kopya sezon (0 aktivite, 0 finans, aynı bilgiler)
+    await testDb.crop_seasons.put({
+      id: 'ghost-dup-1',
+      fieldId: 'rec-1',
+      seasonLabel: '2026-2027 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2026-10-20',
+      status: 'harvested',
+      createdAt: '2026-10-20T00:00:00Z',
+      updatedAt: '2026-10-20T00:00:00Z',
+    });
+
+    // Hasat edilmiş ama eski sürümden currentCrop='Buğday' kalmış başka bir tarla
+    const harvestedStale = {
+      ...makeField('rec-harv', 'Hasatlı Eski Tarla'),
+      currentCrop: 'Buğday',
+    };
+    await addFields([harvestedStale], testDb);
+    await testDb.crop_seasons.put({
+      id: 'harv-only-1',
+      fieldId: 'rec-harv',
+      seasonLabel: '2025-2026 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2025-10-10',
+      harvestDate: '2026-07-01',
+      status: 'harvested',
+      createdAt: '2025-10-10T00:00:00Z',
+      updatedAt: '2026-07-01T00:00:00Z',
+    });
+
+    const summary = await reconcileFieldSeasonsIntegrity(testDb);
+    expect(summary.removedDuplicateSeasons).toBe(1);
+    expect(summary.clearedStaleFields).toBe(1);
+
+    expect(await testDb.crop_seasons.get('ghost-dup-1')).toBeUndefined();
+    expect((await testDb.fields.get('rec-harv'))?.currentCrop).toBeUndefined();
+    // Hiç sezonu olmayan elle ürünlü tarlaya dokunulmamalı
+    expect((await testDb.fields.get('rec-manual'))?.currentCrop).toBe('Arpa');
+  });
+
+  it('toprak analizine opsiyonel maliyet girildiğinde Gelir & Gider tablosuna Toprak Analizi gideri yazar, günceller ve siler', async () => {
+    await addFields([makeField('soil-cost-f1', 'Analiz Tarlası')], testDb);
+
+    // 1) Maliyetli analiz kaydet -> otomatik finans kaydı oluşmalı
+    const saved = await saveSoilAnalysis(
+      {
+        fieldId: 'soil-cost-f1',
+        analysisDate: '2026-03-18',
+        labName: 'Edirne Ziraat Lab',
+        ph: 7.4,
+        costTry: 950,
+      },
+      testDb,
+    );
+    expect(saved.costTry).toBe(950);
+
+    let linked = await testDb.financial_records
+      .where('soilAnalysisId')
+      .equals(saved.id)
+      .toArray();
+    expect(linked).toHaveLength(1);
+    expect(linked[0]).toMatchObject({
+      fieldId: 'soil-cost-f1',
+      recordType: 'expense',
+      category: 'Toprak Analizi',
+      amountTry: 950,
+      counterparty: 'Edirne Ziraat Lab',
+    });
+
+    // 2) Maliyet güncellenince aynı finans kaydı güncellenmeli
+    const origFinId = linked[0].id;
+    await saveSoilAnalysis(
+      {
+        id: saved.id,
+        fieldId: 'soil-cost-f1',
+        analysisDate: '2026-03-18',
+        labName: 'Edirne Ziraat Lab',
+        ph: 7.4,
+        costTry: 1200,
+      },
+      testDb,
+    );
+    linked = await testDb.financial_records
+      .where('soilAnalysisId')
+      .equals(saved.id)
+      .toArray();
+    expect(linked).toHaveLength(1);
+    expect(linked[0].id).toBe(origFinId);
+    expect(linked[0].amountTry).toBe(1200);
+
+    // 3) Analiz silinince bağlı finans kaydı da atomik silinmeli
+    await deleteSoilAnalysis(saved.id, testDb);
+    expect(await testDb.soil_analyses.get(saved.id)).toBeUndefined();
+    expect(
+      await testDb.financial_records.where('soilAnalysisId').equals(saved.id).count(),
+    ).toBe(0);
   });
 });

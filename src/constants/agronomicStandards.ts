@@ -40,6 +40,9 @@ export interface TurkishProvinceMeta {
   name: string;
   region: TurkishClimateRegion;
   drylandRainfallBand: DrylandRainfallBand;
+  /** İl merkezi yaklaşık GPS koordinatları (çevrimdışı otomatik il tespiti için) */
+  lat: number;
+  lng: number;
   microclimateNote?: string;
 }
 
@@ -105,87 +108,87 @@ function normalizeTrKey(value: string): string {
  * Kaynak: T.C. Tarım ve Orman Bakanlığı Tarım Havzaları Modeli & MGM 1991–2020 İklim Normalleri.
  */
 export const TURKISH_PROVINCES: TurkishProvinceMeta[] = [
-  { name: 'Adana', region: 'akdeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Adıyaman', region: 'guneydogu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Afyonkarahisar', region: 'ege', drylandRainfallBand: 'semi_arid', microclimateNote: 'İç Ege geçit iklimi; kıyı Ege’ye göre daha serin ve karasal özellik taşır.' },
-  { name: 'Ağrı', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Aksaray', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Amasya', region: 'karadeniz', drylandRainfallBand: 'semi_arid', microclimateNote: 'İç Karadeniz geçit iklimi; kıyıya göre daha kurak, vadi tabanlarında sulu tarım yaygındır.' },
-  { name: 'Ankara', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Antalya', region: 'akdeniz', drylandRainfallBand: 'sub_humid', microclimateNote: 'Sahil kuşağı ile Elmalı/Korkuteli yaylaları arasında belirgin sıcaklık ve rakım farkı bulunur.' },
-  { name: 'Ardahan', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Artvin', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Aydın', region: 'ege', drylandRainfallBand: 'sub_humid' },
-  { name: 'Balıkesir', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Bartın', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Batman', region: 'guneydogu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Bayburt', region: 'karadeniz', drylandRainfallBand: 'semi_arid', microclimateNote: 'Yüksek rakımlı Doğu Karadeniz iç geçit kuşağı.' },
-  { name: 'Bilecik', region: 'marmara', drylandRainfallBand: 'semi_arid' },
-  { name: 'Bingöl', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Bitlis', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Bolu', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Burdur', region: 'akdeniz', drylandRainfallBand: 'semi_arid', microclimateNote: 'Göller Yöresi iç kesim iklimi; sahil Akdeniz’e göre daha serin ve karasaldır.' },
-  { name: 'Bursa', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Çanakkale', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Çankırı', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Çorum', region: 'karadeniz', drylandRainfallBand: 'semi_arid', microclimateNote: 'İç Karadeniz–İç Anadolu geçit kuşağı.' },
-  { name: 'Denizli', region: 'ege', drylandRainfallBand: 'sub_humid' },
-  { name: 'Diyarbakır', region: 'guneydogu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Düzce', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Edirne', region: 'marmara', drylandRainfallBand: 'sub_humid', microclimateNote: 'Trakya (~600 mm/yıl): Meriç/Ergene tabanında çeltik ve sulu tarım, sırt arazilerde yüksek verimli kuru buğday ve ayçiçeği yaygındır.' },
-  { name: 'Elazığ', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', microclimateNote: 'Baraj gölleri etkisiyle Doğu Anadolu ortalamasına göre daha ılıman vadi mikroklimaları vardır.' },
-  { name: 'Erzincan', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Erzurum', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Eskişehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Gaziantep', region: 'guneydogu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Giresun', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Gümüşhane', region: 'karadeniz', drylandRainfallBand: 'semi_arid' },
-  { name: 'Hakkari', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Hatay', region: 'akdeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Iğdır', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', microclimateNote: 'Iğdır Ovası mikrokliması Doğu Anadolu ortalamasından belirgin biçimde daha sıcaktır (sulu şartlarda pamuk/mısır yetişebilen alçak ova).' },
-  { name: 'Isparta', region: 'akdeniz', drylandRainfallBand: 'semi_arid', microclimateNote: 'Göller Yöresi yüksek rakımlı geçit iklimi.' },
-  { name: 'İstanbul', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'İzmir', region: 'ege', drylandRainfallBand: 'sub_humid' },
-  { name: 'Kahramanmaraş', region: 'akdeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Karabük', region: 'karadeniz', drylandRainfallBand: 'semi_arid' },
-  { name: 'Karaman', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kars', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kastamonu', region: 'karadeniz', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kayseri', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kırıkkale', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kırklareli', region: 'marmara', drylandRainfallBand: 'sub_humid', microclimateNote: 'Trakya (~600 mm/yıl): Yüksek verimli kuru buğday, ayçiçeği ve kanola kuşağı.' },
-  { name: 'Kırşehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kilis', region: 'guneydogu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Kocaeli', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Konya', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', microclimateNote: 'Konya Kapalı Havzası (~320 mm/yıl): Kuru şartlarda serin iklim tahılları ve nohut, suluda şeker pancarı/mısır öne çıkar.' },
-  { name: 'Kütahya', region: 'ege', drylandRainfallBand: 'semi_arid', microclimateNote: 'İç Ege geçit iklimi.' },
-  { name: 'Malatya', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Manisa', region: 'ege', drylandRainfallBand: 'sub_humid' },
-  { name: 'Mardin', region: 'guneydogu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Mersin', region: 'akdeniz', drylandRainfallBand: 'sub_humid', microclimateNote: 'Sahil kuşağı ile Toros yaylaları arasında belirgin iklim farkı bulunur.' },
-  { name: 'Muğla', region: 'ege', drylandRainfallBand: 'sub_humid' },
-  { name: 'Muş', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Nevşehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Niğde', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Ordu', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Osmaniye', region: 'akdeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Rize', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Sakarya', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Samsun', region: 'karadeniz', drylandRainfallBand: 'sub_humid', microclimateNote: 'Bafra ve Çarşamba ovaları çeltik ve mısır üretimi için ana havzalardandır.' },
-  { name: 'Siirt', region: 'guneydogu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Sinop', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Sivas', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Şanlıurfa', region: 'guneydogu', drylandRainfallBand: 'semi_arid', microclimateNote: 'GAP sulama alanında pamuk ve mısır, kuru alanlarda kırmızı mercimek ve sert buğday ana desenlerdir.' },
-  { name: 'Şırnak', region: 'guneydogu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Tekirdağ', region: 'marmara', drylandRainfallBand: 'sub_humid', microclimateNote: 'Trakya (~580 mm/yıl): Yağlık ayçiçeği, buğday ve kanola ana üretim kuşağı.' },
-  { name: 'Tokat', region: 'karadeniz', drylandRainfallBand: 'semi_arid' },
-  { name: 'Trabzon', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
-  { name: 'Tunceli', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid' },
-  { name: 'Uşak', region: 'ege', drylandRainfallBand: 'semi_arid', microclimateNote: 'İç Ege geçit iklimi.' },
-  { name: 'Van', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Yalova', region: 'marmara', drylandRainfallBand: 'sub_humid' },
-  { name: 'Yozgat', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid' },
-  { name: 'Zonguldak', region: 'karadeniz', drylandRainfallBand: 'sub_humid' },
+  { name: 'Adana', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 37.0, lng: 35.3213 },
+  { name: 'Adıyaman', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 37.7648, lng: 38.2786 },
+  { name: 'Afyonkarahisar', region: 'ege', drylandRainfallBand: 'semi_arid', lat: 38.7507, lng: 30.5567, microclimateNote: 'İç Ege geçit iklimi; kıyı Ege’ye göre daha serin ve karasal özellik taşır.' },
+  { name: 'Ağrı', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.7191, lng: 43.0503 },
+  { name: 'Aksaray', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.3687, lng: 34.037 },
+  { name: 'Amasya', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 40.6499, lng: 35.8353, microclimateNote: 'İç Karadeniz geçit iklimi; kıyıya göre daha kurak, vadi tabanlarında sulu tarım yaygındır.' },
+  { name: 'Ankara', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.9334, lng: 32.8597 },
+  { name: 'Antalya', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 36.8969, lng: 30.7133, microclimateNote: 'Sahil kuşağı ile Elmalı/Korkuteli yaylaları arasında belirgin sıcaklık ve rakım farkı bulunur.' },
+  { name: 'Ardahan', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 41.1105, lng: 42.7022 },
+  { name: 'Artvin', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.1828, lng: 41.8183 },
+  { name: 'Aydın', region: 'ege', drylandRainfallBand: 'sub_humid', lat: 37.856, lng: 27.8416 },
+  { name: 'Balıkesir', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 39.6484, lng: 27.8826 },
+  { name: 'Bartın', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.6344, lng: 32.3375 },
+  { name: 'Batman', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 37.8812, lng: 41.1351 },
+  { name: 'Bayburt', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 40.2552, lng: 40.2249, microclimateNote: 'Yüksek rakımlı Doğu Karadeniz iç geçit kuşağı.' },
+  { name: 'Bilecik', region: 'marmara', drylandRainfallBand: 'semi_arid', lat: 40.1451, lng: 29.9799 },
+  { name: 'Bingöl', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 38.8855, lng: 40.4966 },
+  { name: 'Bitlis', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 38.4006, lng: 42.1095 },
+  { name: 'Bolu', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 40.735, lng: 31.6061 },
+  { name: 'Burdur', region: 'akdeniz', drylandRainfallBand: 'semi_arid', lat: 37.7203, lng: 30.2908, microclimateNote: 'Göller Yöresi iç kesim iklimi; sahil Akdeniz’e göre daha serin ve karasaldır.' },
+  { name: 'Bursa', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.1885, lng: 29.061 },
+  { name: 'Çanakkale', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.1553, lng: 26.4142 },
+  { name: 'Çankırı', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 40.6013, lng: 33.6134 },
+  { name: 'Çorum', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 40.5506, lng: 34.9556, microclimateNote: 'İç Karadeniz–İç Anadolu geçit kuşağı.' },
+  { name: 'Denizli', region: 'ege', drylandRainfallBand: 'sub_humid', lat: 37.7765, lng: 29.0864 },
+  { name: 'Diyarbakır', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 37.9144, lng: 40.2306 },
+  { name: 'Düzce', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 40.8438, lng: 31.1565 },
+  { name: 'Edirne', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 41.6771, lng: 26.5557, microclimateNote: 'Trakya (~600 mm/yıl): Meriç/Ergene tabanında çeltik ve sulu tarım, sırt arazilerde yüksek verimli kuru buğday ve ayçiçeği yaygındır.' },
+  { name: 'Elazığ', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.681, lng: 39.2264, microclimateNote: 'Baraj gölleri etkisiyle Doğu Anadolu ortalamasına göre daha ılıman vadi mikroklimaları vardır.' },
+  { name: 'Erzincan', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.75, lng: 39.5 },
+  { name: 'Erzurum', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.9043, lng: 41.2679 },
+  { name: 'Eskişehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.7767, lng: 30.5206 },
+  { name: 'Gaziantep', region: 'guneydogu', drylandRainfallBand: 'sub_humid', lat: 37.0662, lng: 37.3833 },
+  { name: 'Giresun', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 40.9128, lng: 38.3895 },
+  { name: 'Gümüşhane', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 40.4603, lng: 39.4814 },
+  { name: 'Hakkari', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 37.5833, lng: 43.7333 },
+  { name: 'Hatay', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 36.2023, lng: 36.1613 },
+  { name: 'Iğdır', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.9167, lng: 44.0333, microclimateNote: 'Iğdır Ovası mikrokliması Doğu Anadolu ortalamasından belirgin biçimde daha sıcaktır (sulu şartlarda pamuk/mısır yetişebilen alçak ova).' },
+  { name: 'Isparta', region: 'akdeniz', drylandRainfallBand: 'semi_arid', lat: 37.7648, lng: 30.5566, microclimateNote: 'Göller Yöresi yüksek rakımlı geçit iklimi.' },
+  { name: 'İstanbul', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 41.0082, lng: 28.9784 },
+  { name: 'İzmir', region: 'ege', drylandRainfallBand: 'sub_humid', lat: 38.4237, lng: 27.1428 },
+  { name: 'Kahramanmaraş', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 37.5858, lng: 36.9371 },
+  { name: 'Karabük', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 41.2061, lng: 32.6204 },
+  { name: 'Karaman', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 37.1759, lng: 33.2287 },
+  { name: 'Kars', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 40.6013, lng: 43.0975 },
+  { name: 'Kastamonu', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 41.3887, lng: 33.7827 },
+  { name: 'Kayseri', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.7312, lng: 35.4787 },
+  { name: 'Kırıkkale', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.8468, lng: 33.5153 },
+  { name: 'Kırklareli', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 41.7333, lng: 27.2167, microclimateNote: 'Trakya (~600 mm/yıl): Yüksek verimli kuru buğday, ayçiçeği ve kanola kuşağı.' },
+  { name: 'Kırşehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.1425, lng: 34.1709 },
+  { name: 'Kilis', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 36.7184, lng: 37.1212 },
+  { name: 'Kocaeli', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.7654, lng: 29.9408 },
+  { name: 'Konya', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 37.8746, lng: 32.4932, microclimateNote: 'Konya Kapalı Havzası (~320 mm/yıl): Kuru şartlarda serin iklim tahılları ve nohut, suluda şeker pancarı/mısır öne çıkar.' },
+  { name: 'Kütahya', region: 'ege', drylandRainfallBand: 'semi_arid', lat: 39.4167, lng: 29.9833, microclimateNote: 'İç Ege geçit iklimi.' },
+  { name: 'Malatya', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.3552, lng: 38.3095 },
+  { name: 'Manisa', region: 'ege', drylandRainfallBand: 'sub_humid', lat: 38.6191, lng: 27.4289 },
+  { name: 'Mardin', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 37.3212, lng: 40.7245 },
+  { name: 'Mersin', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 36.8121, lng: 34.6415, microclimateNote: 'Sahil kuşağı ile Toros yaylaları arasında belirgin iklim farkı bulunur.' },
+  { name: 'Muğla', region: 'ege', drylandRainfallBand: 'sub_humid', lat: 37.2153, lng: 28.3636 },
+  { name: 'Muş', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 38.7432, lng: 41.5064 },
+  { name: 'Nevşehir', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.6244, lng: 34.7239 },
+  { name: 'Niğde', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 37.9667, lng: 34.6833 },
+  { name: 'Ordu', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 40.9839, lng: 37.8764 },
+  { name: 'Osmaniye', region: 'akdeniz', drylandRainfallBand: 'sub_humid', lat: 37.0742, lng: 36.2478 },
+  { name: 'Rize', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.0201, lng: 40.5234 },
+  { name: 'Sakarya', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.7569, lng: 30.3781 },
+  { name: 'Samsun', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.2867, lng: 36.33, microclimateNote: 'Bafra ve Çarşamba ovaları çeltik ve mısır üretimi için ana havzalardandır.' },
+  { name: 'Siirt', region: 'guneydogu', drylandRainfallBand: 'sub_humid', lat: 37.9333, lng: 41.95 },
+  { name: 'Sinop', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 42.0231, lng: 35.1531 },
+  { name: 'Sivas', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.7477, lng: 37.0179 },
+  { name: 'Şanlıurfa', region: 'guneydogu', drylandRainfallBand: 'semi_arid', lat: 37.1591, lng: 38.7969, microclimateNote: 'GAP sulama alanında pamuk ve mısır, kuru alanlarda kırmızı mercimek ve sert buğday ana desenlerdir.' },
+  { name: 'Şırnak', region: 'guneydogu', drylandRainfallBand: 'sub_humid', lat: 37.5164, lng: 42.4611 },
+  { name: 'Tekirdağ', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.9833, lng: 27.5167, microclimateNote: 'Trakya (~580 mm/yıl): Yağlık ayçiçeği, buğday ve kanola ana üretim kuşağı.' },
+  { name: 'Tokat', region: 'karadeniz', drylandRainfallBand: 'semi_arid', lat: 40.3167, lng: 36.55 },
+  { name: 'Trabzon', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.0027, lng: 39.7168 },
+  { name: 'Tunceli', region: 'dogu_anadolu', drylandRainfallBand: 'sub_humid', lat: 39.1079, lng: 39.5401 },
+  { name: 'Uşak', region: 'ege', drylandRainfallBand: 'semi_arid', lat: 38.6823, lng: 29.4082, microclimateNote: 'İç Ege geçit iklimi.' },
+  { name: 'Van', region: 'dogu_anadolu', drylandRainfallBand: 'semi_arid', lat: 38.4891, lng: 43.4089 },
+  { name: 'Yalova', region: 'marmara', drylandRainfallBand: 'sub_humid', lat: 40.65, lng: 29.2667 },
+  { name: 'Yozgat', region: 'ic_anadolu', drylandRainfallBand: 'semi_arid', lat: 39.8181, lng: 34.8147 },
+  { name: 'Zonguldak', region: 'karadeniz', drylandRainfallBand: 'sub_humid', lat: 41.4564, lng: 31.7987 },
 ];
 
 const PROVINCE_ALIASES: Record<string, string> = {
@@ -219,6 +222,43 @@ export function detectTurkishRegionFromProvince(
   provinceName?: string,
 ): TurkishClimateRegion | null {
   return findTurkishProvince(provinceName)?.region ?? null;
+}
+
+/**
+ * Türkiye sınırları içindeki bir GPS koordinatından (enlem, boylam)
+ * Haversine mesafesiyle en yakın ili çevrimdışı ve anında tespit eder.
+ */
+export function findNearestTurkishProvince(
+  latitude: number,
+  longitude: number,
+): TurkishProvinceMeta | null {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+    return null;
+  }
+  // Türkiye coğrafi sınır kutusu kontrolü (yurt dışı koordinatlar için tahmin yapma)
+  if (latitude < 35.5 || latitude > 42.5 || longitude < 25.5 || longitude > 45.0) {
+    return null;
+  }
+
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  let nearest: TurkishProvinceMeta | null = null;
+  let bestDistSq = Infinity;
+
+  for (const prov of TURKISH_PROVINCES) {
+    const dLat = toRad(prov.lat - latitude);
+    const dLng = toRad(prov.lng - longitude);
+    const a =
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(toRad(latitude)) *
+        Math.cos(toRad(prov.lat)) *
+        Math.sin(dLng / 2) ** 2;
+    if (a < bestDistSq) {
+      bestDistSq = a;
+      nearest = prov;
+    }
+  }
+
+  return nearest;
 }
 
 export function getTurkishRegionLabel(region: TurkishClimateRegion): string {

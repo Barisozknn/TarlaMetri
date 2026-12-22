@@ -163,6 +163,11 @@ export function isNonCropLandUse(landUseType?: LandUseType): boolean {
   return landUseType === 'meadow' || landUseType === 'pasture';
 }
 
+export function isFallowCrop(cropName?: string): boolean {
+  if (!cropName) return false;
+  return cropName.trim().toLocaleLowerCase('tr-TR').includes('nadas');
+}
+
 /**
  * TKGM parsel niteliğinden (ör. "Çayır", "Mera", "Otlak") arazi kullanımını otomatik tahmin eder.
  */

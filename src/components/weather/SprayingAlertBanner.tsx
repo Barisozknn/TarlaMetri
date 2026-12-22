@@ -117,37 +117,64 @@ export function SprayingAlertBanner({
 
         {/* Önümüzdeki 48 Saatte En Uygun İlaçlama Saatleri */}
         <div className="mt-4 border-t border-black/10 pt-3">
-          <p className="flex items-center gap-1.5 text-xs font-bold">
-            <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-            Önümüzdeki 48 Saatte En Uygun İlaçlama Pencereleri
-          </p>
+          {(() => {
+            const isCautionFallback =
+              bestWindows.length > 0 && bestWindows[0].quality === 'caution';
+            return (
+              <>
+                <p className="flex items-center gap-1.5 text-xs font-bold">
+                  <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                  {isCautionFallback
+                    ? 'Tam İdeal Pencere Yok — Önümüzdeki 48 Saatte En Uygun Dikkatli (Sınırda) Pencereler'
+                    : 'Önümüzdeki 48 Saatte En Uygun İlaçlama Pencereleri'}
+                </p>
 
-          {bestWindows.length === 0 ? (
-            <p className="mt-1.5 text-xs opacity-80">
-              Önümüzdeki 48 saat içinde tamamen ideal bir ilaçlama penceresi görünmüyor;
-              rüzgar ve yağış saatlerini aşağıdan kontrol edin.
-            </p>
-          ) : (
-            <div
-              data-testid="best-spraying-windows"
-              className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
-            >
-              {bestWindows.slice(0, 3).map((win) => (
-                <div
-                  key={win.startTime}
-                  className="rounded-xl border border-emerald-200 bg-white/90 px-3 py-2 text-xs text-stone-800 shadow-2xs"
-                >
-                  <p className="font-bold text-emerald-900">
-                    {formatWindowRange(win.startTime, win.endTime)}
+                {bestWindows.length === 0 ? (
+                  <p className="mt-1.5 text-xs opacity-80">
+                    Önümüzdeki 48 saat içinde uygun veya dikkatli bir ilaçlama penceresi
+                    görünmüyor; rüzgar ve yağış saatlerini aşağıdan kontrol edin.
                   </p>
-                  <p className="mt-0.5 text-[11px] text-stone-600">
-                    Ort. Rüzgar {win.avgWindKmh} km/s • {win.avgTempC}°C ({win.hoursCount}{' '}
-                    saat ideal)
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
+                ) : (
+                  <div
+                    data-testid="best-spraying-windows"
+                    className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3"
+                  >
+                    {bestWindows.slice(0, 3).map((win) => {
+                      const isCaution = win.quality === 'caution';
+                      return (
+                        <div
+                          key={win.startTime}
+                          className={[
+                            'rounded-xl border bg-white/90 px-3 py-2 text-xs text-stone-800 shadow-2xs',
+                            isCaution ? 'border-amber-300' : 'border-emerald-200',
+                          ].join(' ')}
+                        >
+                          <p
+                            className={[
+                              'font-bold',
+                              isCaution ? 'text-amber-900' : 'text-emerald-900',
+                            ].join(' ')}
+                          >
+                            {formatWindowRange(win.startTime, win.endTime)}
+                          </p>
+                          <p className="mt-0.5 text-[11px] text-stone-600">
+                            Ort. Rüzgar {win.avgWindKmh} km/s • {win.avgTempC}°C (
+                            {win.hoursCount}{' '}
+                            {isCaution ? 'saat dikkatli' : 'saat ideal'})
+                          </p>
+                          {isCaution && win.cautionHint && (
+                            <p className="mt-1 line-clamp-2 text-[10px] leading-snug text-amber-800">
+                              Not: {win.cautionHint}
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       </section>
 

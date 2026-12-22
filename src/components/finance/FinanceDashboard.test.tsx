@@ -184,6 +184,11 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
     const seasonSelect = screen.getByLabelText('Ürün Satışı kaydı sezonu');
     fireEvent.change(seasonSelect, { target: { value: 's1' } });
     expect(onUpdateSeason).toHaveBeenCalledWith('fin-2', 's1');
+
+    // Finans sezon filtresi çalışmalı
+    const financeSeasonFilter = screen.getByLabelText('Finans sezon filtresi');
+    fireEvent.change(financeSeasonFilter, { target: { value: '2025-2026 Sezonu' } });
+    expect(screen.getByTestId('finance-kpi-income')).toHaveTextContent('220.000');
   });
 
   it('FinanceFormModal tek tarlada sezon seçici gösterir ve seçili sezonu kaydeder', async () => {
@@ -218,5 +223,36 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
         }),
       );
     });
+  });
+
+  it('Finans Hareketleri 5 veriden fazlaysa kendi içinde kaydırmalı olur ve Toprak Analizi giderini Gider Dağılımında gösterir', () => {
+    const sixRecords: FinancialRecord[] = Array.from({ length: 6 }, (_, i) => ({
+      id: `fin-many-${i}`,
+      fieldId: 'f1',
+      recordType: 'expense',
+      category: i === 0 ? 'Toprak Analizi' : 'Gübre',
+      date: `2026-03-${String(10 + i).padStart(2, '0')}`,
+      amountTry: 1000 * (i + 1),
+      createdAt: `2026-03-${String(10 + i).padStart(2, '0')}T00:00:00Z`,
+      updatedAt: `2026-03-${String(10 + i).padStart(2, '0')}T00:00:00Z`,
+    }));
+
+    render(
+      <FinanceDashboard
+        fields={fields}
+        seasons={seasons}
+        records={sixRecords}
+        searchQuery=""
+        onOpenNewRecord={vi.fn()}
+        onDeleteRecord={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('expense-category-breakdown')).toHaveTextContent(
+      'Toprak Analizi',
+    );
+    const ledger = screen.getByTestId('finance-ledger-list');
+    expect(ledger.className).toContain('overflow-y-auto');
+    expect(ledger.className).toContain('max-h-[380px]');
   });
 });

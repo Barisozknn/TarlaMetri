@@ -23,23 +23,27 @@ describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme
     expect(evaluatePh(8.6)).toMatchObject({ level: 'critical', statusLabel: 'Kuvvetli Alkali' });
   });
 
-  it('Organik Madde (%) sınır değerlerini doğru sınıflandırır', () => {
+  it('Organik Madde (%) sınır değerlerini TAGEM 5 sınıflı standardına göre sınıflandırır', () => {
     expect(evaluateOrganicMatter(0.8)).toMatchObject({ level: 'critical', statusLabel: 'Çok Düşük' });
-    expect(evaluateOrganicMatter(1.4)).toMatchObject({ level: 'warning', statusLabel: 'Düşük' });
-    expect(evaluateOrganicMatter(2.6)).toMatchObject({ level: 'ideal', statusLabel: 'Orta / İyi' });
+    expect(evaluateOrganicMatter(1.35)).toMatchObject({ level: 'warning', statusLabel: 'Düşük' });
+    expect(evaluateOrganicMatter(2.6)).toMatchObject({ level: 'ideal', statusLabel: 'Orta' });
+    expect(evaluateOrganicMatter(3.5)).toMatchObject({ level: 'ideal', statusLabel: 'İyi' });
     expect(evaluateOrganicMatter(4.3)).toMatchObject({ level: 'ideal', statusLabel: 'Yüksek / İdeal' });
   });
 
-  it('Fosfor (P₂O₅) ve Potasyum (K₂O) değerlerini doğru sınıflandırır', () => {
-    expect(evaluatePhosphorus(2.2).level).toBe('critical');
-    expect(evaluatePhosphorus(4.8).level).toBe('warning');
-    expect(evaluatePhosphorus(7.5).level).toBe('ideal');
-    expect(evaluatePhosphorus(11.0).statusLabel).toBe('Yüksek');
+  it('Fosfor (P₂O₅) ve Potasyum (K₂O) değerlerini TAGEM / Ülgen & Yurtsever (1995) sınırlarıyla sınıflandırır', () => {
+    expect(evaluatePhosphorus(2.2)).toMatchObject({ level: 'critical', statusLabel: 'Çok Düşük' });
+    expect(evaluatePhosphorus(4.8)).toMatchObject({ level: 'warning', statusLabel: 'Düşük' });
+    expect(evaluatePhosphorus(6.0)).toMatchObject({ level: 'ideal', statusLabel: 'Orta (Bakım Dozu)' });
+    expect(evaluatePhosphorus(7.5)).toMatchObject({ level: 'ideal', statusLabel: 'Orta (Bakım Dozu)' });
+    expect(evaluatePhosphorus(11.0)).toMatchObject({ level: 'ideal', statusLabel: 'Yüksek' });
+    expect(evaluatePhosphorus(14.0)).toMatchObject({ level: 'ideal', statusLabel: 'Çok Yüksek' });
 
-    expect(evaluatePotassium(12).level).toBe('critical');
-    expect(evaluatePotassium(22).level).toBe('warning');
-    expect(evaluatePotassium(55).level).toBe('ideal');
-    expect(evaluatePotassium(105).statusLabel).toBe('Çok Yüksek');
+    expect(evaluatePotassium(8)).toMatchObject({ level: 'critical', statusLabel: 'Çok Düşük' });
+    expect(evaluatePotassium(15)).toMatchObject({ level: 'warning', statusLabel: 'Düşük' });
+    expect(evaluatePotassium(22)).toMatchObject({ level: 'warning', statusLabel: 'Orta' });
+    expect(evaluatePotassium(55)).toMatchObject({ level: 'ideal', statusLabel: 'Yeterli / İdeal' });
+    expect(evaluatePotassium(105)).toMatchObject({ level: 'ideal', statusLabel: 'Çok Yüksek' });
   });
 
   it('Kireç (% CaCO₃) ve Tuzluluk (EC) sınır değerlerini doğru sınıflandırır', () => {

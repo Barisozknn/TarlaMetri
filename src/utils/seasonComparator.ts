@@ -89,7 +89,7 @@ export function getEffectiveSeasonEndDate(
  * seasonId boş olan eski kayıtları, tarihine göre en uygun TEK bir sezona eşler
  * (çifte sezon atamasını tamamen önler).
  */
-function resolveSeasonIdForUnlinkedDate(
+export function resolveSeasonIdForUnlinkedDate(
   dateStr: string,
   allFieldSeasons: CropSeason[],
 ): string | null {

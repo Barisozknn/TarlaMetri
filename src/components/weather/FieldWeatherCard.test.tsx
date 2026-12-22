@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { db } from '../../db/database';
 import type { CropSeason, Field } from '../../types';
 import { FieldWeatherCard } from './FieldWeatherCard';
@@ -75,6 +75,11 @@ describe('FieldWeatherCard — Tarla Hava Durumu & İlaçlama Uyarısı Ekranı'
     expect(screen.getByTestId('agri-weather-alerts')).toHaveTextContent(
       'Zirai Don Riski',
     );
+
+    // 24 saatlik karttan ilk saate tıklandığında o saatin Delta-T ve değerlendirme gerekçesi açılmalı
+    const hourCards = screen.getAllByTestId('hourly-spray-card');
+    fireEvent.click(hourCards[0]);
+    expect(screen.getByTestId('hourly-spray-detail')).toHaveTextContent('Delta-T');
 
     fetchSpy.mockRestore();
   });
