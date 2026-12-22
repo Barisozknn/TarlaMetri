@@ -510,9 +510,15 @@ export function FinanceDashboard({
               geliri kaydedin.
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <div
+              data-testid="field-profitability-table-wrapper"
+              className={[
+                'overflow-x-auto',
+                report.fieldRows.length > 8 ? 'max-h-[500px] overflow-y-auto' : '',
+              ].join(' ')}
+            >
               <table className="w-full min-w-[540px] text-left text-xs">
-                <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
+                <thead className="sticky top-0 z-10 border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
                   <tr>
                     <th className="px-4 py-2.5">Tarla</th>
                     <th className="px-3 py-2.5">Gelir</th>
@@ -604,16 +610,11 @@ export function FinanceDashboard({
 
       {/* Gelir & Gider Kayıt Listesi */}
       <section className="rounded-2xl border border-stone-200 bg-white shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 px-4 py-3.5">
+        <div className="border-b border-stone-100 px-4 py-3.5">
           <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
             <Wallet className="h-4 w-4 text-emerald-700" />
             Finans Hareketleri ({filteredRecords.length})
           </h3>
-          {filteredRecords.length > 5 && (
-            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-              Kaydırılabilir
-            </span>
-          )}
         </div>
 
         {filteredRecords.length === 0 ? (
@@ -627,7 +628,7 @@ export function FinanceDashboard({
             data-testid="finance-ledger-list"
             className={[
               'divide-y divide-stone-100',
-              filteredRecords.length > 5 ? 'max-h-[380px] overflow-y-auto' : '',
+              filteredRecords.length > 8 ? 'max-h-[560px] overflow-y-auto' : '',
             ].join(' ')}
           >
             {filteredRecords.map((rec) => {

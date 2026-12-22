@@ -225,8 +225,8 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
     });
   });
 
-  it('Finans Hareketleri 5 veriden fazlaysa kendi içinde kaydırmalı olur ve Toprak Analizi giderini Gider Dağılımında gösterir', () => {
-    const sixRecords: FinancialRecord[] = Array.from({ length: 6 }, (_, i) => ({
+  it('Finans Hareketleri 8 veriden fazlaysa kendi içinde kaydırmalı olur ve Toprak Analizi giderini Gider Dağılımında gösterir', () => {
+    const nineRecords: FinancialRecord[] = Array.from({ length: 9 }, (_, i) => ({
       id: `fin-many-${i}`,
       fieldId: 'f1',
       recordType: 'expense',
@@ -241,7 +241,7 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
       <FinanceDashboard
         fields={fields}
         seasons={seasons}
-        records={sixRecords}
+        records={nineRecords}
         searchQuery=""
         onOpenNewRecord={vi.fn()}
         onDeleteRecord={vi.fn()}
@@ -253,6 +253,6 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
     );
     const ledger = screen.getByTestId('finance-ledger-list');
     expect(ledger.className).toContain('overflow-y-auto');
-    expect(ledger.className).toContain('max-h-[380px]');
+    expect(ledger.className).toContain('max-h-[560px]');
   });
 });

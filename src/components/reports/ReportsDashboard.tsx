@@ -324,17 +324,10 @@ export function ReportsDashboard({
           data-testid="yield-comparison-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Wheat className="h-4 w-4 text-amber-600" />
-              Tarla Verim Karşılaştırması (Dekar Başına kg/da)
-            </h3>
-            {analytics.yieldComparisons.length > 8 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                {analytics.yieldComparisons.length} kayıt • Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Wheat className="h-4 w-4 text-amber-600" />
+            Tarla Verim Karşılaştırması (Dekar Başına kg/da)
+          </h3>
 
           {analytics.yieldComparisons.length === 0 ? (
             <p className="mt-4 text-xs text-stone-500">
@@ -346,7 +339,7 @@ export function ReportsDashboard({
               className={[
                 'mt-4 space-y-3',
                 analytics.yieldComparisons.length > 8
-                  ? 'max-h-[470px] overflow-y-auto pr-1.5'
+                  ? 'max-h-[480px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -455,9 +448,15 @@ export function ReportsDashboard({
             </div>
 
             {npkReport.rows.length > 0 && (
-              <div className="mt-4 overflow-x-auto">
+              <div
+                data-testid="npk-budget-table-wrapper"
+                className={[
+                  'mt-4 overflow-x-auto',
+                  npkReport.rows.length > 8 ? 'max-h-[480px] overflow-y-auto' : '',
+                ].join(' ')}
+              >
                 <table className="w-full min-w-[540px] text-left text-xs">
-                  <thead className="border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
+                  <thead className="sticky top-0 z-10 border-b border-stone-200 bg-stone-50 text-[11px] font-bold uppercase text-stone-500">
                     <tr>
                       <th className="px-3 py-2">Tarla</th>
                       <th className="px-3 py-2">Alan</th>
@@ -542,17 +541,10 @@ export function ReportsDashboard({
           data-testid="pesticide-summary-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <ShieldAlert className="h-4 w-4 text-rose-600" />
-              İlaçlama Özeti ({pesticideSummary.reduce((s, r) => s + r.applicationCount, 0)})
-            </h3>
-            {pesticideSummary.length > 6 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <ShieldAlert className="h-4 w-4 text-rose-600" />
+            İlaçlama Özeti ({pesticideSummary.reduce((s, r) => s + r.applicationCount, 0)})
+          </h3>
 
           {pesticideSummary.length === 0 ? (
             <p className="mt-4 text-xs text-stone-500">
@@ -563,8 +555,8 @@ export function ReportsDashboard({
               data-testid="pesticide-summary-list"
               className={[
                 'mt-4 space-y-2.5',
-                pesticideSummary.length > 6
-                  ? 'max-h-[470px] overflow-y-auto pr-1.5'
+                pesticideSummary.length > 8
+                  ? 'max-h-[640px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -607,17 +599,10 @@ export function ReportsDashboard({
           data-testid="planting-summary-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Sprout className="h-4 w-4 text-lime-700" />
-              Ekim Kayıtları ({plantingEntries.length})
-            </h3>
-            {plantingEntries.length > 6 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Sprout className="h-4 w-4 text-lime-700" />
+            Ekim Kayıtları ({plantingEntries.length})
+          </h3>
 
           {plantingEntries.length === 0 ? (
             <p className="mt-4 text-xs text-stone-500">
@@ -628,8 +613,8 @@ export function ReportsDashboard({
               data-testid="planting-summary-list"
               className={[
                 'mt-4 space-y-2.5',
-                plantingEntries.length > 6
-                  ? 'max-h-[430px] overflow-y-auto pr-1.5'
+                plantingEntries.length > 8
+                  ? 'max-h-[580px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -669,17 +654,10 @@ export function ReportsDashboard({
           data-testid="irrigation-summary-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Droplets className="h-4 w-4 text-sky-600" />
-              Sulama ({irrigationEntries.length})
-            </h3>
-            {irrigationEntries.length > 6 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Droplets className="h-4 w-4 text-sky-600" />
+            Sulama ({irrigationEntries.length})
+          </h3>
 
           {irrigationEntries.length === 0 ? (
             <p className="mt-3 text-xs text-stone-500">
@@ -690,8 +668,8 @@ export function ReportsDashboard({
               data-testid="irrigation-summary-list"
               className={[
                 'mt-3 space-y-2',
-                irrigationEntries.length > 6
-                  ? 'max-h-[390px] overflow-y-auto pr-1.5'
+                irrigationEntries.length > 8
+                  ? 'max-h-[520px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -727,17 +705,10 @@ export function ReportsDashboard({
           data-testid="tillage-summary-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <Tractor className="h-4 w-4 text-stone-700" />
-              Toprak İşleme ({tillageEntries.length})
-            </h3>
-            {tillageEntries.length > 6 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <Tractor className="h-4 w-4 text-stone-700" />
+            Toprak İşleme ({tillageEntries.length})
+          </h3>
 
           {tillageEntries.length === 0 ? (
             <p className="mt-3 text-xs text-stone-500">
@@ -748,8 +719,8 @@ export function ReportsDashboard({
               data-testid="tillage-summary-list"
               className={[
                 'mt-3 space-y-2',
-                tillageEntries.length > 6
-                  ? 'max-h-[390px] overflow-y-auto pr-1.5'
+                tillageEntries.length > 8
+                  ? 'max-h-[520px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -785,17 +756,10 @@ export function ReportsDashboard({
           data-testid="soil-summary-panel"
           className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-              <FlaskConical className="h-4 w-4 text-violet-700" />
-              Toprak Analizleri ({soilAnalysisEntries.length})
-            </h3>
-            {soilAnalysisEntries.length > 6 && (
-              <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-                Kaydırılabilir
-              </span>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+            <FlaskConical className="h-4 w-4 text-violet-700" />
+            Toprak Analizleri ({soilAnalysisEntries.length})
+          </h3>
 
           {soilAnalysisEntries.length === 0 ? (
             <p className="mt-3 text-xs text-stone-500">
@@ -806,8 +770,8 @@ export function ReportsDashboard({
               data-testid="soil-summary-list"
               className={[
                 'mt-3 space-y-2',
-                soilAnalysisEntries.length > 6
-                  ? 'max-h-[410px] overflow-y-auto pr-1.5'
+                soilAnalysisEntries.length > 8
+                  ? 'max-h-[540px] overflow-y-auto pr-1.5'
                   : '',
               ].join(' ')}
             >
@@ -842,17 +806,10 @@ export function ReportsDashboard({
         data-testid="crop-rotation-panel"
         className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
-            <RefreshCw className="h-4 w-4 text-emerald-700" />
-            Ürün Rotasyonu (Münavebe) Geçmişi
-          </h3>
-          {analytics.rotations.length > 6 && (
-            <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-600">
-              {analytics.rotations.length} tarla • Kaydırılabilir
-            </span>
-          )}
-        </div>
+        <h3 className="flex items-center gap-2 text-sm font-bold text-stone-900">
+          <RefreshCw className="h-4 w-4 text-emerald-700" />
+          Ürün Rotasyonu (Münavebe) Geçmişi
+        </h3>
 
         {analytics.rotations.length === 0 ? (
           <p className="mt-3 text-xs text-stone-500">
@@ -864,8 +821,8 @@ export function ReportsDashboard({
             data-testid="crop-rotation-list"
             className={[
               'mt-4 space-y-3',
-              analytics.rotations.length > 6
-                ? 'max-h-[480px] overflow-y-auto pr-1.5'
+              analytics.rotations.length > 8
+                ? 'max-h-[640px] overflow-y-auto pr-1.5'
                 : '',
             ].join(' ')}
           >
