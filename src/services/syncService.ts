@@ -95,17 +95,26 @@ export function mergeRecordsByUpdatedAt<T extends TimestampedRecord>(
 }
 
 /**
- * Firestore undefined değerleri kabul etmez; nesnedeki undefined alanları temizler.
+ * Firestore undefined değerleri kabul etmez; nesne ve dizi (ör. photos[]) içindeki
+ * tüm undefined alanları özyinelemeli olarak temizler.
  */
+function stripUndefinedValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedValue(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    return stripUndefined(value as Record<string, unknown>);
+  }
+  return value;
+}
+
 function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
     if (value === undefined) continue;
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      result[key] = stripUndefined(value as Record<string, unknown>);
-    } else {
-      result[key] = value;
-    }
+    result[key] = stripUndefinedValue(value);
   }
   return result;
 }
@@ -193,7 +202,8 @@ export function createFirestoreSyncAdapter(firestore: Firestore): CloudSyncAdapt
         const batch = writeBatch(firestore);
         for (const item of chunk) {
           const docRef = doc(firestore, 'users', userId, collectionName, item.id);
-          batch.set(docRef, item.data, { merge: true });
+          // Tam belge yazımı (merge: false) — temizlenen opsiyonel alanlar (ör. hasat sonrası currentCrop, not, maliyet) bulutta eski haliyle kalmasın
+          batch.set(docRef, item.data);
         }
         await batch.commit();
       }
@@ -227,6 +237,16 @@ export function createFirestoreSyncAdapter(firestore: Firestore): CloudSyncAdapt
   };
 }
 
+function isRemoteTombstone(data: Record<string, unknown>): boolean {
+  return data._deleted === true;
+}
+
+function getTombstoneTimestamp(data: Record<string, unknown>): string {
+  if (typeof data.deletedAt === 'string' && data.deletedAt) return data.deletedAt;
+  if (typeof data.updatedAt === 'string' && data.updatedAt) return data.updatedAt;
+  return new Date(0).toISOString();
+}
+
 async function syncCollection<T extends TimestampedRecord>(
   collectionName: FirestoreCollectionName,
   localRecords: T[],
@@ -236,66 +256,130 @@ async function syncCollection<T extends TimestampedRecord>(
   toDoc: (item: T) => Record<string, unknown>,
   fromDoc: (id: string, data: Record<string, unknown>) => T,
   putLocal: (items: T[]) => Promise<void>,
+  deleteLocal: (ids: string[]) => Promise<void>,
 ): Promise<{ uploaded: number; downloaded: number; deleted: number }> {
   const remoteRaw = await adapter.fetchCollection(userId, collectionName);
-  const remoteRecords = remoteRaw.map((r) => fromDoc(r.id, r.data));
 
-  // Yerelde silinmiş kayıtları buluttan temizle (silme zamanı bulut güncellemesinden yeniyse)
+  // Buluttaki belgeleri aktif kayıtlar ve silme izleri (tombstone) olarak ayır
+  const remoteActiveRecords: T[] = [];
+  const remoteTombstones = new Map<string, string>(); // docId -> deletedAt ISO
+
+  for (const r of remoteRaw) {
+    if (isRemoteTombstone(r.data)) {
+      remoteTombstones.set(r.id, getTombstoneTimestamp(r.data));
+    } else {
+      remoteActiveRecords.push(fromDoc(r.id, r.data));
+    }
+  }
+
+  // 1) Yerelde silinmiş kayıtlar için buluta silme izi (tombstone) yaz
+  //    Böylece diğer cihazlar da eşitlendiğinde kaydı yerel veritabanlarından kesin olarak siler.
   const pendingDeletes = await targetDb.sync_deletions
     .where('collectionName')
     .equals(collectionName)
     .toArray();
 
   const localIdsSet = new Set(localRecords.map((r) => r.id));
-  const pendingDeleteMap = new Map(pendingDeletes.map((d) => [d.docId, d]));
-  const toDeleteRemote: string[] = [];
+  const tombstonesToUpload: { id: string; data: Record<string, unknown> }[] = [];
   const suppressedRemoteIds = new Set<string>();
   const resolvedDeleteKeys: string[] = [];
 
   for (const del of pendingDeletes) {
     if (localIdsSet.has(del.docId)) {
+      // Kayıt yerelde yeniden oluşturulmuşsa eski silme kuyruğunu düşür
       resolvedDeleteKeys.push(del.key);
       continue;
     }
 
-    const remoteMatch = remoteRecords.find((r) => r.id === del.docId);
-    if (!remoteMatch) {
-      resolvedDeleteKeys.push(del.key);
-      continue;
-    }
-
+    const remoteMatch = remoteActiveRecords.find((r) => r.id === del.docId);
+    const existingTombstoneAt = remoteTombstones.get(del.docId);
     const deletedMs = new Date(del.deletedAt).getTime();
-    const remoteMs = new Date(remoteMatch.updatedAt).getTime();
 
-    if (!Number.isFinite(remoteMs) || !Number.isFinite(deletedMs) || deletedMs >= remoteMs) {
-      toDeleteRemote.push(del.docId);
-      suppressedRemoteIds.add(del.docId);
-      resolvedDeleteKeys.push(del.key);
+    if (remoteMatch) {
+      const remoteMs = new Date(remoteMatch.updatedAt).getTime();
+      if (!Number.isFinite(remoteMs) || !Number.isFinite(deletedMs) || deletedMs >= remoteMs) {
+        tombstonesToUpload.push({
+          id: del.docId,
+          data: {
+            id: del.docId,
+            _deleted: true,
+            deletedAt: del.deletedAt,
+            updatedAt: del.deletedAt,
+          },
+        });
+        remoteTombstones.set(del.docId, del.deletedAt);
+        suppressedRemoteIds.add(del.docId);
+        resolvedDeleteKeys.push(del.key);
+      } else {
+        // Başka cihaz silme işleminden daha sonra güncelleme yaptıysa güncel sürümü koru
+        resolvedDeleteKeys.push(del.key);
+      }
     } else {
-      // Başka cihaz silme işleminden daha sonra güncelleme yaptıysa güncel sürümü koru
+      // Bulutta aktif belge yoksa bile diğer cihazların haberdar olması için tombstone yoksa/eskiyse yaz
+      const existingTombMs = existingTombstoneAt
+        ? new Date(existingTombstoneAt).getTime()
+        : NaN;
+      if (!existingTombstoneAt || (Number.isFinite(deletedMs) && Number.isFinite(existingTombMs) && deletedMs > existingTombMs)) {
+        tombstonesToUpload.push({
+          id: del.docId,
+          data: {
+            id: del.docId,
+            _deleted: true,
+            deletedAt: del.deletedAt,
+            updatedAt: del.deletedAt,
+          },
+        });
+        remoteTombstones.set(del.docId, del.deletedAt);
+      }
       resolvedDeleteKeys.push(del.key);
     }
   }
 
   let deletedCount = 0;
-  if (toDeleteRemote.length > 0 && adapter.deleteDocuments) {
-    await adapter.deleteDocuments(userId, collectionName, toDeleteRemote);
-    deletedCount = toDeleteRemote.length;
+  if (tombstonesToUpload.length > 0) {
+    await adapter.upsertDocuments(userId, collectionName, tombstonesToUpload);
+    deletedCount += tombstonesToUpload.length;
   }
 
-  if (resolvedDeleteKeys.length > 0 && (toDeleteRemote.length === 0 || adapter.deleteDocuments)) {
+  if (resolvedDeleteKeys.length > 0) {
     await targetDb.sync_deletions.bulkDelete(resolvedDeleteKeys);
+  }
+
+  // 2) Başka cihazın buluta bıraktığı silme izlerini (tombstone) yerel veritabanına uygula
+  const localIdsToDelete: string[] = [];
+  const survivingLocalRecords: T[] = [];
+
+  for (const local of localRecords) {
+    const tombstoneAt = remoteTombstones.get(local.id);
+    if (!tombstoneAt) {
+      survivingLocalRecords.push(local);
+      continue;
+    }
+
+    const localMs = new Date(local.updatedAt).getTime();
+    const deletedMs = new Date(tombstoneAt).getTime();
+
+    if (!Number.isFinite(localMs) || !Number.isFinite(deletedMs) || deletedMs >= localMs) {
+      // Diğer cihaz bu kaydı bizim son güncellememizden sonra (veya aynı anda) silmiş -> yerelden de sil
+      localIdsToDelete.push(local.id);
+    } else {
+      // Yereldeki güncelleme diğer cihazın silmesinden daha yeni -> canlı kayıt olarak koru ve buluta geri yaz
+      survivingLocalRecords.push(local);
+    }
+  }
+
+  if (localIdsToDelete.length > 0) {
+    await deleteLocal(localIdsToDelete);
+    deletedCount += localIdsToDelete.length;
   }
 
   const effectiveRemoteRecords =
     suppressedRemoteIds.size > 0
-      ? remoteRecords.filter((r) => !suppressedRemoteIds.has(r.id))
-      : pendingDeleteMap.size > 0 && !adapter.deleteDocuments
-        ? remoteRecords.filter((r) => !pendingDeleteMap.has(r.id))
-        : remoteRecords;
+      ? remoteActiveRecords.filter((r) => !suppressedRemoteIds.has(r.id))
+      : remoteActiveRecords;
 
   const { toUpload, toDownload } = mergeRecordsByUpdatedAt(
-    localRecords,
+    survivingLocalRecords,
     effectiveRemoteRecords,
   );
 
@@ -350,6 +434,9 @@ export async function syncWithFirebase(
     async (items) => {
       await targetDb.fields.bulkPut(items);
     },
+    async (ids) => {
+      await targetDb.fields.bulkDelete(ids);
+    },
   );
   uploadedCount += r1.uploaded;
   downloadedCount += r1.downloaded;
@@ -365,6 +452,9 @@ export async function syncWithFirebase(
     (id, data) => ({ ...(data as unknown as CropSeason), id }),
     async (items) => {
       await targetDb.crop_seasons.bulkPut(items);
+    },
+    async (ids) => {
+      await targetDb.crop_seasons.bulkDelete(ids);
     },
   );
   uploadedCount += r2.uploaded;
@@ -382,6 +472,9 @@ export async function syncWithFirebase(
     async (items) => {
       await targetDb.field_activities.bulkPut(items);
     },
+    async (ids) => {
+      await targetDb.field_activities.bulkDelete(ids);
+    },
   );
   uploadedCount += r3.uploaded;
   downloadedCount += r3.downloaded;
@@ -398,6 +491,9 @@ export async function syncWithFirebase(
     async (items) => {
       await targetDb.soil_analyses.bulkPut(items);
     },
+    async (ids) => {
+      await targetDb.soil_analyses.bulkDelete(ids);
+    },
   );
   uploadedCount += r4.uploaded;
   downloadedCount += r4.downloaded;
@@ -413,6 +509,9 @@ export async function syncWithFirebase(
     (id, data) => ({ ...(data as unknown as FinancialRecord), id }),
     async (items) => {
       await targetDb.financial_records.bulkPut(items);
+    },
+    async (ids) => {
+      await targetDb.financial_records.bulkDelete(ids);
     },
   );
   uploadedCount += r5.uploaded;

@@ -256,7 +256,7 @@ export function SoilAnalysisView({
           ].join(' ')}
         >
           <GitCompare className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Yıllar Arası Karşılaştırma</span>
+          <span>Analizler Arası Karşılaştırma</span>
           {comparableFieldCount > 0 && (
             <span
               className={[

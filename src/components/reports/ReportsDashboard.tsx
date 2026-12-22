@@ -60,6 +60,9 @@ export function ReportsDashboard({
   const [filterCriteria, setFilterCriteria] = useState<HistoryFilterCriteria>(
     DEFAULT_HISTORY_FILTER,
   );
+  const [expandedRotationFields, setExpandedRotationFields] = useState<
+    Record<string, boolean>
+  >({});
 
   const allEntries = useMemo(
     () => buildUnifiedTimeline(fields, seasons, activities, soilAnalyses),
@@ -819,16 +822,23 @@ export function ReportsDashboard({
         ) : (
           <div
             data-testid="crop-rotation-list"
-            className={[
-              'mt-4 space-y-3',
-              analytics.rotations.length > 8
-                ? 'max-h-[640px] overflow-y-auto pr-1.5'
-                : '',
-            ].join(' ')}
+            className="mt-4 max-h-[580px] space-y-3 overflow-y-auto pr-1.5"
           >
             {analytics.rotations.map((rot) => {
               const fieldSeasons = seasons.filter((s) => s.fieldId === rot.fieldId);
               const rotationStatus = evaluateRotationHistory(fieldSeasons);
+              const hasOlderSteps = rot.steps.length > 4;
+              const isExpanded = Boolean(expandedRotationFields[rot.fieldId]);
+              const hiddenCount =
+                hasOlderSteps && !isExpanded ? rot.steps.length - 4 : 0;
+              const visibleSteps =
+                hiddenCount > 0 ? rot.steps.slice(-4) : rot.steps;
+
+              const toggleExpanded = () =>
+                setExpandedRotationFields((prev) => ({
+                  ...prev,
+                  [rot.fieldId]: !prev[rot.fieldId],
+                }));
 
               return (
                 <div
@@ -861,14 +871,44 @@ export function ReportsDashboard({
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] font-semibold text-stone-500">
-                      {rot.areaDekar.toLocaleString('tr-TR')} Dekar
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {hasOlderSteps && isExpanded && (
+                        <button
+                          type="button"
+                          onClick={toggleExpanded}
+                          className="rounded-lg border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-stone-600 transition hover:bg-stone-100"
+                        >
+                          Son 4 sezonu göster
+                        </button>
+                      )}
+                      <span className="text-[11px] font-semibold text-stone-500">
+                        {rot.areaDekar.toLocaleString('tr-TR')} Dekar
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {rot.steps.map((step, idx) => (
-                      <div key={`${rot.fieldId}-${idx}`} className="flex items-center gap-2">
+                  <div
+                    className={[
+                      'mt-2 flex flex-wrap items-center gap-2',
+                      isExpanded && rot.steps.length > 10
+                        ? 'max-h-52 overflow-y-auto pr-1'
+                        : '',
+                    ].join(' ')}
+                  >
+                    {hiddenCount > 0 && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={toggleExpanded}
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+                        >
+                          +{hiddenCount} önceki sezon
+                        </button>
+                        <span className="text-xs font-bold text-stone-400">&rarr;</span>
+                      </div>
+                    )}
+                    {visibleSteps.map((step, idx) => (
+                      <div key={`${rot.fieldId}-${step.seasonLabel}-${idx}`} className="flex items-center gap-2">
                         <span
                           className={[
                             'rounded-lg border px-2.5 py-1 text-xs font-semibold',
@@ -885,7 +925,7 @@ export function ReportsDashboard({
                             ? ` (${step.yieldPerDekarKg} kg/da)`
                             : ''}
                         </span>
-                        {idx < rot.steps.length - 1 && (
+                        {idx < visibleSteps.length - 1 && (
                           <span className="text-xs font-bold text-stone-400">&rarr;</span>
                         )}
                       </div>

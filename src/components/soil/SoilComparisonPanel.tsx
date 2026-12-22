@@ -291,7 +291,7 @@ export function SoilComparisonPanel({
               aria-hidden="true"
             />
             <h3 className="text-sm font-bold text-emerald-950">
-              Yıllar Arası Karşılaştırma — {fieldName}
+              Analizler Arası Karşılaştırma — {fieldName}
             </h3>
           </div>
 

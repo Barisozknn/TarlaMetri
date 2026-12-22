@@ -151,6 +151,8 @@ export function App() {
     }
   }, []);
 
+  const lastSyncAttemptMsRef = useRef<number>(0);
+
   const runCloudSync = useCallback(async (uid?: string) => {
     const services = getFirebaseServices();
     const targetUserId = uid ?? firebaseUserRef.current?.uid;
@@ -166,10 +168,14 @@ export function App() {
     }
 
     syncInFlightRef.current = true;
+    lastSyncAttemptMsRef.current = Date.now();
     setSyncState('syncing');
     setSyncError(null);
     try {
       const result = await syncWithFirebase(targetUserId, services.firestore);
+      if (result.downloadedCount > 0 || (result.deletedCount ?? 0) > 0) {
+        await reconcileFieldSeasonsIntegrity();
+      }
       setSyncState('synced');
       setLastSyncedAt(result.syncedAt);
     } catch (err) {
@@ -196,10 +202,10 @@ export function App() {
     autoSyncTimerRef.current = setTimeout(() => {
       autoSyncTimerRef.current = null;
       void runCloudSync();
-    }, 1200);
+    }, 300);
   }, [clearAutoSyncTimer, runCloudSync]);
 
-  // Firebase Auth oturum dinleyicisi & yeniden çevrimiçi olunca otomatik senkronizasyon
+  // Firebase Auth oturum dinleyicisi & çoklu-cihaz otomatik eşitleme tetikleyicileri
   useEffect(() => {
     const services = getFirebaseServices();
     if (!services) return;
@@ -229,15 +235,64 @@ export function App() {
       }
     });
 
+    const triggerPullSyncIfStale = () => {
+      if (!firebaseUserRef.current?.uid) return;
+      if (Date.now() - lastSyncAttemptMsRef.current < 4000) return;
+      void runCloudSync();
+    };
+
+    const flushPendingSync = () => {
+      if (!firebaseUserRef.current?.uid) return;
+      if (autoSyncTimerRef.current !== null) {
+        clearAutoSyncTimer();
+        void runCloudSync();
+      }
+    };
+
     const handleOnline = () => {
       void runCloudSync();
     };
+
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined') return;
+      if (document.visibilityState === 'visible') {
+        triggerPullSyncIfStale();
+      } else if (document.visibilityState === 'hidden') {
+        flushPendingSync();
+      }
+    };
+
+    const handleFocus = () => {
+      triggerPullSyncIfStale();
+    };
+
+    const handlePageHide = () => {
+      flushPendingSync();
+    };
+
+    // Uygulama açıkken diğer cihazdan gelen ekleme/silmeleri 30 sn'de bir sessizce çek
+    const periodicTimer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (!firebaseUserRef.current?.uid) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void runCloudSync();
+    }, 30_000);
+
     window.addEventListener('online', handleOnline);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       clearAutoSyncTimer();
+      window.clearInterval(periodicTimer);
       unsubscribe();
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [clearAutoSyncTimer, runCloudSync]);
 

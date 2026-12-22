@@ -246,7 +246,7 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
     expect(screen.getByTestId('advisor-field-picker')).toBeInTheDocument();
 
     // 2) Karşılaştırma sekmesinde de iç tarla seçici görünmeli
-    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Analizler Arası Karşılaştırma/i }));
     expect(screen.getByTestId('soil-compare-field-picker')).toBeInTheDocument();
 
     // 3) Üst filtreden tek tarla seçilince her iki sekmedeki iç tarla seçici kaybolmalı

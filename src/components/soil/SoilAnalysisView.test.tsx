@@ -68,10 +68,10 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
     expect(screen.getAllByText('İdeal / Nötr').length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText('Fazla Kireçli').length).toBeGreaterThanOrEqual(1);
 
-    // Yıllar Arası Karşılaştırma sekmesine geç
-    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
+    // Analizler Arası Karşılaştırma sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Analizler Arası Karşılaştırma/i }));
     const table = screen.getByTestId('soil-comparison-table');
-    expect(table).toHaveTextContent('Yıllar Arası Karşılaştırma — Dere Boyu Tarla');
+    expect(table).toHaveTextContent('Analizler Arası Karşılaştırma — Dere Boyu Tarla');
     expect(table).toHaveTextContent('İyileşti');
     expect(table).toHaveTextContent('Dikkat / Kötüleşti');
   });
@@ -161,8 +161,8 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       />,
     );
 
-    // Yıllar Arası Karşılaştırma alt sekmesine geç
-    fireEvent.click(screen.getByRole('tab', { name: /Yıllar Arası Karşılaştırma/i }));
+    // Analizler Arası Karşılaştırma alt sekmesine geç
+    fireEvent.click(screen.getByRole('tab', { name: /Analizler Arası Karşılaştırma/i }));
 
     // Varsayılan: 2024 (A) vs 2026 (B) — farklı derinlik uyarısı ve DTPA mikro elementler görünmeli
     expect(screen.getByTestId('soil-depth-mismatch-warning')).toBeInTheDocument();

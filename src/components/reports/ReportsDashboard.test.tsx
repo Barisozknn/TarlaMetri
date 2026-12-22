@@ -272,4 +272,39 @@ describe('ReportsDashboard — İstatistik, Verim Karşılaştırması ve Filtre
     expect(npkPanel).toHaveTextContent('9,2');
     expect(npkPanel).toHaveTextContent('368');
   });
+
+  it('ürün rotasyonunda 4 ten fazla sezon varsa varsayılan son 4 sezonu gösterir ve önceki sezonlar tek tıkla açılır', () => {
+    const sixSeasons: CropSeason[] = [
+      { id: 'rot-1', fieldId: 'f1', seasonLabel: '2020-2021 Sezonu', cropName: 'Nohut', plantingDate: '2020-03-10', status: 'harvested', createdAt: '2020-03-10T00:00:00Z', updatedAt: '2020-07-10T00:00:00Z' },
+      { id: 'rot-2', fieldId: 'f1', seasonLabel: '2021-2022 Sezonu', cropName: 'Arpa', plantingDate: '2021-10-10', status: 'harvested', createdAt: '2021-10-10T00:00:00Z', updatedAt: '2022-06-20T00:00:00Z' },
+      { id: 'rot-3', fieldId: 'f1', seasonLabel: '2022-2023 Sezonu', cropName: 'Ayçiçeği', plantingDate: '2023-04-10', status: 'harvested', createdAt: '2023-04-10T00:00:00Z', updatedAt: '2023-09-10T00:00:00Z' },
+      { id: 'rot-4', fieldId: 'f1', seasonLabel: '2023-2024 Sezonu', cropName: 'Buğday', plantingDate: '2023-10-15', status: 'harvested', createdAt: '2023-10-15T00:00:00Z', updatedAt: '2024-06-25T00:00:00Z' },
+      { id: 'rot-5', fieldId: 'f1', seasonLabel: '2024-2025 Sezonu', cropName: 'Ayçiçeği', plantingDate: '2025-04-10', status: 'harvested', createdAt: '2025-04-10T00:00:00Z', updatedAt: '2025-09-10T00:00:00Z' },
+      { id: 'rot-6', fieldId: 'f1', seasonLabel: '2025-2026 Sezonu', cropName: 'Buğday', plantingDate: '2025-10-20', status: 'active', createdAt: '2025-10-20T00:00:00Z', updatedAt: '2025-10-20T00:00:00Z' },
+    ];
+
+    render(
+      <ReportsDashboard
+        fields={fields}
+        seasons={sixSeasons}
+        activities={[]}
+        soilAnalyses={[]}
+        searchQuery=""
+      />,
+    );
+
+    const panel = screen.getByTestId('crop-rotation-panel');
+    // İlk 2 eski sezon gizli, "+2 önceki sezon" butonu görünmeli
+    expect(panel).not.toHaveTextContent('2020-2021');
+    expect(panel).toHaveTextContent('2025-2026');
+    const expandBtn = screen.getByRole('button', { name: '+2 önceki sezon' });
+
+    // Tıklanınca tüm 6 sezon açılmalı ve daraltma butonu görünmeli
+    fireEvent.click(expandBtn);
+    expect(panel).toHaveTextContent('2020-2021');
+    expect(panel).toHaveTextContent('Nohut');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Son 4 sezonu göster' }));
+    expect(panel).not.toHaveTextContent('2020-2021');
+  });
 });
