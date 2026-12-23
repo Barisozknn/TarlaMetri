@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import type { Field, SoilAnalysis } from '../types';
 import {
   buildFinanceCsv,
   buildHistoryCsv,
@@ -144,21 +145,21 @@ describe('exportReports — Türkçe Karakter Destekli CSV & Yazdırılabilir PD
   });
 
   it('Faz 3: Gübreleme & Islah reçetesini yazdırılabilir A4 HTML olarak eksiksiz üretir', () => {
-    const field = {
+    const field: Field = {
       id: 'f-edirne',
       customName: 'Tosba Çayırı (189/1)',
-      ownershipType: 'own' as const,
+      ownershipType: 'own',
       color: '#eab308',
       calculatedAreaDekar: 25,
       geometry: {
-        type: 'Polygon' as const,
+        type: 'Polygon',
         coordinates: [[[26.55, 41.67], [26.56, 41.67], [26.56, 41.68], [26.55, 41.67]]],
       },
-      center: [26.555, 41.675] as [number, number],
+      center: [26.555, 41.675],
       createdAt: '2026-01-01T00:00:00Z',
       updatedAt: '2026-01-01T00:00:00Z',
     };
-    const analysis = {
+    const analysis: SoilAnalysis = {
       id: 'soil-1',
       fieldId: 'f-edirne',
       analysisDate: '2026-03-10',
