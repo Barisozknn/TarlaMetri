@@ -4,12 +4,12 @@
 
 const GOOGLE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
-const MAX_REQUEST_BYTES = 450_000;
-const MAX_IMAGE_BINARY_BYTES = 300_000;
+const MAX_REQUEST_BYTES = 1_200_000;
+const MAX_IMAGE_BINARY_BYTES = 800_000;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
 const VERCEL_PREVIEW_ORIGIN_RE =
-  /^https:\/\/tarla-metri-[a-z0-9-]+-obaris2222-sketchs-projects\.vercel\.app$/;
+  /^https:\/\/tarla-metri(?:-[a-z0-9-]+)?-obaris2222-sketchs-projects\.vercel\.app$/;
 
 function resolveAllowedOrigin(request, env) {
   const origin = request.headers.get('Origin');
@@ -74,21 +74,43 @@ function decodeJwtPart(segment) {
 async function fetchGoogleJwks() {
   const cache = caches.default;
   const cacheReq = new Request(GOOGLE_JWKS_URL, { method: 'GET' });
-  let res = await cache.match(cacheReq);
-  if (!res) {
-    const fresh = await fetch(GOOGLE_JWKS_URL, {
-      cf: { cacheTtl: 3600, cacheEverything: true },
-    });
-    if (!fresh.ok) {
-      throw new Error(`Google JWKS fetch failed (HTTP ${fresh.status})`);
+  try {
+    const cached = await cache.match(cacheReq);
+    if (cached) {
+      const data = await cached.json();
+      if (data && Array.isArray(data.keys)) return data.keys;
     }
-    res = fresh.clone();
-    await cache.put(cacheReq, fresh);
+  } catch {
+    // Önbellek okuma hatasında doğrudan Google JWKS ucuna git
   }
-  const data = await res.json();
+
+  const fresh = await fetch(GOOGLE_JWKS_URL, {
+    cf: { cacheTtl: 3600, cacheEverything: true },
+  });
+  if (!fresh.ok) {
+    throw new Error(`Google JWKS fetch failed (HTTP ${fresh.status})`);
+  }
+  const bodyText = await fresh.text();
+  const data = JSON.parse(bodyText);
   if (!data || !Array.isArray(data.keys)) {
     throw new Error('Google JWKS yanıtı geçersiz.');
   }
+
+  try {
+    await cache.put(
+      cacheReq,
+      new Response(bodyText, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'public, max-age=3600',
+        },
+      }),
+    );
+  } catch {
+    // Önbellek yazma hatası token doğrulamayı engellememeli
+  }
+
   return data.keys;
 }
 

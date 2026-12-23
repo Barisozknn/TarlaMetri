@@ -156,7 +156,10 @@ function createFieldLabelElement(
   isSelected: boolean,
   colorMode: 'crop' | 'custom',
   onClick: () => void,
-): HTMLButtonElement {
+): { containerEl: HTMLDivElement; buttonEl: HTMLButtonElement } {
+  // Dış sarmalayıcıyı MapLibre Marker yönetir (.maplibregl-marker + transform); sınıfı asla ezilmez!
+  const containerEl = document.createElement('div');
+
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.dataset.testid = 'field-map-label';
@@ -188,7 +191,9 @@ function createFieldLabelElement(
     e.stopPropagation();
     onClick();
   });
-  return btn;
+
+  containerEl.appendChild(btn);
+  return { containerEl, buttonEl: btn };
 }
 
 function createDrawVertexElement(index: number): HTMLDivElement {
@@ -881,7 +886,7 @@ export function FarmMap({
     );
 
     visibleFields.forEach((field) => {
-      const labelEl = createFieldLabelElement(
+      const { containerEl, buttonEl } = createFieldLabelElement(
         field,
         field.id === selectedFieldIdRef.current,
         colorMode,
@@ -892,14 +897,14 @@ export function FarmMap({
         },
       );
       const marker = new maplibregl.Marker({
-        element: labelEl,
+        element: containerEl,
         anchor: 'center',
       })
         .setLngLat(field.center)
         .addTo(map);
       fieldLabelMarkersMapRef.current.set(field.id, {
         marker,
-        el: labelEl,
+        el: buttonEl,
         field,
       });
     });

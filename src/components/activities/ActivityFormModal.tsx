@@ -187,7 +187,7 @@ export function ActivityFormModal({
   // Düzenleme modunda `activity_photos` tablosuna ayrıştırılmış fotoğraf verilerini tembel yükle
   useEffect(() => {
     if (!open || !editingActivity?.photos || editingActivity.photos.length === 0) return;
-    if (!editingActivity.photos.some((p) => !p.dataUrl && !p.storageUrl)) return;
+    if (!editingActivity.photos.some((p) => !p.dataUrl)) return;
     let active = true;
     void hydrateActivityPhotos([editingActivity]).then(([hydrated]) => {
       if (active && hydrated?.photos) {

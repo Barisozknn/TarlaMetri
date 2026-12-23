@@ -540,148 +540,162 @@ export function BackupManager({
         </div>
       </section>
 
-      {/* Tehlikeli İşlemler: Tüm Verileri Sil + (Giriş Yapıldıysa) Hesap Verilerimi Sil & Hesabı Sil */}
+      {/* Tehlikeli İşlemler: Hesap bağlı değilse Tüm Verileri Sil; bağlıysa Hesap Verilerimi Sil & Hesabı Sil */}
       <section
         data-testid="danger-zone-section"
         className="space-y-4 rounded-2xl border border-red-200 bg-red-50/40 p-5 shadow-xs"
       >
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold text-red-900">
-              <Trash2 className="h-4 w-4 text-red-600" />
-              Tehlikeli İşlemler — Tüm Verileri Sil
-            </h3>
-            <p className="mt-1 text-xs leading-relaxed text-red-900/80">
-              Bu cihazdaki tüm tarlaları ({counts.fields}), ekim sezonlarını (
-              {counts.seasons}), işlem kayıtlarını ({counts.activities}), toprak
-              analizlerini ({counts.soilAnalyses}) ve gelir-gider kayıtlarını (
-              {counts.financialRecords ?? 0}) kalıcı olarak siler.
-            </p>
-          </div>
-
-          <div className="shrink-0">
-            {!confirmClear ? (
-              <button
-                type="button"
-                onClick={() => setConfirmClear(true)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-red-700"
-              >
-                <Trash2 className="h-4 w-4" />
-                Tüm Verileri Sil
-              </button>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setConfirmClear(false)}
-                  className="rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
-                >
-                  Vazgeç
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleClearAll()}
-                  className="rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-red-800"
-                >
-                  Evet, Tüm Verileri Kalıcı Sil
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Firebase Hesabı Bağlıysa: Hesap Verilerimi Sil & Hesabı Sil */}
-        {userEmail && (
-          <div className="space-y-3 border-t border-red-200 pt-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h4 className="flex items-center gap-1.5 text-xs font-bold text-red-900">
-                  <DatabaseZap className="h-4 w-4 text-red-600" />
-                  Hesap Verilerimi Sil (Bulut + Cihaz)
-                </h4>
-                <p className="mt-0.5 text-xs text-red-900/75">
-                  Hesabınızı açık tutar ancak buluttaki ve bu cihazdaki tüm tarla, sezon,
-                  işlem, analiz ve finans verilerinizi siler.
-                </p>
-              </div>
-
-              <div className="shrink-0">
-                {!confirmDeleteCloudData ? (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteCloudData(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100"
-                  >
-                    <DatabaseZap className="h-3.5 w-3.5" />
-                    Hesap Verilerimi Sil
-                  </button>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteCloudData(false)}
-                      className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
-                    >
-                      Vazgeç
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busyAction === 'cloud-data'}
-                      onClick={() => void handleDeleteCloudDataClick()}
-                      className="rounded-xl bg-red-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50"
-                    >
-                      {busyAction === 'cloud-data'
-                        ? 'Siliniyor...'
-                        : 'Onayla: Hesap Verilerimi Sil'}
-                    </button>
-                  </div>
-                )}
-              </div>
+        {!userEmail ? (
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-red-900">
+                <Trash2 className="h-4 w-4 text-red-600" />
+                Tehlikeli İşlemler — Tüm Verileri Sil
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-red-900/80">
+                Bu cihazdaki tüm tarlaları ({counts.fields}), ekim sezonlarını (
+                {counts.seasons}), işlem kayıtlarını ({counts.activities}), toprak
+                analizlerini ({counts.soilAnalyses}) ve gelir-gider kayıtlarını (
+                {counts.financialRecords ?? 0}) kalıcı olarak siler.
+              </p>
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-red-200/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <h4 className="flex items-center gap-1.5 text-xs font-bold text-red-950">
-                  <UserX className="h-4 w-4 text-red-700" />
-                  Hesabı Sil (Kalıcı)
-                </h4>
-                <p className="mt-0.5 text-xs text-red-900/75">
-                  <strong>{userEmail}</strong> hesabınızı ve ona bağlı tüm bulut/yerel
-                  verilerinizi geri döndürülemeyecek şekilde kalıcı olarak siler.
-                </p>
-              </div>
-
-              <div className="shrink-0">
-                {!confirmDeleteAccount ? (
+            <div className="shrink-0">
+              {!confirmClear ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClear(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-red-700"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Tüm Verileri Sil
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmDeleteAccount(true)}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-red-800 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-red-900"
+                    onClick={() => setConfirmClear(false)}
+                    className="rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100"
                   >
-                    <UserX className="h-3.5 w-3.5" />
-                    Hesabı Sil
+                    Vazgeç
                   </button>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleClearAll()}
+                    className="rounded-xl bg-red-700 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-red-800"
+                  >
+                    Evet, Tüm Verileri Kalıcı Sil
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-red-900">
+                <Trash2 className="h-4 w-4 text-red-600" />
+                Tehlikeli İşlemler — Bulut &amp; Hesap Yönetimi
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-red-900/80">
+                Kayıtlı {counts.fields} tarla, {counts.seasons} ekim sezonu,{' '}
+                {counts.activities} işlem, {counts.soilAnalyses} toprak analizi ve{' '}
+                {counts.financialRecords ?? 0} gelir-gider kaydı hem bulutta hem bu
+                cihazda senkronize edilir.
+              </p>
+            </div>
+
+            <div className="space-y-3 border-t border-red-200 pt-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-red-900">
+                    <DatabaseZap className="h-4 w-4 text-red-600" />
+                    Hesap Verilerimi Sil (Bulut + Cihaz)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-red-900/75">
+                    Hesabınızı açık tutar ancak buluttaki (Firestore + fotoğraflar) ve bu
+                    cihazdaki tüm verilerinizi kalıcı olarak siler.
+                  </p>
+                </div>
+
+                <div className="shrink-0">
+                  {!confirmDeleteCloudData ? (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteAccount(false)}
-                      className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
+                      onClick={() => setConfirmDeleteCloudData(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-red-300 bg-white px-3.5 py-2 text-xs font-bold text-red-700 transition hover:bg-red-100"
                     >
-                      Vazgeç
+                      <DatabaseZap className="h-3.5 w-3.5" />
+                      Hesap Verilerimi Sil
                     </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCloudData(false)}
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === 'cloud-data'}
+                        onClick={() => void handleDeleteCloudDataClick()}
+                        className="rounded-xl bg-red-700 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-800 disabled:opacity-50"
+                      >
+                        {busyAction === 'cloud-data'
+                          ? 'Siliniyor...'
+                          : 'Onayla: Hesap Verilerimi Sil'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 border-t border-red-200/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-red-950">
+                    <UserX className="h-4 w-4 text-red-700" />
+                    Hesabı Sil (Kalıcı)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-red-900/75">
+                    <strong>{userEmail}</strong> hesabınızı ve ona bağlı tüm bulut/yerel
+                    verilerinizi geri döndürülemeyecek şekilde kalıcı olarak siler.
+                  </p>
+                </div>
+
+                <div className="shrink-0">
+                  {!confirmDeleteAccount ? (
                     <button
                       type="button"
-                      disabled={busyAction === 'delete-account'}
-                      onClick={() => void handleDeleteAccountClick()}
-                      className="rounded-xl bg-red-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-950 disabled:opacity-50"
+                      onClick={() => setConfirmDeleteAccount(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-red-800 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-red-900"
                     >
-                      {busyAction === 'delete-account'
-                        ? 'Hesap Siliniyor...'
-                        : 'Onayla: Hesabımı Kalıcı Sil'}
+                      <UserX className="h-3.5 w-3.5" />
+                      Hesabı Sil
                     </button>
-                  </div>
-                )}
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteAccount(false)}
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === 'delete-account'}
+                        onClick={() => void handleDeleteAccountClick()}
+                        className="rounded-xl bg-red-900 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-red-950 disabled:opacity-50"
+                      >
+                        {busyAction === 'delete-account'
+                          ? 'Hesap Siliniyor...'
+                          : 'Onayla: Hesabımı Kalıcı Sil'}
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           </div>

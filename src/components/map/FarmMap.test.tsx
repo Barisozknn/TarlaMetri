@@ -566,4 +566,49 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     // Görünür alandaki en büyük tarla dahil olmalı
     expect(visible.some((f) => f.id === 'f-79')).toBe(true);
   });
+
+  it('harita yüklendiğinde ve tarla seçildiğinde MapLibre marker kökündeki maplibregl-marker sınıflarını asla ezmez', () => {
+    const stableFields = [testField];
+    const { rerender } = render(
+      <FarmMap fields={stableFields} selectedFieldId={null} />,
+    );
+
+    const labelMarker = createdMarkers.find((m) =>
+      Boolean(m.element?.querySelector('[data-testid="field-map-label"]')),
+    );
+    expect(labelMarker?.element).toBeDefined();
+
+    // Gerçek MapLibre Marker.addTo() davranışını simüle et
+    labelMarker!.element!.classList.add(
+      'maplibregl-marker',
+      'maplibregl-marker-anchor-center',
+    );
+
+    // Harita load ve tarla seçimi sonrası MapLibre sınıfları korunmuş olmalı
+    act(() => {
+      loadCallback?.();
+    });
+    const postLoadMarker = [...createdMarkers]
+      .reverse()
+      .find((m) => Boolean(m.element?.querySelector('[data-testid="field-map-label"]')));
+    expect(postLoadMarker?.element).toBeDefined();
+    postLoadMarker!.element!.classList.add(
+      'maplibregl-marker',
+      'maplibregl-marker-anchor-center',
+    );
+    const countBeforeSelect = createdMarkers.length;
+
+    rerender(<FarmMap fields={stableFields} selectedFieldId={testField.id} />);
+
+    // Seçim değişiminde marker yeniden yaratılmamalı (O(1)) ve kök sınıfları korunmalı
+    expect(createdMarkers.length).toBe(countBeforeSelect);
+    expect(postLoadMarker!.element!.classList.contains('maplibregl-marker')).toBe(true);
+    expect(
+      postLoadMarker!.element!.classList.contains('maplibregl-marker-anchor-center'),
+    ).toBe(true);
+    const innerBtn = postLoadMarker!.element!.querySelector(
+      '[data-testid="field-map-label"]',
+    ) as HTMLButtonElement;
+    expect(innerBtn.className).toContain('border-amber-300');
+  });
 });

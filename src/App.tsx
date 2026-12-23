@@ -1,24 +1,40 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Suspense,
+  lazy,
+  startTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import type {
   FertilizerFormPrefill,
   FormActivityKind,
 } from './components/activities/ActivityFormModal';
+import { ActivityTimeline } from './components/activities/ActivityTimeline';
+import { FieldList } from './components/fields/FieldList';
+import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
+import { FinanceDashboard } from './components/finance/FinanceDashboard';
 import { AppShell } from './components/layout/AppShell';
 import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
-import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
 import { FarmMap } from './components/map/FarmMap';
+import { BackupManager } from './components/reports/BackupManager';
+import { ReportsDashboard } from './components/reports/ReportsDashboard';
 import type { FertilizerStepPrefill } from './components/soil/SoilAgronomyAdvisorPanel';
+import { FieldWeatherCard } from './components/weather/FieldWeatherCard';
+
+const loadSoilAnalysisView = () =>
+  import('./components/soil/SoilAnalysisView').then((m) => ({
+    default: m.SoilAnalysisView,
+  }));
+
+const SoilAnalysisView = lazy(loadSoilAnalysisView);
 
 const ActivityFormModal = lazy(() =>
   import('./components/activities/ActivityFormModal').then((m) => ({
     default: m.ActivityFormModal,
-  })),
-);
-const ActivityTimeline = lazy(() =>
-  import('./components/activities/ActivityTimeline').then((m) => ({
-    default: m.ActivityTimeline,
   })),
 );
 const PhotoCompareModal = lazy(() =>
@@ -31,11 +47,6 @@ const AuthModal = lazy(() =>
     default: m.AuthModal,
   })),
 );
-const FinanceDashboard = lazy(() =>
-  import('./components/finance/FinanceDashboard').then((m) => ({
-    default: m.FinanceDashboard,
-  })),
-);
 const FinanceFormModal = lazy(() =>
   import('./components/finance/FinanceFormModal').then((m) => ({
     default: m.FinanceFormModal,
@@ -46,45 +57,24 @@ const CropSeasonModal = lazy(() =>
     default: m.CropSeasonModal,
   })),
 );
-const FieldList = lazy(() =>
-  import('./components/fields/FieldList').then((m) => ({
-    default: m.FieldList,
-  })),
-);
-const BackupManager = lazy(() =>
-  import('./components/reports/BackupManager').then((m) => ({
-    default: m.BackupManager,
-  })),
-);
-const ReportsDashboard = lazy(() =>
-  import('./components/reports/ReportsDashboard').then((m) => ({
-    default: m.ReportsDashboard,
-  })),
-);
 const SoilAnalysisForm = lazy(() =>
   import('./components/soil/SoilAnalysisForm').then((m) => ({
     default: m.SoilAnalysisForm,
   })),
 );
-const SoilAnalysisView = lazy(() =>
-  import('./components/soil/SoilAnalysisView').then((m) => ({
-    default: m.SoilAnalysisView,
-  })),
-);
-const FieldWeatherCard = lazy(() =>
-  import('./components/weather/FieldWeatherCard').then((m) => ({
-    default: m.FieldWeatherCard,
-  })),
-);
 
-function TabLoadingFallback() {
+function SoilTabLoadingFallback() {
   return (
     <div
       role="status"
       aria-live="polite"
-      className="flex min-h-[240px] items-center justify-center p-8 text-xs font-semibold text-stone-500"
+      className="mx-auto max-w-6xl space-y-4 animate-pulse"
     >
-      Modül yükleniyor...
+      <div className="h-24 rounded-2xl border border-stone-200 bg-white/80" />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="h-44 rounded-2xl border border-stone-200 bg-white/80" />
+        <div className="h-44 rounded-2xl border border-stone-200 bg-white/80" />
+      </div>
     </div>
   );
 }
@@ -219,6 +209,20 @@ export function App() {
       await reconcileFieldSeasonsIntegrity();
       await requestPersistentStorage();
     })();
+  }, []);
+
+  // İlk çizim sonrası ağır Toprak Analizi & Agronomi modülünü arka planda sessizce ön-yükle (sekme geçişi 0 ms olsun)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadSoilAnalysisView();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleSelectTab = useCallback((tab: TabId) => {
+    startTransition(() => {
+      setActiveTab(tab);
+    });
   }, []);
 
   const clearAutoSyncTimer = useCallback(() => {
@@ -682,7 +686,7 @@ export function App() {
     <>
       <AppShell
         activeTab={activeTab}
-        onSelectTab={setActiveTab}
+        onSelectTab={handleSelectTab}
         syncState={syncState}
         userEmail={firebaseUser?.email ?? null}
       >
@@ -706,96 +710,94 @@ export function App() {
             onQuickActionForField={handleQuickActionForField}
             onOpenPhotosForField={handleOpenPhotosForField}
           />
-        ) : (
-          <Suspense fallback={<TabLoadingFallback />}>
-            {activeTab === 'fields' ? (
-              <FieldList
-                fields={fields}
-                seasons={seasons}
-                activities={activities}
-                onOpenImport={handleOpenImport}
-                onStartDrawOnMap={handleStartDrawFromList}
-                onViewOnMap={handleViewOnMap}
-                onAddActivity={handleQuickActionForField}
-                onStartNewSeason={handleOpenSeasonModal}
-                onMergeFields={(a, b) => void handleMergeFields(a, b)}
-                onDeleteField={(id) => void handleDeleteField(id)}
-              />
-            ) : activeTab === 'activities' ? (
-              <ActivityTimeline
-                fields={fields}
-                seasons={seasons}
-                activities={activities}
-                soilAnalyses={soilAnalyses}
-                onOpenNewActivity={handleOpenActivityModal}
-                onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
-                onOpenPhotoGallery={handleOpenPhotoGallery}
-                onEditActivity={handleEditActivity}
-                onDeleteActivity={(id) => void handleDeleteActivity(id)}
-                onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
-              />
-            ) : activeTab === 'soil' ? (
-              <SoilAnalysisView
-                fields={fields}
-                analyses={soilAnalyses}
-                seasons={seasons}
-                activities={activities}
-                onOpenAddForm={handleOpenSoilForm}
-                onEditAnalysis={handleEditSoilAnalysis}
-                onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
-                onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
-              />
-            ) : activeTab === 'weather' ? (
-              <FieldWeatherCard
-                fields={fields}
-                seasons={seasons}
-                onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
-              />
-            ) : activeTab === 'finance' ? (
-              <FinanceDashboard
-                fields={fields}
-                seasons={seasons}
-                records={financialRecords}
-                onOpenNewRecord={handleOpenFinanceModal}
-                onDeleteRecord={(id) => void handleDeleteFinance(id)}
-                onUpdateRecordSeason={(id, seasonId) =>
-                  void handleUpdateFinanceSeason(id, seasonId)
-                }
-              />
-            ) : activeTab === 'reports' ? (
-              <ReportsDashboard
-                fields={fields}
-                seasons={seasons}
-                activities={activities}
-                soilAnalyses={soilAnalyses}
-                financialRecords={financialRecords}
-              />
-            ) : (
-              <BackupManager
-                counts={{
-                  fields: fields.length,
-                  seasons: seasons.length,
-                  activities: activities.length,
-                  soilAnalyses: soilAnalyses.length,
-                  financialRecords: financialRecords.length,
-                }}
-                firebaseConfigured={firebaseConfigured}
-                userEmail={firebaseUser?.email ?? null}
-                syncState={syncState}
-                lastSyncedAt={lastSyncedAt}
-                syncError={syncError}
-                onOpenAuth={() => {
-                  setAuthIsFirstLaunch(false);
-                  setAuthModalOpen(true);
-                }}
-                onSyncNow={() => void runCloudSync()}
-                onDataRestored={scheduleAutoSync}
-                onSignOut={handleSignOut}
-                onDeleteAccountData={handleDeleteAccountData}
-                onDeleteAccount={handleDeleteAccount}
-              />
-            )}
+        ) : activeTab === 'fields' ? (
+          <FieldList
+            fields={fields}
+            seasons={seasons}
+            activities={activities}
+            onOpenImport={handleOpenImport}
+            onStartDrawOnMap={handleStartDrawFromList}
+            onViewOnMap={handleViewOnMap}
+            onAddActivity={handleQuickActionForField}
+            onStartNewSeason={handleOpenSeasonModal}
+            onMergeFields={(a, b) => void handleMergeFields(a, b)}
+            onDeleteField={(id) => void handleDeleteField(id)}
+          />
+        ) : activeTab === 'activities' ? (
+          <ActivityTimeline
+            fields={fields}
+            seasons={seasons}
+            activities={activities}
+            soilAnalyses={soilAnalyses}
+            onOpenNewActivity={handleOpenActivityModal}
+            onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
+            onOpenPhotoGallery={handleOpenPhotoGallery}
+            onEditActivity={handleEditActivity}
+            onDeleteActivity={(id) => void handleDeleteActivity(id)}
+            onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
+          />
+        ) : activeTab === 'soil' ? (
+          <Suspense fallback={<SoilTabLoadingFallback />}>
+            <SoilAnalysisView
+              fields={fields}
+              analyses={soilAnalyses}
+              seasons={seasons}
+              activities={activities}
+              onOpenAddForm={handleOpenSoilForm}
+              onEditAnalysis={handleEditSoilAnalysis}
+              onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
+              onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
+            />
           </Suspense>
+        ) : activeTab === 'weather' ? (
+          <FieldWeatherCard
+            fields={fields}
+            seasons={seasons}
+            onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
+          />
+        ) : activeTab === 'finance' ? (
+          <FinanceDashboard
+            fields={fields}
+            seasons={seasons}
+            records={financialRecords}
+            onOpenNewRecord={handleOpenFinanceModal}
+            onDeleteRecord={(id) => void handleDeleteFinance(id)}
+            onUpdateRecordSeason={(id, seasonId) =>
+              void handleUpdateFinanceSeason(id, seasonId)
+            }
+          />
+        ) : activeTab === 'reports' ? (
+          <ReportsDashboard
+            fields={fields}
+            seasons={seasons}
+            activities={activities}
+            soilAnalyses={soilAnalyses}
+            financialRecords={financialRecords}
+          />
+        ) : (
+          <BackupManager
+            counts={{
+              fields: fields.length,
+              seasons: seasons.length,
+              activities: activities.length,
+              soilAnalyses: soilAnalyses.length,
+              financialRecords: financialRecords.length,
+            }}
+            firebaseConfigured={firebaseConfigured}
+            userEmail={firebaseUser?.email ?? null}
+            syncState={syncState}
+            lastSyncedAt={lastSyncedAt}
+            syncError={syncError}
+            onOpenAuth={() => {
+              setAuthIsFirstLaunch(false);
+              setAuthModalOpen(true);
+            }}
+            onSyncNow={() => void runCloudSync()}
+            onDataRestored={scheduleAutoSync}
+            onSignOut={handleSignOut}
+            onDeleteAccountData={handleDeleteAccountData}
+            onDeleteAccount={handleDeleteAccount}
+          />
         )}
       </AppShell>
 

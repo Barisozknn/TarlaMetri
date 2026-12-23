@@ -36,7 +36,8 @@ export function useActivityPhotoUrls(items: readonly PhotoRefItem[]): Map<string
   const missingPairs = useMemo(() => {
     const pairs: { activityId: string; photoId: string }[] = [];
     for (const item of items) {
-      if (!item.photo.dataUrl && !item.photo.storageUrl) {
+      // storageUrl olsa bile çevrimdışı hız/erişim için önce yerel activity_photos önbelleğine bak
+      if (!item.photo.dataUrl) {
         pairs.push({ activityId: item.activityId, photoId: item.photo.id });
       }
     }

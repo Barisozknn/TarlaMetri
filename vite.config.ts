@@ -123,6 +123,20 @@ export default defineConfig({
               },
             },
           },
+          {
+            urlPattern: /^https:\/\/tarlametri-photos\.[^/]+\.workers\.dev\/photos\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'tarlametri-r2-photos',
+              expiration: {
+                maxEntries: 300,
+                maxAgeSeconds: 60 * 60 * 24 * 90, // 90 gün
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
         ],
       },
     }),

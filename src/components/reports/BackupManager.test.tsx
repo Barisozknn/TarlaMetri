@@ -83,6 +83,10 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
     expect(screen.getByTestId('firebase-cloud-section')).toHaveTextContent(
       'ciftci@tarlametri.com',
     );
+    // Hesap bağlıyken yalnızca yerel silen "Tüm Verileri Sil" butonu gizlenmeli
+    expect(
+      screen.queryByRole('button', { name: 'Tüm Verileri Sil' }),
+    ).not.toBeInTheDocument();
 
     // Hesap Verilerimi Sil çift onay
     fireEvent.click(screen.getByRole('button', { name: 'Hesap Verilerimi Sil' }));
