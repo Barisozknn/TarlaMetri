@@ -8,6 +8,9 @@ import type {
   FinancialRecord,
   FinancialRecordType,
   SoilAnalysis,
+  SoilDepthClass,
+  SoilDrainageClass,
+  SoilSlopeClass,
 } from '../types';
 import type { Geometry, PolygonGeometry } from '../types/geojson';
 import { getCropColor, getDefaultSeasonLabel } from '../constants/crops';
@@ -1770,6 +1773,10 @@ export interface SaveSoilAnalysisInput {
   salinityEc?: number;
   texture?: string;
   nitrogenPercent?: number;
+  sulfurPpm?: number;
+  soilDepthClass?: SoilDepthClass;
+  drainageClass?: SoilDrainageClass;
+  slopeClass?: SoilSlopeClass;
   microElements?: Record<string, number>;
   recommendations?: string;
   costTry?: number;
@@ -1814,6 +1821,10 @@ export async function saveSoilAnalysis(
         salinityEc: input.salinityEc,
         texture: input.texture || undefined,
         nitrogenPercent: input.nitrogenPercent,
+        sulfurPpm: input.sulfurPpm,
+        soilDepthClass: input.soilDepthClass || undefined,
+        drainageClass: input.drainageClass || undefined,
+        slopeClass: input.slopeClass || undefined,
         microElements:
           input.microElements && Object.keys(input.microElements).length > 0
             ? input.microElements

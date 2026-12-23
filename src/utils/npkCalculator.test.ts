@@ -31,8 +31,34 @@ describe('npkCalculator — Saf Azot (N), Fosfor (P₂O₅) ve Potasyum (K₂O) 
     expect(parseFertilizerNpkRatio('Amonyum Nitrat / CAN (%26)')).toEqual({ n: 26, p: 0, k: 0 });
     expect(parseFertilizerNpkRatio('Potasyum Sülfat (%50 K2O)')).toEqual({ n: 0, p: 0, k: 50 });
     expect(parseFertilizerNpkRatio('Özel 13-24-12 Taban')).toEqual({ n: 13, p: 24, k: 12 });
+    expect(parseFertilizerNpkRatio('13-24-12 + SO3 + Zn (Süper Kompoze)')).toEqual({ n: 13, p: 24, k: 12 });
+    expect(parseFertilizerNpkRatio('20-20-0 + SO3 (Kükürtlü Kompoze)')).toEqual({ n: 20, p: 20, k: 0 });
+    expect(parseFertilizerNpkRatio('Potasyum Klorür / MOP (%60 K2O)')).toEqual({ n: 0, p: 0, k: 60 });
+    expect(parseFertilizerNpkRatio('UAN-32 (Sıvı %32 N)')).toEqual({ n: 32, p: 0, k: 0 });
     expect(parseFertilizerNpkRatio('%33 Amonyum Nitrat')).toEqual({ n: 33, p: 0, k: 0 });
     expect(parseFertilizerNpkRatio('Sıvı Humik / Fulvik Asit')).toBeNull();
+  });
+
+  it('UAN-32 sıvı gübrede 1,32 kg/L yoğunluk dönüşümünü uygular', () => {
+    const uanActs: FieldActivity[] = [
+      {
+        id: 'a-uan',
+        fieldId: 'f-1',
+        activityType: 'fertilizer',
+        date: '2026-04-01',
+        fertilizerDetails: {
+          fertilizerType: 'UAN-32 (Sıvı %32 N)',
+          totalAmount: 100, // 100 L * 1.32 = 132 kg * 0.32 = 42.24 kg saf N
+          unit: 'litre',
+          amountPerDekar: 5,
+        },
+        createdAt: '2026-04-01T00:00:00Z',
+        updatedAt: '2026-04-01T00:00:00Z',
+      },
+    ];
+    const summary = calculateNpkBudget(uanActs, 10);
+    expect(summary.totalNitrogenKg).toBe(42.24);
+    expect(summary.nitrogenPerDekarKg).toBe(4.22);
   });
 
   it('bir tarlaya atılan DAP + Üre + organik gübre için saf N, P₂O₅, K₂O (kg/da ve toplam kg) hesaplar', () => {

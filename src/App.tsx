@@ -3,6 +3,7 @@ import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ActivityFormModal,
+  type FertilizerFormPrefill,
   type FormActivityKind,
 } from './components/activities/ActivityFormModal';
 import { ActivityTimeline } from './components/activities/ActivityTimeline';
@@ -20,6 +21,7 @@ import { BackupManager } from './components/reports/BackupManager';
 import { ReportsDashboard } from './components/reports/ReportsDashboard';
 import { SoilAnalysisForm } from './components/soil/SoilAnalysisForm';
 import { SoilAnalysisView } from './components/soil/SoilAnalysisView';
+import type { FertilizerStepPrefill } from './components/soil/SoilAgronomyAdvisorPanel';
 import { FieldWeatherCard } from './components/weather/FieldWeatherCard';
 import {
   addFields,
@@ -109,6 +111,8 @@ export function App() {
     null,
   );
   const [activityDefaultNote, setActivityDefaultNote] = useState<string>('');
+  const [activityDefaultFertPrefill, setActivityDefaultFertPrefill] =
+    useState<FertilizerFormPrefill | null>(null);
   const [photoJournalOpen, setPhotoJournalOpen] = useState(false);
   const [photoJournalFieldId, setPhotoJournalFieldId] = useState<string | null>(null);
   const [soilFormOpen, setSoilFormOpen] = useState(false);
@@ -428,12 +432,30 @@ export function App() {
       setActivityDefaultKind(kind);
       setActivityDefaultFieldId(fieldId ?? null);
       setActivityDefaultNote(note);
+      setActivityDefaultFertPrefill(null);
+      setActivityModalOpen(true);
+    },
+    [],
+  );
+
+  const handleRecordFertilizerFromAdvisor = useCallback(
+    (prefill: FertilizerStepPrefill) => {
+      setEditingActivity(null);
+      setActivityDefaultKind('fertilizer');
+      setActivityDefaultFieldId(prefill.fieldId);
+      setActivityDefaultNote(prefill.note);
+      setActivityDefaultFertPrefill({
+        fertilizerType: prefill.fertilizerType,
+        applicationStage: prefill.applicationStage,
+        amountPerDekar: prefill.amountPerDekar,
+      });
       setActivityModalOpen(true);
     },
     [],
   );
 
   const handleEditActivity = useCallback((activity: FieldActivity) => {
+    setActivityDefaultFertPrefill(null);
     setEditingActivity(activity);
     setActivityModalOpen(true);
   }, []);
@@ -443,6 +465,7 @@ export function App() {
     setActivityDefaultKind('fertilizer');
     setActivityDefaultFieldId(field.id);
     setActivityDefaultNote('');
+    setActivityDefaultFertPrefill(null);
     setActivityModalOpen(true);
   }, []);
 
@@ -654,6 +677,7 @@ export function App() {
             onOpenAddForm={handleOpenSoilForm}
             onEditAnalysis={handleEditSoilAnalysis}
             onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
+            onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
           />
         ) : activeTab === 'weather' ? (
           <FieldWeatherCard
@@ -741,10 +765,12 @@ export function App() {
         defaultFieldId={activityDefaultFieldId}
         defaultType={activityDefaultKind}
         defaultNote={activityDefaultNote}
+        defaultFertilizerPrefill={activityDefaultFertPrefill}
         editingActivity={editingActivity}
         onClose={() => {
           setActivityModalOpen(false);
           setEditingActivity(null);
+          setActivityDefaultFertPrefill(null);
         }}
         onSaveActivity={handleSaveActivity}
         onSaveHarvest={handleSaveHarvest}

@@ -69,13 +69,43 @@ export const CROP_OPTIONS: CropOption[] = [
     color: '#65a30d',
     emoji: '🫛',
   },
+  {
+    id: 'aspir',
+    name: 'Aspir',
+    category: 'Endüstri & Yağlı Tohum',
+    color: '#f97316',
+    emoji: '🌼',
+  },
+  {
+    id: 'patates',
+    name: 'Patates',
+    category: 'Endüstri & Yağlı Tohum',
+    color: '#a16207',
+    emoji: '🥔',
+  },
+  {
+    id: 'sogan',
+    name: 'Kuru Soğan',
+    category: 'Endüstri & Yağlı Tohum',
+    color: '#d97706',
+    emoji: '🧅',
+  },
+  {
+    id: 'domates',
+    name: 'Sanayi Domatesi',
+    category: 'Endüstri & Yağlı Tohum',
+    color: '#ef4444',
+    emoji: '🍅',
+  },
 
   // Baklagil & Yem
   { id: 'nohut', name: 'Nohut', category: 'Baklagil & Yem', color: '#ea580c', emoji: '🫘' },
   { id: 'mercimek', name: 'Mercimek', category: 'Baklagil & Yem', color: '#c2410c', emoji: '🫘' },
   { id: 'fasulye', name: 'Fasulye', category: 'Baklagil & Yem', color: '#dc2626', emoji: '🫘' },
   { id: 'yonca', name: 'Yonca', category: 'Baklagil & Yem', color: '#22c55e', emoji: '🍀' },
+  { id: 'korunga', name: 'Korunga', category: 'Baklagil & Yem', color: '#ec4899', emoji: '🌸' },
   { id: 'fig', name: 'Fiğ', category: 'Baklagil & Yem', color: '#10b981', emoji: '🌿' },
+  { id: 'yem-bezelyesi', name: 'Yem Bezelyesi', category: 'Baklagil & Yem', color: '#14b8a6', emoji: '🫛' },
   {
     id: 'silajlik-misir',
     name: 'Silajlık Mısır',

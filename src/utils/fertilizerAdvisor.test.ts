@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { FieldActivity, SoilAnalysis } from '../types';
+import type { CropSeason, FieldActivity, SoilAnalysis } from '../types';
 import { generateFertilizerAdvice } from './fertilizerAdvisor';
 
 function makeAnalysis(overrides: Partial<SoilAnalysis>): SoilAnalysis {
@@ -366,5 +366,428 @@ describe('fertilizerAdvisor — TAGEM / Ülgen & Yurtsever (1995) Gübre & Islah
     expect(pRec.status).toBe('maintenance');
     expect(kRec.soilClassLabel).toBe('Düşük (10–20 kg/da)');
     expect(kRec.status).toBe('optional');
+  });
+
+  it('Çeltikte 3 dönemli tava takvimi üretir, pH < 6 iken dahi nitratlı CAN yerine Amonyum Sülfat seçer ve nitrat seçilirse kritik denitrifikasyon uyarısı verir', () => {
+    const paddySoil = makeAnalysis({
+      ph: 5.7, // Çeltik için optimum hafif asit!
+      organicMatterPercent: 1.5,
+      phosphorus: 4.5,
+      potassium: 45,
+    });
+
+    const report = generateFertilizerAdvice({
+      analysis: paddySoil,
+      cropName: 'Çeltik',
+      irrigationMode: 'irrigated',
+      provinceName: 'Edirne',
+      areaDekar: 25,
+    });
+
+    expect(report.yieldUnitLabel).toBe('kg/da çeltik');
+    expect(report.applicationSteps).toHaveLength(3);
+    expect(report.applicationSteps[0].title).toContain('Tava Hazırlığı');
+    expect(report.applicationSteps[1].title).toContain('Kardeşlenme');
+    expect(report.applicationSteps[2].title).toContain('Salkım');
+    // Çeltikte asla "Çapa / Boğaz Doldurma" yazmamalı
+    expect(report.applicationSteps.some((s) => s.title.includes('Çapa'))).toBe(false);
+    // pH 5.7 iken dahi nitratlı CAN seçilmemeli; Amonyum Sülfat varsayılan olmalı
+    expect(report.applicationSteps[1].selectedFertilizerId).toBe('amonyum-sulfat');
+    expect(report.applicationSteps[2].selectedFertilizerId).toBe('amonyum-sulfat');
+    expect(report.amendmentAlerts.some((a) => a.id === 'crop-rice-zinc-nitrate')).toBe(true);
+
+    // Kullanıcı manuel olarak CAN %26 (nitratlı!) seçerse kırmızı kritik denitrifikasyon uyarısı çıkmalı
+    const withNitrate = generateFertilizerAdvice({
+      analysis: paddySoil,
+      cropName: 'Çeltik',
+      irrigationMode: 'irrigated',
+      provinceName: 'Edirne',
+      areaDekar: 25,
+      selectedFertilizers: { top1: 'can-26' },
+    });
+    const top1 = withNitrate.applicationSteps.find((s) => s.stepId === 'top1')!;
+    expect(top1.warningSeverity).toBe('critical');
+    expect(top1.warning).toContain('Denitrifikasyon');
+
+    // Yüksek fosforlu (15 kg/da) çeltik toprağında bile ekim öncesi taban Amonyum Sülfat + 2 üst (3 dönem) çalışmalı
+    const highPPaddy = generateFertilizerAdvice({
+      analysis: makeAnalysis({ ph: 6.4, organicMatterPercent: 1.5, phosphorus: 15, potassium: 40 }),
+      cropName: 'Çeltik',
+      irrigationMode: 'irrigated',
+      areaDekar: 10,
+    });
+    expect(highPPaddy.applicationSteps).toHaveLength(3);
+    expect(highPPaddy.applicationSteps[0].selectedFertilizerId).toBe('amonyum-sulfat');
+    expect(highPPaddy.planTotals.overSuppliedP).toBe(false);
+  });
+
+  it('Kanolada "Kardeşlenme" yerine Rozet/Sapa Kalkma kullanır, kükürt için Amonyum Sülfat önceliklendirir ve kükürtsüz seçimde uyarır', () => {
+    const soil = makeAnalysis({
+      ph: 7.2,
+      organicMatterPercent: 1.5,
+      phosphorus: 5.0,
+      potassium: 40,
+    });
+
+    const defaultCanola = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Kanola',
+      irrigationMode: 'dry',
+      provinceName: 'Tekirdağ',
+      areaDekar: 30,
+    });
+
+    expect(defaultCanola.applicationSteps).toHaveLength(3);
+    expect(defaultCanola.applicationSteps[1].title).toContain('Rozet');
+    expect(defaultCanola.applicationSteps[1].title).not.toContain('Kardeşlenme');
+    expect(defaultCanola.applicationSteps[2].title).toContain('Tomurcuklanma');
+    expect(defaultCanola.applicationSteps[1].selectedFertilizerId).toBe('amonyum-sulfat');
+    expect(defaultCanola.amendmentAlerts.some((a) => a.id === 'crop-canola-boron')).toBe(true);
+    // Amonyum Sülfat kükürt sağladığı için kükürt eksikliği uyarısı çıkmamalı
+    expect(defaultCanola.amendmentAlerts.some((a) => a.id === 'crop-canola-sulfur')).toBe(false);
+
+    // Kükürtsüz Üre + CAN seçilirse kükürt eksikliği uyarısı üretilmeli
+    const noSulfurCanola = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Kanola',
+      irrigationMode: 'dry',
+      provinceName: 'Tekirdağ',
+      areaDekar: 30,
+      selectedFertilizers: { top1: 'ure', top2: 'can-26' },
+    });
+    expect(noSulfurCanola.amendmentAlerts.some((a) => a.id === 'crop-canola-sulfur')).toBe(true);
+  });
+
+  it('Mısır, Şeker Pancarı, Pamuk ve Ayçiçeği için ürüne özel bölünmüş takvimler, polar N tavanı ve kuru tarım ifadeleri üretir', () => {
+    const soil = makeAnalysis({
+      ph: 7.3,
+      organicMatterPercent: 1.4,
+      phosphorus: 4.5,
+      potassium: 15,
+    });
+
+    // Mısır: 2 üst gübre (40-50 cm + Püskül öncesi)
+    const maize = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Tane Mısır',
+      irrigationMode: 'irrigated',
+      areaDekar: 20,
+    });
+    expect(maize.supportedCrop).toBe(true);
+    expect(maize.applicationSteps.filter((s) => s.stepId === 'top1' || s.stepId === 'top2')).toHaveLength(2);
+    expect(maize.applicationSteps.find((s) => s.stepId === 'top1')?.title).toContain('40–50 cm');
+    expect(maize.applicationSteps.find((s) => s.stepId === 'top2')?.title).toContain('Püskül');
+    expect(maize.amendmentAlerts.some((a) => a.id === 'crop-maize-zinc')).toBe(true);
+
+    // Şeker Pancarı: yüksek hedef verimde (9500 kg/da) polar koruması nedeniyle saf N <= 20 kg/da sınırında kalmalı
+    const beet = generateFertilizerAdvice({
+      analysis: makeAnalysis({ ph: 7.4, organicMatterPercent: 0.8, phosphorus: 4.5, potassium: 15 }),
+      cropName: 'Şeker Pancarı',
+      irrigationMode: 'irrigated',
+      targetYieldKgPerDekar: 9500,
+      areaDekar: 20,
+    });
+    const beetN = beet.nutrients.find((n) => n.nutrient === 'N')!;
+    expect(beetN.recommendedPerDekar.max).toBeLessThanOrEqual(20);
+    expect(beetN.explanation).toContain('polar');
+    expect(beet.yieldUnitLabel).toBe('kg/da kök');
+    expect(beet.applicationSteps.find((s) => s.stepId === 'top1')?.title).toContain('Tekleme');
+    expect(beet.applicationSteps.find((s) => s.stepId === 'top2')?.title).toContain('Sıra Kapama');
+    expect(beet.amendmentAlerts.some((a) => a.id === 'crop-beet-polar-boron')).toBe(true);
+
+    // Pamuk: Taraklanma + Çiçeklenme
+    const cotton = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Pamuk',
+      irrigationMode: 'irrigated',
+      areaDekar: 20,
+    });
+    expect(cotton.yieldUnitLabel).toBe('kg/da kütlü');
+    expect(cotton.applicationSteps.find((s) => s.stepId === 'top1')?.title).toContain('Taraklanma');
+    expect(cotton.applicationSteps.find((s) => s.stepId === 'top2')?.title).toContain('Çiçeklenme');
+    expect(cotton.amendmentAlerts.some((a) => a.id === 'crop-cotton-boron')).toBe(true);
+
+    // Ayçiçeği Kuru Tarım: kesinlikle "sulama öncesi" yazmamalı!
+    const drySunflower = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Yağlık Ayçiçeği',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 20,
+    });
+    const sunTop = drySunflower.applicationSteps.find((s) => s.stepId === 'top1')!;
+    expect(sunTop.title).not.toContain('Sulama');
+    expect(sunTop.timingLabel.toLocaleLowerCase('tr-TR')).not.toContain('sulama öncesi');
+    expect(drySunflower.amendmentAlerts.some((a) => a.id === 'crop-sunflower-boron')).toBe(true);
+  });
+
+  it('yüksek fosforlu (>12) toprakta baklagile DAP önermez, Yonca bakım yılında azotu sıfırlar ve Nohut/Mercimek/Fiğ drySubHumid verimini kullanır', () => {
+    const highPSoil = makeAnalysis({
+      ph: 7.4,
+      organicMatterPercent: 1.5,
+      phosphorus: 15.0, // Çok yüksek -> 0 P2O5
+      potassium: 45,
+    });
+
+    // Nohut Edirne (sub_humid) -> hedef verim 180 kg/da olmalı (ölü veri düzeltmesi!) ve DAP önerilmemeli!
+    const chickpea = generateFertilizerAdvice({
+      analysis: highPSoil,
+      cropName: 'Nohut',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 10,
+    });
+    expect(chickpea.referenceTargetYieldKgPerDekar).toBe(180);
+    expect(chickpea.applicationSteps).toHaveLength(1);
+    expect(chickpea.applicationSteps[0].selectedFertilizerId).toBe('ure');
+    expect(chickpea.planTotals.suppliedP.max).toBe(0);
+    expect(chickpea.planTotals.overSuppliedP).toBe(false);
+
+    // Kullanıcı manuel olarak DAP seçerse gereksiz fosfor uyarısı ve overSuppliedP çıkmalı
+    const chickpeaWithDap = generateFertilizerAdvice({
+      analysis: highPSoil,
+      cropName: 'Nohut',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 10,
+      selectedFertilizers: { base: 'dap' },
+    });
+    expect(chickpeaWithDap.applicationSteps[0].warning).toContain('ek fosfor gerekmez');
+    expect(chickpeaWithDap.planTotals.overSuppliedP).toBe(true);
+
+    // Fiğ Edirne -> 550 kg/da kuru ot
+    const vetch = generateFertilizerAdvice({
+      analysis: highPSoil,
+      cropName: 'Fiğ',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 10,
+    });
+    expect(vetch.referenceTargetYieldKgPerDekar).toBe(550);
+    expect(vetch.yieldUnitLabel).toBe('kg/da kuru ot');
+
+    // Yonca Bakım Yılı (2.–5. Yıl): 0 N, azotsuz TSP taban ve yüksek bakım potasyumu
+    const alfalfaMaint = generateFertilizerAdvice({
+      analysis: makeAnalysis({ ph: 7.4, phosphorus: 4.5, potassium: 15 }),
+      cropName: 'Yonca',
+      irrigationMode: 'irrigated',
+      alfalfaStage: 'maintenance',
+      areaDekar: 20,
+    });
+    const alfN = alfalfaMaint.nutrients.find((n) => n.nutrient === 'N')!;
+    const alfK = alfalfaMaint.nutrients.find((n) => n.nutrient === 'K2O')!;
+    expect(alfN.recommendedPerDekar).toEqual({ min: 0, max: 0 });
+    expect(alfN.status).toBe('not_required');
+    expect(alfK.recommendedPerDekar).toEqual({ min: 10, max: 18 });
+    expect(alfalfaMaint.applicationSteps[0].selectedFertilizerId).toBe('tsp');
+  });
+
+  it('alkali toprakta (pH 7.8) 2. üst gübrede CAN yerine Amonyum Sülfat seçer, K<10 için +%20 uygular ve potasyumda 15-15-15 seçilince fazla besin uyarısı verir', () => {
+    const alkLowKSoil = makeAnalysis({
+      ph: 7.8,
+      organicMatterPercent: 1.5,
+      phosphorus: 4.5,
+      potassium: 7.0, // Çok düşük (<10) -> +%20
+    });
+
+    const wheatAlk = generateFertilizerAdvice({
+      analysis: alkLowKSoil,
+      cropName: 'Buğday',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 20,
+    });
+    const top2 = wheatAlk.applicationSteps.find((s) => s.stepId === 'top2')!;
+    expect(top2.selectedFertilizerId).toBe('amonyum-sulfat');
+
+    // Potasyum <10 (Çok Düşük) vs 15 (Düşük) karşılaştırması (Mısır: baz K 8-15)
+    const maizeVeryLowK = generateFertilizerAdvice({
+      analysis: alkLowKSoil,
+      cropName: 'Mısır',
+      irrigationMode: 'irrigated',
+      areaDekar: 10,
+    });
+    const maizeLowK = generateFertilizerAdvice({
+      analysis: { ...alkLowKSoil, potassium: 15.0 },
+      cropName: 'Mısır',
+      irrigationMode: 'irrigated',
+      areaDekar: 10,
+    });
+    const kVeryLow = maizeVeryLowK.nutrients.find((n) => n.nutrient === 'K2O')!;
+    const kLow = maizeLowK.nutrients.find((n) => n.nutrient === 'K2O')!;
+    expect(kVeryLow.recommendedPerDekar.max).toBeGreaterThan(kLow.recommendedPerDekar.max);
+
+    // Potasyum adımında 15-15-15 seçilince çift besin uyarısı ve overSuppliedP dönmeli
+    const doubleP = generateFertilizerAdvice({
+      analysis: { ...alkLowKSoil, potassium: 15.0 },
+      cropName: 'Mısır',
+      irrigationMode: 'irrigated',
+      areaDekar: 10,
+      selectedFertilizers: { potassium: '15-15-15' },
+    });
+    const kStep = doubleP.applicationSteps.find((s) => s.stepId === 'potassium')!;
+    expect(kStep.warning).toContain('çift/fazla besin');
+    expect(doubleP.planTotals.overSuppliedP).toBe(true);
+  });
+
+  it('önceki sezon baklagil (Fiğ / Yonca / Nohut) ekildiyse tahıl ve mısır azotundan biyolojik azot kredisi düşer ve pH > 8.5 kritik uyarısı verir', () => {
+    const soil = makeAnalysis({
+      ph: 7.3,
+      organicMatterPercent: 1.5, // Buğday Edirne baz: 11-14 kg/da N
+      phosphorus: 5.0,
+      potassium: 40,
+    });
+    const prevVetch: CropSeason[] = [
+      {
+        id: 's-vetch',
+        fieldId: 'f-1',
+        cropName: 'Fiğ',
+        seasonLabel: '2024-2025 Sezonu',
+        plantingDate: '2024-10-20',
+        status: 'harvested',
+        createdAt: '2024-10-20T00:00:00Z',
+        updatedAt: '2024-10-20T00:00:00Z',
+      },
+    ];
+
+    const wheatAfterVetch = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Buğday',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 20,
+      previousSeasons: prevVetch,
+    });
+    const nRec = wheatAfterVetch.nutrients.find((n) => n.nutrient === 'N')!;
+    // 11-14 kg/da - 3.5 kg/da Fiğ kredisi = 7.5 - 10.5 kg/da
+    expect(wheatAfterVetch.previousCropNitrogenCredit?.creditKgPerDekar).toBe(3.5);
+    expect(nRec.recommendedPerDekar).toEqual({ min: 7.5, max: 10.5 });
+
+    // Baklagil üstüne baklagilde kredi uygulanmamalı
+    const chickpeaAfterVetch = generateFertilizerAdvice({
+      analysis: soil,
+      cropName: 'Nohut',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 20,
+      previousSeasons: prevVetch,
+    });
+    expect(chickpeaAfterVetch.previousCropNitrogenCredit).toBeNull();
+
+    // pH 8.7 -> USDA Handbook 60 kritik sodiklik uyarısı; eski analiz (>3 yıl) & 30-60 cm derinlik uyarısı
+    const oldSubsoilSodic = generateFertilizerAdvice({
+      analysis: makeAnalysis({
+        analysisDate: '2021-05-01',
+        sampleDepthCm: '30-60 cm (Meyve / Derin Kök)',
+        ph: 8.7,
+        organicMatterPercent: 1.5,
+        phosphorus: 5.0,
+        potassium: 40,
+      }),
+      cropName: 'Arpa',
+      irrigationMode: 'dry',
+      areaDekar: 10,
+      referenceDate: new Date('2026-12-23T00:00:00Z'),
+    });
+    expect(
+      oldSubsoilSodic.amendmentAlerts.find((a) => a.id === 'ph-alkaline')?.severity,
+    ).toBe('critical');
+    expect(oldSubsoilSodic.analysisQualityWarnings.map((w) => w.id)).toEqual([
+      'stale-analysis',
+      'subsoil-depth',
+    ]);
+  });
+
+  it('Faz 3: Patateste klorlu MOP için kritik uyarı, Maltlık Arpa protein tavanı, Bahçe ürünleri (Zeytin/Fındık) ve Bor/Kükürt somut doz önerileri çalışır', () => {
+    const lowBSZnSoil = makeAnalysis({
+      ph: 6.4,
+      organicMatterPercent: 1.4,
+      phosphorus: 4.5,
+      potassium: 14,
+      sulfurPpm: 7.5, // Eksik (<10 ppm)
+      microElements: { Zn: 0.35, B: 0.3 }, // İkisi de eksik
+    });
+
+    // Patates: KCl / MOP seçilince kritik klor hassasiyeti uyarısı
+    const potatoMop = generateFertilizerAdvice({
+      analysis: lowBSZnSoil,
+      cropName: 'Patates',
+      irrigationMode: 'irrigated',
+      areaDekar: 15,
+      selectedFertilizers: { potassium: 'potasyum-klorur' },
+    });
+    const kStep = potatoMop.applicationSteps.find((s) => s.stepId === 'potassium')!;
+    expect(kStep.warningSeverity).toBe('critical');
+    expect(kStep.warning).toContain('Klor Hassasiyeti');
+    expect(potatoMop.amendmentAlerts.some((a) => a.id === 'micro-B' && a.detail.includes('Etidot-67'))).toBe(true);
+    expect(potatoMop.amendmentAlerts.some((a) => a.id === 'sulfur-low')).toBe(true);
+
+    // Maltlık Arpa: saf N tavanı <= 9.5 (kuru), tek erken üst gübre ve protein uyarısı
+    const maltBarley = generateFertilizerAdvice({
+      analysis: makeAnalysis({ ph: 7.3, organicMatterPercent: 1.4, phosphorus: 4.5, potassium: 40 }),
+      cropName: 'Maltlık Arpa',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      targetYieldKgPerDekar: 600,
+      areaDekar: 20,
+    });
+    const maltN = maltBarley.nutrients.find((n) => n.nutrient === 'N')!;
+    expect(maltN.recommendedPerDekar.max).toBeLessThanOrEqual(9.5);
+    expect(maltBarley.applicationSteps.filter((s) => s.stepId === 'top1' || s.stepId === 'top2')).toHaveLength(1);
+    expect(maltBarley.amendmentAlerts.some((a) => a.id === 'crop-malt-barley-protein')).toBe(true);
+
+    // Zeytin (Bahçe & Çok Yıllık): taç izdüşümü takvimi ve yaprak analizi notu
+    const olive = generateFertilizerAdvice({
+      analysis: makeAnalysis({ ph: 7.6, organicMatterPercent: 1.3, phosphorus: 4.0, potassium: 16 }),
+      cropName: 'Zeytin',
+      irrigationMode: 'irrigated',
+      provinceName: 'Aydın',
+      areaDekar: 25,
+    });
+    expect(olive.supportedCrop).toBe(true);
+    expect(olive.yieldUnitLabel).toBe('kg/da zeytin');
+    expect(olive.applicationSteps[0].title).toContain('Taç İzdüşümü');
+    expect(olive.amendmentAlerts.some((a) => a.id === 'crop-orchard-reference')).toBe(true);
+
+    // Faz 1 + Faz 2 + Faz 3 Uçtan Uca Senaryo: Edirne, önceki sezon Fiğ, düşük S/B/Zn, pH 7.8 -> Kanola
+    const e2eCanola = generateFertilizerAdvice({
+      analysis: makeAnalysis({
+        ph: 7.8,
+        organicMatterPercent: 1.4,
+        phosphorus: 5.0,
+        potassium: 40,
+        sulfurPpm: 8.0,
+        microElements: { B: 0.35, Zn: 0.45 },
+      }),
+      cropName: 'Kanola',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: 30,
+      previousSeasons: [
+        {
+          id: 's-fig-prev',
+          fieldId: 'f-1',
+          cropName: 'Fiğ',
+          seasonLabel: '2024-2025 Sezonu',
+          plantingDate: '2024-10-15',
+          status: 'harvested',
+          createdAt: '2024-10-15T00:00:00Z',
+          updatedAt: '2024-10-15T00:00:00Z',
+        },
+      ],
+    });
+    // Faz 2: Fiğ azot kredisi (-3.5 kg/da N) -> Kanola Edirne baz 12-16 -> 8.5-12.5 kg/da N
+    expect(e2eCanola.previousCropNitrogenCredit?.creditKgPerDekar).toBe(3.5);
+    expect(e2eCanola.nutrients.find((n) => n.nutrient === 'N')?.recommendedPerDekar).toEqual({
+      min: 8.5,
+      max: 12.5,
+    });
+    // Faz 3: Düşük S + Kanola -> 20-20-0 + SO3 taban seçilir
+    expect(e2eCanola.applicationSteps[0].selectedFertilizerId).toBe('20-20-0-so3');
+    // Faz 1: Kanola 1. üst Amonyum Sülfat & "Rozet" başlığı; pH 7.8 -> 2. üst de Amonyum Sülfat (alkali CAN değil!)
+    expect(e2eCanola.applicationSteps[1].title).toContain('Rozet');
+    expect(e2eCanola.applicationSteps[1].selectedFertilizerId).toBe('amonyum-sulfat');
+    // Faz 3: Somut Bor dozu (100-150 g/da Etidot-67 / Boraks)
+    expect(e2eCanola.amendmentAlerts.find((a) => a.id === 'micro-B')?.detail).toContain('100–150 g/da');
   });
 });

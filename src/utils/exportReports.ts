@@ -1,5 +1,6 @@
 import { ACTIVITY_TYPE_META } from '../constants/fertilizers';
-import type { Field, FinancialRecord } from '../types';
+import type { Field, FinancialRecord, SoilAnalysis } from '../types';
+import type { FertilizerAdviceReport } from './fertilizerAdvisor';
 import type {
   HistoryFilterCriteria,
   ReportAnalyticsSummary,
@@ -236,6 +237,168 @@ export function openPrintableReport(
   fields?: Field[],
 ): boolean {
   const html = buildPrintableReportHtml(entries, analytics, criteria, fields);
+  const printWin = window.open('', '_blank', 'width=960,height=720');
+  if (!printWin) return false;
+  printWin.document.open();
+  printWin.document.write(html);
+  printWin.document.close();
+  printWin.focus();
+  printWin.print();
+  return true;
+}
+
+function formatRangeForPrint(range: { min: number; max: number }, unit: string): string {
+  const minStr = range.min.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+  const maxStr = range.max.toLocaleString('tr-TR', { maximumFractionDigits: 1 });
+  return range.min === range.max ? `${maxStr} ${unit}` : `${minStr} – ${maxStr} ${unit}`;
+}
+
+/**
+ * Gübre & Islah Danışmanı çıktısını bayi veya ziraat mühendisiyle paylaşmak
+ * için temiz A4 Türkçe yazdırılabilir / PDF reçete HTML belgesine dönüştürür.
+ */
+export function buildPrintableFertilizerPrescriptionHtml(params: {
+  field: Field;
+  analysis: SoilAnalysis;
+  report: FertilizerAdviceReport;
+}): string {
+  const { field, analysis, report } = params;
+  const irrigationLabel = report.irrigationMode === 'irrigated' ? 'Sulu Tarım' : 'Kuru Tarım';
+  const analysisDateStr = new Date(analysis.analysisDate).toLocaleDateString('tr-TR');
+
+  const soilSnapshotItems: string[] = [];
+  if (analysis.ph !== undefined) soilSnapshotItems.push(`pH: ${analysis.ph.toLocaleString('tr-TR')}`);
+  if (analysis.organicMatterPercent !== undefined) {
+    soilSnapshotItems.push(`Organik Madde: %${analysis.organicMatterPercent.toLocaleString('tr-TR')}`);
+  }
+  if (analysis.phosphorus !== undefined) {
+    soilSnapshotItems.push(`Olsen P₂O₅: ${analysis.phosphorus.toLocaleString('tr-TR')} kg/da`);
+  }
+  if (analysis.potassium !== undefined) {
+    soilSnapshotItems.push(`K₂O: ${analysis.potassium.toLocaleString('tr-TR')} kg/da`);
+  }
+  if (analysis.limePercent !== undefined) {
+    soilSnapshotItems.push(`Kireç: %${analysis.limePercent.toLocaleString('tr-TR')}`);
+  }
+  if (analysis.salinityEc !== undefined) {
+    soilSnapshotItems.push(`EC: ${analysis.salinityEc.toLocaleString('tr-TR')} mS/cm`);
+  }
+  if (analysis.texture) {
+    soilSnapshotItems.push(`Bünye: ${analysis.texture}`);
+  }
+
+  const nutrientRowsHtml = report.nutrients
+    .map(
+      (n) => `
+      <tr>
+        <td><strong>${escapeHtml(n.label)}</strong><br/><small>${escapeHtml(n.soilClassLabel)}</small></td>
+        <td>${n.status === 'missing_soil_data' ? '—' : escapeHtml(formatRangeForPrint(n.recommendedPerDekar, 'kg/da'))}</td>
+        <td>${escapeHtml(n.appliedPerDekar.toLocaleString('tr-TR'))} kg/da</td>
+        <td><strong>${n.status === 'missing_soil_data' ? '—' : escapeHtml(formatRangeForPrint(n.remainingPerDekar, 'kg/da'))}</strong></td>
+        <td><small>${escapeHtml(n.explanation)}</small></td>
+      </tr>`,
+    )
+    .join('');
+
+  const stepsRowsHtml =
+    report.applicationSteps.length > 0
+      ? report.applicationSteps
+          .map(
+            (s) => `
+      <tr>
+        <td><strong>Adım ${s.stepNumber}: ${escapeHtml(s.title)}</strong><br/><small>${escapeHtml(s.timingLabel)}</small></td>
+        <td><strong>${escapeHtml(s.fertilizerName)}</strong><br/><small>${escapeHtml(s.formulaLabel)}</small></td>
+        <td><strong>${escapeHtml(formatRangeForPrint(s.perDekarKg, 'kg/da'))}</strong></td>
+        <td>${escapeHtml(formatRangeForPrint(s.totalFieldKg, 'kg'))}<br/><small>≈ ${escapeHtml(formatRangeForPrint(s.bags50Kg, 'çuval (50 kg)'))}</small></td>
+        <td><small>${escapeHtml(s.rationale)}${s.warning ? `<br/><strong style="color:#b91c1c">Uyarı: ${escapeHtml(s.warning)}</strong>` : ''}</small></td>
+      </tr>`,
+          )
+          .join('')
+      : '<tr><td colspan="5">Seçili ürün için ek ticari gübre adımı gerekmiyor.</td></tr>';
+
+  const alertsHtml =
+    report.amendmentAlerts.length > 0
+      ? `<h2>Mikro Element &amp; Toprak Islahı Önerileri</h2>
+      <ul>${report.amendmentAlerts
+        .map(
+          (a) =>
+            `<li><strong>${escapeHtml(a.title)}:</strong> ${escapeHtml(a.detail)} <small>(${escapeHtml(a.source)})</small></li>`,
+        )
+        .join('')}</ul>`
+      : '';
+
+  const creditHtml = report.previousCropNitrogenCredit
+    ? `<div class="note-box"><strong>Baklagil Ön Bitki Azot Kredisi (−${escapeHtml(report.previousCropNitrogenCredit.creditKgPerDekar.toLocaleString('tr-TR'))} kg/da saf N):</strong> ${escapeHtml(report.previousCropNitrogenCredit.note)}</div>`
+    : '';
+
+  return `<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <title>TarlaMetri Gübre Reçetesi — ${escapeHtml(field.customName)} (${escapeHtml(report.cropName)})</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1c1917; margin: 22px; font-size: 12px; }
+    h1 { color: #14532d; margin: 0 0 4px 0; font-size: 19px; }
+    .meta { color: #57534e; margin-bottom: 12px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+    .chip { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; border-radius: 999px; padding: 3px 10px; font-size: 11px; font-weight: 600; }
+    .note-box { background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 8px; padding: 8px 10px; margin-bottom: 12px; font-size: 11px; }
+    h2 { font-size: 14px; color: #14532d; margin: 16px 0 8px 0; border-bottom: 2px solid #dcfce7; padding-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 14px; }
+    th, td { border: 1px solid #e7e5e4; padding: 6px 8px; text-align: left; vertical-align: top; }
+    th { background: #f5f5f4; font-size: 11px; color: #44403c; }
+    ul { margin: 6px 0 12px 18px; padding: 0; }
+    li { margin-bottom: 5px; line-height: 1.4; }
+    small { color: #57534e; }
+    .footer { margin-top: 16px; border-top: 1px solid #e7e5e4; padding-top: 8px; font-size: 10px; color: #57534e; }
+    @media print { body { margin: 10mm; } }
+  </style>
+</head>
+<body>
+  <h1>TarlaMetri — Bilimsel Gübreleme &amp; Toprak Islahı Reçetesi</h1>
+  <div class="meta">
+    Tarla: <strong>${escapeHtml(field.customName)}</strong> (${field.calculatedAreaDekar.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} da)
+    • Ürün: <strong>${escapeHtml(report.cropName)}</strong> (${escapeHtml(irrigationLabel)})
+    ${report.provinceName ? ` • İl: <strong>${escapeHtml(report.provinceName)}</strong>` : ''}
+    ${report.effectiveTargetYieldKgPerDekar > 0 ? ` • Hedef Verim: <strong>${report.effectiveTargetYieldKgPerDekar.toLocaleString('tr-TR')} ${escapeHtml(report.yieldUnitLabel)}</strong>` : ''}
+    • Tarih: ${escapeHtml(new Date().toLocaleDateString('tr-TR'))}
+  </div>
+
+  <div class="chips">
+    <span class="chip">Analiz Tarihi: ${escapeHtml(analysisDateStr)}</span>
+    ${soilSnapshotItems.map((item) => `<span class="chip">${escapeHtml(item)}</span>`).join('')}
+  </div>
+
+  ${creditHtml}
+
+  <h2>1. Saf Besin Bilançosu (N — P₂O₅ — K₂O)</h2>
+  <table>
+    <thead><tr><th>Saf Besin</th><th>Sezonluk Tavsiye</th><th>Atılan</th><th>Kalan İhtiyaç</th><th>Agronomik Açıklama</th></tr></thead>
+    <tbody>${nutrientRowsHtml}</tbody>
+  </table>
+
+  <h2>2. Aşamalı Ticari Gübre Uygulama Programı (${field.calculatedAreaDekar.toLocaleString('tr-TR', { maximumFractionDigits: 2 })} Dekar)</h2>
+  <table>
+    <thead><tr><th>Uygulama Dönemi</th><th>Seçili Gübre</th><th>Dekara Doz</th><th>Tarla Toplamı / Çuval</th><th>Notlar &amp; Uyarılar</th></tr></thead>
+    <tbody>${stepsRowsHtml}</tbody>
+  </table>
+
+  ${alertsHtml}
+
+  <div class="footer">
+    <strong>Referanslar:</strong> TAGEM / Ülgen &amp; Yurtsever (1995), TTAE, Sys et al. (1993), FAO-29 / Maas &amp; Grattan (1999), Lindsay &amp; Norvell (1978), USDA Handbook 60.<br/>
+    <strong>Bilgilendirme:</strong> Bu reçete standart laboratuvar analiz değerleri ve akademik referans aralıklarına dayanır; nihai uygulama kararında yerel bir Ziraat Mühendisi görüşü alınması önerilir.
+  </div>
+</body>
+</html>`;
+}
+
+export function openPrintableFertilizerPrescription(params: {
+  field: Field;
+  analysis: SoilAnalysis;
+  report: FertilizerAdviceReport;
+}): boolean {
+  const html = buildPrintableFertilizerPrescriptionHtml(params);
   const printWin = window.open('', '_blank', 'width=960,height=720');
   if (!printWin) return false;
   printWin.document.open();

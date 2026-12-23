@@ -102,11 +102,14 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
     expect(advisor).toHaveTextContent('Konya → İç Anadolu');
     expect(advisor).toHaveTextContent('Münavebe Aktif');
 
-    // 81 İl seçiciden Edirne'ye geçince Marmara & Trakya ve Trakya iklim notu görünmeli
+    // 81 İl seçiciden Edirne'ye geçince Marmara & Trakya, Trakya Tarım Zonu ve iklim notu görünmeli
     fireEvent.change(screen.getByLabelText('Tarım ili seçimi'), {
       target: { value: 'Edirne' },
     });
     expect(advisor).toHaveTextContent('Edirne → Marmara & Trakya');
+    expect(screen.getByTestId('advisor-agro-zone-badge')).toHaveTextContent(
+      'Trakya & Kuzey Marmara',
+    );
     expect(advisor).toHaveTextContent('Edirne İklim Notu:');
 
     // Kuru tarım varsayılanında Arpa kartı görünmeli
@@ -218,9 +221,81 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
 
     const provinceSelect = screen.getByLabelText('Tarım ili seçimi') as HTMLSelectElement;
     expect(provinceSelect.value).toBe('Edirne');
+    // TKGM ili olmayan GPS tespitinde "• TKGM" değil "• Konum" etiketi görünmeli
+    const selectedOptionText = provinceSelect.options[provinceSelect.selectedIndex].textContent ?? '';
+    expect(selectedOptionText).toContain('• Konum');
+    expect(selectedOptionText).not.toContain('• TKGM');
     expect(screen.getByTestId('soil-agronomy-advisor')).toHaveTextContent(
       'Edirne → Marmara & Trakya',
     );
+  });
+
+  it('ekimden 5 gün önce atılan taban gübresini aktif sezondan düşer, sınıflandırılamayan ahır gübresini bildirir ve Yonca Tesis/Bakım geçişini destekler', () => {
+    const prePlantAndManureActs: FieldActivity[] = [
+      {
+        id: 'act-preplant-dap',
+        fieldId: 'f-adv-1',
+        // seasonId yok ve ekim tarihinden (2025-10-15) 5 gün ÖNCE atılmış!
+        activityType: 'fertilizer',
+        date: '2025-10-10',
+        fertilizerDetails: {
+          fertilizerType: 'DAP (18-46-0)',
+          amountPerDekar: 15,
+          totalAmount: 300, // 20 da -> 2.7 N, 6.9 P2O5
+          unit: 'kg',
+        },
+        createdAt: '2025-10-10T00:00:00Z',
+        updatedAt: '2025-10-10T00:00:00Z',
+      },
+      {
+        id: 'act-manure',
+        fieldId: 'f-adv-1',
+        seasonId: 'season-2026',
+        activityType: 'fertilizer',
+        date: '2025-10-12',
+        fertilizerDetails: {
+          fertilizerType: 'Organik / Yanmış Hayvan Gübresi',
+          amountPerDekar: 2000,
+          totalAmount: 40,
+          unit: 'ton',
+        },
+        createdAt: '2025-10-12T00:00:00Z',
+        updatedAt: '2025-10-12T00:00:00Z',
+      },
+    ];
+
+    render(
+      <SoilAnalysisView
+        fields={[sampleField]}
+        analyses={[sampleAnalysis]}
+        seasons={sampleSeasons}
+        activities={prePlantAndManureActs}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Gübre & Islah/i }));
+
+    const fertTab = screen.getByTestId('advisor-fertilizer-tab');
+    // Ekimden 5 gün önce atılan DAP hesaptan düşülmüş olmalı
+    expect(fertTab).toHaveTextContent('2,7 kg/da');
+    expect(fertTab).toHaveTextContent('6,9 kg/da');
+    // Ahır gübresi sessizce yutulmamalı, bilgilendirme kutusu çıkmalı
+    expect(screen.getByTestId('unclassified-fertilizer-notice')).toHaveTextContent(
+      'Organik / Yanmış Hayvan Gübresi',
+    );
+
+    // Yonca seçilince Tesis / Bakım Yılı seçicisi ve "kg/da kuru ot" birimi görünmeli
+    fireEvent.change(screen.getByLabelText('Gübre programı için hedef ürün'), {
+      target: { value: 'Yonca' },
+    });
+    expect(fertTab).toHaveTextContent('kg/da kuru ot');
+    expect(screen.getByTestId('alfalfa-stage-toggle')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Bakım Yılı/i }));
+    expect(fertTab).toHaveTextContent('Kurulu Yonca (Bakım Yılı)');
   });
 
   it('iç tarla seçici yalnızca üst filtrede Tüm Tarlalar seçiliyken hem Danışman hem Karşılaştırma sekmesinde görünür', () => {
@@ -257,5 +332,97 @@ describe('SoilAgronomyAdvisorPanel — Bilimsel Ürün Uygunluğu & Gübre Danı
 
     fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
     expect(screen.queryByTestId('advisor-field-picker')).not.toBeInTheDocument();
+  });
+
+  it('önceki sezon Fiğ ekiliyse gübre sekmesinde baklagil azot kredisi bannerı ve alt katman/eski analiz uyarısı gösterir', () => {
+    const oldSubsoilAnalysis: SoilAnalysis = {
+      ...sampleAnalysis,
+      id: 'soil-old-subsoil',
+      analysisDate: '2021-03-10',
+      sampleDepthCm: '30-60 cm (Meyve / Derin Kök)',
+    };
+    const vetchHistory: CropSeason[] = [
+      {
+        id: 's-vetch-2025',
+        fieldId: 'f-adv-1',
+        cropName: 'Fiğ',
+        seasonLabel: '2024-2025 Sezonu',
+        plantingDate: '2024-10-15',
+        status: 'harvested',
+        createdAt: '2024-10-15T00:00:00Z',
+        updatedAt: '2024-10-15T00:00:00Z',
+      },
+    ];
+
+    render(
+      <SoilAnalysisView
+        fields={[sampleField]}
+        analyses={[oldSubsoilAnalysis]}
+        seasons={vetchHistory}
+        activities={[]}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+    expect(screen.getByTestId('advisor-analysis-quality-warnings')).toHaveTextContent(
+      /Eski Toprak Analizi/i,
+    );
+    expect(screen.getByTestId('advisor-analysis-quality-warnings')).toHaveTextContent(
+      /Alt Katman Numunesi/i,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Gübre & Islah/i }));
+    expect(screen.getByTestId('legume-nitrogen-credit-banner')).toHaveTextContent(
+      /3,5 kg\/da saf N/i,
+    );
+  });
+
+  it('Faz 3: Bahçe & Çok Yıllık sekmesini açar, reçeteyi yazdırır ve adımdan tek tıkla işlem kaydı tetikler', () => {
+    const onRecordStep = vi.fn();
+    const printMock = vi.fn();
+    const writeMock = vi.fn();
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue({
+      document: { open: vi.fn(), write: writeMock, close: vi.fn() },
+      focus: vi.fn(),
+      print: printMock,
+    } as unknown as Window);
+
+    render(
+      <SoilAnalysisView
+        fields={[sampleField]}
+        analyses={[sampleAnalysis]}
+        seasons={sampleSeasons}
+        activities={[]}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+        onRecordFertilizerStep={onRecordStep}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('tab', { name: /Ürün & Gübre Danışmanı/i }));
+
+    // Bahçe & Çok Yıllık ürün grubuna geç -> 7 çok yıllık ürün görünmeli
+    fireEvent.click(screen.getByTestId('suitability-group-perennial'));
+    expect(screen.getByTestId('crop-suitability-card-ceviz')).toBeInTheDocument();
+
+    // Gübre sekmesine geç -> Reçeteyi Yazdır / PDF & İşlem Olarak Kaydet çalışmalı
+    fireEvent.click(screen.getByRole('button', { name: /Gübre & Islah/i }));
+    fireEvent.click(screen.getByTestId('print-fertilizer-prescription'));
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(writeMock).toHaveBeenCalledWith(expect.stringContaining('Konya Kıraç Parsel'));
+    expect(printMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId('record-step-base'));
+    expect(onRecordStep).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fieldId: 'f-adv-1',
+        applicationStage: 'Taban Gübresi',
+        amountPerDekar: expect.any(Number),
+      }),
+    );
+
+    openSpy.mockRestore();
   });
 });

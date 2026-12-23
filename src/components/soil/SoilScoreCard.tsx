@@ -13,8 +13,12 @@ import {
 } from 'lucide-react';
 import type { SoilAnalysis } from '../../types';
 import {
+  SOIL_DEPTH_CLASS_LABELS,
+  SOIL_DRAINAGE_CLASS_LABELS,
+  SOIL_SLOPE_CLASS_LABELS,
   evaluateMicroElement,
   evaluateSoilAnalysis,
+  evaluateSulfur,
   evaluateTotalNitrogen,
   parseMicroElementKey,
   type SoilRatingLevel,
@@ -218,8 +222,12 @@ export function SoilScoreCard({
         </div>
       )}
 
-      {/* Opsiyonel Azot & Mikro Elementler */}
+      {/* Opsiyonel Azot, Kükürt, Mikro Elementler & Arazi Özellikleri */}
       {(analysis.nitrogenPercent !== undefined ||
+        analysis.sulfurPpm !== undefined ||
+        analysis.soilDepthClass ||
+        analysis.drainageClass ||
+        analysis.slopeClass ||
         (analysis.microElements && Object.keys(analysis.microElements).length > 0)) && (
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3 text-xs">
           {analysis.nitrogenPercent !== undefined && (() => {
@@ -237,6 +245,37 @@ export function SoilScoreCard({
               </span>
             );
           })()}
+          {analysis.sulfurPpm !== undefined && (() => {
+            const sEval = evaluateSulfur(analysis.sulfurPpm);
+            const sBadge = LEVEL_STYLES[sEval.level].badgeClass;
+            return (
+              <span
+                title={`${sEval.advice} (${sEval.source})`}
+                className={[
+                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold',
+                  sBadge,
+                ].join(' ')}
+              >
+                Kükürt (S): {analysis.sulfurPpm.toLocaleString('tr-TR')} ppm ·{' '}
+                {sEval.statusLabel}
+              </span>
+            );
+          })()}
+          {analysis.soilDepthClass && (
+            <span className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-stone-700">
+              Derinlik: {SOIL_DEPTH_CLASS_LABELS[analysis.soilDepthClass]}
+            </span>
+          )}
+          {analysis.drainageClass && (
+            <span className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-stone-700">
+              Drenaj: {SOIL_DRAINAGE_CLASS_LABELS[analysis.drainageClass]}
+            </span>
+          )}
+          {analysis.slopeClass && (
+            <span className="inline-flex items-center rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-semibold text-stone-700">
+              Eğim: {SOIL_SLOPE_CLASS_LABELS[analysis.slopeClass]}
+            </span>
+          )}
           {analysis.microElements &&
             Object.entries(analysis.microElements).map(([elem, val]) => {
               const normalizedKey = parseMicroElementKey(elem);

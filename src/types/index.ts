@@ -165,6 +165,10 @@ export interface FieldActivity {
   updatedAt: string;
 }
 
+export type SoilDepthClass = 'shallow' | 'medium' | 'deep';
+export type SoilDrainageClass = 'good' | 'moderate' | 'poor';
+export type SoilSlopeClass = 'flat' | 'gentle' | 'steep';
+
 export interface SoilAnalysis {
   id: string;
   fieldId: string;
@@ -179,6 +183,14 @@ export interface SoilAnalysis {
   salinityEc?: number;
   texture?: string;
   nitrogenPercent?: number;
+  /** Yarayışlı kükürt (SO₄-S, ppm) */
+  sulfurPpm?: number;
+  /** Toprak etkili kök derinliği sınıfı (Sığ <40 cm, Orta 40–80 cm, Derin >80 cm) */
+  soilDepthClass?: SoilDepthClass;
+  /** Drenaj / taban suyu durumu */
+  drainageClass?: SoilDrainageClass;
+  /** Arazi eğim sınıfı (Düz %0–2, Hafif %2–8, Dik >%8) */
+  slopeClass?: SoilSlopeClass;
   microElements?: Record<string, number>;
   recommendations?: string;
   costTry?: number;

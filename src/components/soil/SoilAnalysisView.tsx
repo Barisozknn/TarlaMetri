@@ -14,7 +14,10 @@ import {
   COMPACT_FIELD_PICKER_THRESHOLD,
   SearchableFieldSingleSelect,
 } from '../common/SearchableFieldPicker';
-import { SoilAgronomyAdvisorPanel } from './SoilAgronomyAdvisorPanel';
+import {
+  SoilAgronomyAdvisorPanel,
+  type FertilizerStepPrefill,
+} from './SoilAgronomyAdvisorPanel';
 import { SoilComparisonPanel } from './SoilComparisonPanel';
 import { SoilScoreCard } from './SoilScoreCard';
 
@@ -27,6 +30,7 @@ interface SoilAnalysisViewProps {
   onOpenAddForm: (fieldId?: string) => void;
   onEditAnalysis?: (analysis: SoilAnalysis) => void;
   onDeleteAnalysis: (id: string) => void;
+  onRecordFertilizerStep?: (prefill: FertilizerStepPrefill) => void;
 }
 
 type SoilSubTab = 'analyses' | 'advisor' | 'comparison';
@@ -40,6 +44,7 @@ export function SoilAnalysisView({
   onOpenAddForm,
   onEditAnalysis,
   onDeleteAnalysis,
+  onRecordFertilizerStep,
 }: SoilAnalysisViewProps) {
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
@@ -332,8 +337,8 @@ export function SoilAnalysisView({
                       </tr>
                       <tr>
                         <td className="px-2.5 py-1.5 font-bold">pH</td>
-                        <td className="px-2.5 py-1.5">&lt;5,5 Kuv. Asit · 5,5–6,5 Hafif Asit · 6,5–7,5 Nötr · 7,5–8,2 Hafif Alkali · &gt;8,2 Kuv. Alkali</td>
-                        <td className="px-2.5 py-1.5 text-stone-500">TAGEM / USDA</td>
+                        <td className="px-2.5 py-1.5">&lt;5,5 Kuv. Asit · 5,5–6,5 Hafif Asit · 6,5–7,5 Nötr · 7,5–8,5 Hafif Alkali · &gt;8,5 Kuv. Alkali</td>
+                        <td className="px-2.5 py-1.5 text-stone-500">TAGEM / USDA Handbook 60</td>
                       </tr>
                       <tr>
                         <td className="px-2.5 py-1.5 font-bold">Kireç (% CaCO₃)</td>
@@ -413,6 +418,7 @@ export function SoilAnalysisView({
             seasons={seasons}
             activities={activities}
             selectedFieldFilter={selectedFieldFilter}
+            onRecordFertilizerStep={onRecordFertilizerStep}
           />
         ) : (
           <div

@@ -6,11 +6,26 @@ export type RotationFamily =
   | 'sunflower'
   | 'beet'
   | 'legume'
+  | 'brassica'
+  | 'cotton'
+  | 'solanaceae'
+  | 'allium'
   | 'oilseed'
   | 'rice'
   | 'perennial'
   | 'fallow'
   | 'other';
+
+export interface PreviousCropNitrogenCredit {
+  previousCropName: string;
+  seasonLabel: string;
+  /** Önerilen saf azot indirimi (kg/da N) */
+  creditKgPerDekar: number;
+  /** Bilimsel literatürdeki etki aralığı (kg/da N) */
+  rangeKgPerDekar: { min: number; max: number };
+  note: string;
+  source: string;
+}
 
 export type RotationRiskLevel = 'danger' | 'warning' | 'good';
 
@@ -74,6 +89,7 @@ export function getCropRotationFamily(cropName: string): RotationFamily {
     n.includes('mercimek') ||
     n.includes('fasulye') ||
     n.includes('yonca') ||
+    n.includes('korunga') ||
     n.includes('fiğ') ||
     n.includes('fig') ||
     n.includes('bezelye') ||
@@ -83,11 +99,32 @@ export function getCropRotationFamily(cropName: string): RotationFamily {
     return 'legume';
   }
 
-  if (n.includes('kanola') || n.includes('pamuk') || n.includes('aspir')) {
+  if (n.includes('patates') || n.includes('domates') || n.includes('biber') || n.includes('patlıcan')) {
+    return 'solanaceae';
+  }
+
+  if (n.includes('soğan') || n.includes('sogan') || n.includes('sarımsak') || n.includes('sarimsak')) {
+    return 'allium';
+  }
+
+  if (n.includes('kanola') || n.includes('kolza')) {
+    return 'brassica';
+  }
+
+  if (n.includes('pamuk')) {
+    return 'cotton';
+  }
+
+  if (n.includes('aspir') || n.includes('susam') || n.includes('keten')) {
     return 'oilseed';
   }
 
   return 'other';
+}
+
+function isAlfalfaCrop(cropName: string): boolean {
+  const norm = normalizeCropName(cropName);
+  return norm.includes('yonca') || norm.includes('korunga');
 }
 
 function getStrictCropReason(family: RotationFamily, cropName: string): {
@@ -98,9 +135,9 @@ function getStrictCropReason(family: RotationFamily, cropName: string): {
     case 'sunflower':
       return {
         reason:
-          'Ayçiçeğinin üst üste ekilmesi orobanş (canavar otu), kök çürüklüğü ve belirgin verim düşüşü riskini artırır.',
+          'Ayçiçeğinin üst üste ekilmesi orobanş (canavar otu), mildiyö, Sclerotinia (beyaz çürüklük) ve ciddi verim kaybı riskini artırır.',
         recommendation:
-          'Buğday, Arpa veya baklagillerle en az 1 sezon ara bırakarak (2 yıllık tahıl–ayçiçeği ekim nöbeti) ekmeniz önerilir.',
+          'Buğday, Arpa veya baklagillerle ideal olarak 3–4 yıllık ekim nöbeti (en az 2 sezon ara) uygulamanız önerilir.',
       };
     case 'beet':
       return {
@@ -115,6 +152,38 @@ function getStrictCropReason(family: RotationFamily, cropName: string): {
           'Üst üste Mısır ekimi kök kurdu, yaprak hastalıkları ve gübre ihtiyacını artırarak verimi düşürebilir.',
         recommendation:
           'Buğday, Arpa, Soya veya Baklagil grubu ile ekim nöbeti yapmanız önerilir.',
+      };
+    case 'rice':
+      return {
+        reason:
+          'Uzun süreli aralıksız Çeltik monokültürü kırmızı çeltik, darıcan yabancı ot direnci ve çeltik yanıklığı (Pyricularia) baskısını artırır.',
+        recommendation:
+          '2–3 sezon çeltik sonrasında tava kurutulup Buğday, Ayçiçeği veya Baklagil ile münavebe yapılması önerilir.',
+      };
+    case 'brassica':
+      return {
+        reason: `${cropName} ürününün üst üste ekilmesi Phoma (kök boğazı çürüklüğü) ve Sclerotinia (beyaz çürüklük) riskini ciddi ölçüde yükseltir.`,
+        recommendation:
+          'Buğday, Arpa veya Mısır ile en az 2–3 yıllık ekim nöbeti uygulamanız önerilir.',
+      };
+    case 'cotton':
+      return {
+        reason:
+          'Üst üste Pamuk ekimi Verticillium solgunluğu, nematod ve zararlı popülasyonunu hızla artırır.',
+        recommendation:
+          'Buğday, Mısır veya Soya/Baklagil ile münavebe uygulamanız önerilir.',
+      };
+    case 'solanaceae':
+      return {
+        reason: `${cropName} (Patlıcangiller / Solanaceae) ürününün sık ekimi mildiyö (Phytophthora), Verticillium solgunluğu ve patates kist nematodu riskini hızla artırır.`,
+        recommendation:
+          'Tahıl (Buğday, Arpa), Mısır veya Baklagillerle en az 3–4 yıllık münavebe uygulamanız önerilir.',
+      };
+    case 'allium':
+      return {
+        reason: `${cropName} ürününün üst üste ekilmesi beyaz çürüklük (Sclerotium cepivorum) ve soğan nematodu riskini ciddi ölçüde yükseltir.`,
+        recommendation:
+          'Tahıllar veya Mısır ile en az 3 yıllık ekim nöbeti uygulamanız önerilir.',
       };
     case 'legume':
       return {
@@ -195,6 +264,43 @@ export function evaluateCropRotation(
   // Aynı ürün üst üste ekiliyorsa
   if (consecutiveSameCrop >= 1) {
     const nextYearNum = consecutiveSameCrop + 1;
+
+    // Yonca 4–5 yıl tarlada kalan çok yıllık bir yem baklagilidir
+    if (isAlfalfaCrop(cleanCrop) && isAlfalfaCrop(latestName)) {
+      return {
+        level: 'good',
+        badgeLabel: 'Çok Yıllık Devam',
+        title: `Yonca çok yıllık tesis devamı (${nextYearNum}. yıl)`,
+        message:
+          'Yonca 4–5 yıl boyunca aynı tarlada biçilen çok yıllık bir yem bitkisidir. Mevcut tesisin devamı münavebe riski oluşturmaz; tesis ömrü dolduğunda tahıl veya mısır ile değiştirilmesi idealdir.',
+        consecutiveCount: nextYearNum,
+      };
+    }
+
+    // Çeltik: tava sisteminde 2. yıl uyarı, 3+ yıl yüksek risk
+    if (proposedFamily === 'rice') {
+      if (consecutiveSameCrop >= 2) {
+        const riceInfo = getStrictCropReason('rice', cleanCrop);
+        return {
+          level: 'danger',
+          badgeLabel: 'Yüksek Risk',
+          title: `${nextYearNum}. kez üst üste Çeltik ekimi`,
+          message: `Bu tarlada son ${consecutiveSameCrop} sezondur aralıksız Çeltik ekilmiş. ${riceInfo.reason}`,
+          recommendation: riceInfo.recommendation,
+          consecutiveCount: nextYearNum,
+        };
+      }
+      return {
+        level: 'warning',
+        badgeLabel: 'Monokültür Uyarısı',
+        title: `Üst üste Çeltik ekimi (${nextYearNum}. sezon)`,
+        message: `Önceki sezonda da bu tarlada ${latestName} (${latestSeason.seasonLabel}) ekiliydi. Çeltik tavalarda 2 yıl üst üste yetiştirilebilse de kırmızı çeltik ve darıcan yabancı ot baskısı yakından izlenmelidir.`,
+        recommendation:
+          '2–3 sezon sonrasında tavayı kurutup Buğday veya Ayçiçeği ile münavebe yapmanız verimi korur.',
+        consecutiveCount: nextYearNum,
+      };
+    }
+
     if (proposedFamily === 'cereal') {
       if (consecutiveSameCrop >= 2) {
         return {
@@ -229,8 +335,22 @@ export function evaluateCropRotation(
     };
   }
 
-  // Şeker Pancarı son 3 sezon içinde tekrarlanıyorsa (arada başka ürün olsa bile)
-  // (Ayçiçeği 2 sezonluk tahıl-ayçiçeği münavebesine uygun olduğundan sadece üst üste ekimde uyarılır)
+  // Ayçiçeği ↔ Kanola peş peşe ekimi: ortak Sclerotinia (beyaz çürüklük) konukçusu!
+  if (
+    (proposedFamily === 'sunflower' && latestFamily === 'brassica') ||
+    (proposedFamily === 'brassica' && latestFamily === 'sunflower')
+  ) {
+    return {
+      level: 'warning',
+      badgeLabel: 'Sclerotinia Riski',
+      title: `${latestName} sonrası ${cleanCrop} — Ortak Hastalık Riski`,
+      message: `${latestName} ve ${cleanCrop} farklı familyalardan olsa da her ikisi de beyaz çürüklük (Sclerotinia sclerotiorum) hastalığının ana konukçusudur; peş peşe ekilmeleri hastalık baskısını yükseltir.`,
+      recommendation:
+        'Ayçiçeği ile Kanola arasına en az 1–2 sezon tahıl (Buğday/Arpa) veya Mısır koymanız önerilir.',
+    };
+  }
+
+  // Şeker Pancarı son 3 sezon içinde tekrarlanıyorsa (arada başka ürün olsa bile) -> yüksek risk
   if (proposedFamily === 'beet') {
     const recentWindow = sortedHistory.slice(0, 3);
     const prevOccurrence = recentWindow.find(
@@ -246,6 +366,36 @@ export function evaluateCropRotation(
         recommendation: strictInfo.recommendation,
       };
     }
+  }
+
+  // Ayçiçeği son 2 sezon içinde tekrarlanıyorsa (2 yıllık tahıl–ayçiçeği nöbeti) -> uyarı (ideal 3–4 yıl)
+  if (proposedFamily === 'sunflower') {
+    const recentWindow = sortedHistory.slice(0, 2);
+    const prevOccurrence = recentWindow.find(
+      (s) => getCropRotationFamily(s.cropName) === 'sunflower',
+    );
+    if (prevOccurrence) {
+      return {
+        level: 'warning',
+        badgeLabel: 'Sık Ayçiçeği Uyarısı',
+        title: `Son 2 sezonda tekrar Ayçiçeği ekimi (${prevOccurrence.seasonLabel})`,
+        message: `Bu tarlada ${prevOccurrence.seasonLabel} döneminde de ${prevOccurrence.cropName} ekilmiş. 2 yıllık tahıl–ayçiçeği nöbeti sahada yaygın olsa da orobanş, mildiyö ve Sclerotinia riskini azaltmak için ideal ara 3–4 yıldır.`,
+        recommendation:
+          'Mümkünse orobanşa dayanıklı çeşit tercih edin veya araya bir sezon daha tahıl/baklagil ekleyin.',
+      };
+    }
+  }
+
+  // Patlıcangiller (Patates ↔ Domates) ortak familya uyarısı
+  if (proposedFamily === 'solanaceae' && latestFamily === 'solanaceae') {
+    return {
+      level: 'danger',
+      badgeLabel: 'Aynı Familya Riski',
+      title: `${latestName} sonrası ${cleanCrop} (Solanaceae)`,
+      message: `${latestName} ve ${cleanCrop} aynı familyadan (Patlıcangiller) olduğu için ortak toprak kaynaklı hastalık (Verticillium, Fusarium, Phytophthora) ve nematod baskısı çok yüksektir.`,
+      recommendation:
+        'Patates ve Domates arasına en az 2–3 sezon tahıl (Buğday, Arpa) veya Mısır koymanız önerilir.',
+    };
   }
 
   // Tahıl üstüne farklı bir tahıl (ör. Buğday -> Arpa / Tritikale)
@@ -288,6 +438,72 @@ export function evaluateCropRotation(
   }
 
   return null;
+}
+
+/**
+ * Bir tarlanın önceki sezonuna bakarak baklagil ön bitkisinin toprağa bıraktığı
+ * tahmini biyolojik azot kredisini (kg/da saf N) hesaplar.
+ * Kaynak: TAGEM / Ülgen & Yurtsever (1995) & FAO Baklagil Münavebe Azot Kredisi Esasları.
+ */
+export function estimatePreviousCropNitrogenCredit(
+  seasons: CropSeason[],
+  activeSeasonId?: string,
+): PreviousCropNitrogenCredit | null {
+  const sortedNewestFirst = [...seasons]
+    .filter((s) => Boolean(s.cropName?.trim()))
+    .sort((a, b) => b.plantingDate.localeCompare(a.plantingDate));
+
+  if (sortedNewestFirst.length === 0) return null;
+
+  let precedingSeason: CropSeason | undefined;
+  if (activeSeasonId) {
+    const activeIdx = sortedNewestFirst.findIndex((s) => s.id === activeSeasonId);
+    if (activeIdx >= 0) {
+      precedingSeason = sortedNewestFirst[activeIdx + 1];
+    } else {
+      precedingSeason = sortedNewestFirst.find((s) => s.status === 'harvested');
+    }
+  } else {
+    // Planlama modunda en son sezon (aktif veya hasat edilmiş) ön bitkidir
+    precedingSeason = sortedNewestFirst[0];
+  }
+
+  if (!precedingSeason) return null;
+  const prevName = precedingSeason.cropName.trim();
+  const prevFamily = getCropRotationFamily(prevName);
+  if (prevFamily !== 'legume') return null;
+
+  const norm = normalizeCropName(prevName);
+  if (norm.includes('yonca')) {
+    return {
+      previousCropName: prevName,
+      seasonLabel: precedingSeason.seasonLabel,
+      creditKgPerDekar: 6.0,
+      rangeKgPerDekar: { min: 5, max: 8 },
+      note: `Önceki sezon (${precedingSeason.seasonLabel}) Yonca bozumu toprağa yüksek organik azot (5–8 kg/da N) bıraktığından azot tavsiyesinden 6 kg/da saf N düşülmüştür.`,
+      source: 'TAGEM / FAO Münavebe Azot Kredisi',
+    };
+  }
+  if (norm.includes('fiğ') || norm.includes('fig')) {
+    return {
+      previousCropName: prevName,
+      seasonLabel: precedingSeason.seasonLabel,
+      creditKgPerDekar: 3.5,
+      rangeKgPerDekar: { min: 3, max: 5 },
+      note: `Önceki sezon (${precedingSeason.seasonLabel}) ${prevName} baklagil artığı toprağa biyolojik azot (3–5 kg/da N) kazandırdığından azot tavsiyesinden 3,5 kg/da saf N düşülmüştür.`,
+      source: 'TAGEM / FAO Münavebe Azot Kredisi',
+    };
+  }
+
+  // Tanelik baklagiller (Nohut, Mercimek, Soya, Fasulye, Bezelye, Bakla)
+  return {
+    previousCropName: prevName,
+    seasonLabel: precedingSeason.seasonLabel,
+    creditKgPerDekar: 2.5,
+    rangeKgPerDekar: { min: 2, max: 3 },
+    note: `Önceki sezon (${precedingSeason.seasonLabel}) ${prevName} baklagil ekimi toprağa kalıntı azot (2–3 kg/da N) bıraktığından azot tavsiyesinden 2,5 kg/da saf N düşülmüştür.`,
+    source: 'TAGEM / FAO Münavebe Azot Kredisi',
+  };
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   evaluatePotassium,
   evaluateSalinity,
   evaluateSoilAnalysis,
+  evaluateSulfur,
   evaluateTotalNitrogen,
 } from './soilEvaluator';
 
@@ -20,6 +21,7 @@ describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme
     expect(evaluatePh(6.0)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Asit' });
     expect(evaluatePh(7.1)).toMatchObject({ level: 'ideal', statusLabel: 'İdeal / Nötr' });
     expect(evaluatePh(7.9)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Alkali' });
+    expect(evaluatePh(8.3)).toMatchObject({ level: 'warning', statusLabel: 'Hafif Alkali' });
     expect(evaluatePh(8.6)).toMatchObject({ level: 'critical', statusLabel: 'Kuvvetli Alkali' });
   });
 
@@ -126,6 +128,16 @@ describe('soilEvaluator — Türkiye Standartları Toprak Analizi Değerlendirme
 
     expect(evaluateMicroElement('Cu', 0.15).level).toBe('critical');
     expect(evaluateMicroElement('Cu', 0.4).level).toBe('ideal');
+
+    // Bor (B — Sıcak Su Ekstraksiyonu) ve Kükürt (SO4-S)
+    expect(evaluateMicroElement('B', 0.35)).toMatchObject({ level: 'critical', statusLabel: 'Eksik' });
+    expect(evaluateMicroElement('B', 0.75)).toMatchObject({ level: 'warning', statusLabel: 'Sınırda / Düşük' });
+    expect(evaluateMicroElement('B', 1.6)).toMatchObject({ level: 'ideal', statusLabel: 'Yeterli' });
+    expect(evaluateMicroElement('B', 5.8)).toMatchObject({ level: 'critical', statusLabel: 'Yüksek / Toksisite Riski' });
+
+    expect(evaluateSulfur(7.5)).toMatchObject({ level: 'critical', statusLabel: 'Eksik' });
+    expect(evaluateSulfur(14.0)).toMatchObject({ level: 'warning', statusLabel: 'Sınırda / Düşük' });
+    expect(evaluateSulfur(24.0)).toMatchObject({ level: 'ideal', statusLabel: 'Yeterli' });
   });
 
   it('Toplam Azot (%) sınıflandırmasını ve ayrıntılı karşılaştırma raporunu (derinlik + mikro element) doğru üretir', () => {

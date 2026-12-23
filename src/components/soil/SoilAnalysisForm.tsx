@@ -1,9 +1,18 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { X, FlaskConical, ChevronDown, ChevronUp } from 'lucide-react';
 import type { SaveSoilAnalysisInput } from '../../db/database';
-import type { Field, SoilAnalysis } from '../../types';
+import type {
+  Field,
+  SoilAnalysis,
+  SoilDepthClass,
+  SoilDrainageClass,
+  SoilSlopeClass,
+} from '../../types';
 import {
+  SOIL_DEPTH_CLASS_LABELS,
+  SOIL_DRAINAGE_CLASS_LABELS,
   SOIL_SAMPLE_DEPTHS,
+  SOIL_SLOPE_CLASS_LABELS,
   SOIL_TEXTURES,
   evaluateLime,
   evaluateOrganicMatter,
@@ -14,6 +23,18 @@ import {
   readMicroElementValue,
   type SoilRatingLevel,
 } from '../../utils/soilEvaluator';
+import {
+  PHOSPHORUS_UNIT_OPTIONS,
+  POTASSIUM_UNIT_OPTIONS,
+  SALINITY_UNIT_OPTIONS,
+  classifyTextureFromSaturationPercent,
+  convertPhosphorusToKgP2O5PerDekar,
+  convertPotassiumToKgK2OPerDekar,
+  convertSalinityToEceMsCm,
+  type PhosphorusInputUnit,
+  type PotassiumInputUnit,
+  type SalinityInputUnit,
+} from '../../utils/soilUnitConverters';
 import {
   COMPACT_FIELD_PICKER_THRESHOLD,
   SearchableFieldSingleSelect,
@@ -82,20 +103,29 @@ export function SoilAnalysisForm({
   const [labName, setLabName] = useState('');
   const [sampleDepthCm, setSampleDepthCm] = useState(SOIL_SAMPLE_DEPTHS[0]);
   const [texture, setTexture] = useState('');
+  const [saturationPercent, setSaturationPercent] = useState('');
 
   const [ph, setPh] = useState('');
   const [organicMatter, setOrganicMatter] = useState('');
   const [phosphorus, setPhosphorus] = useState('');
+  const [phosphorusUnit, setPhosphorusUnit] = useState<PhosphorusInputUnit>('kg_p2o5_da');
   const [potassium, setPotassium] = useState('');
+  const [potassiumUnit, setPotassiumUnit] = useState<PotassiumInputUnit>('kg_k2o_da');
   const [lime, setLime] = useState('');
   const [salinity, setSalinity] = useState('');
+  const [salinityUnit, setSalinityUnit] = useState<SalinityInputUnit>('ece_ms_cm');
 
   const [showExtras, setShowExtras] = useState(false);
   const [nitrogen, setNitrogen] = useState('');
+  const [sulfur, setSulfur] = useState('');
   const [fe, setFe] = useState('');
   const [zn, setZn] = useState('');
   const [mn, setMn] = useState('');
   const [cu, setCu] = useState('');
+  const [boron, setBoron] = useState('');
+  const [soilDepthClass, setSoilDepthClass] = useState<SoilDepthClass | ''>('');
+  const [drainageClass, setDrainageClass] = useState<SoilDrainageClass | ''>('');
+  const [slopeClass, setSlopeClass] = useState<SoilSlopeClass | ''>('');
   const [costTry, setCostTry] = useState('');
   const [recommendations, setRecommendations] = useState('');
 
@@ -109,18 +139,25 @@ export function SoilAnalysisForm({
       const znVal = readMicroElementValue(initialAnalysis.microElements, 'Zn');
       const mnVal = readMicroElementValue(initialAnalysis.microElements, 'Mn');
       const cuVal = readMicroElementValue(initialAnalysis.microElements, 'Cu');
+      const bVal = readMicroElementValue(initialAnalysis.microElements, 'B');
       const hasExtras =
         initialAnalysis.nitrogenPercent !== undefined ||
+        initialAnalysis.sulfurPpm !== undefined ||
+        Boolean(initialAnalysis.soilDepthClass) ||
+        Boolean(initialAnalysis.drainageClass) ||
+        Boolean(initialAnalysis.slopeClass) ||
         feVal !== undefined ||
         znVal !== undefined ||
         mnVal !== undefined ||
-        cuVal !== undefined;
+        cuVal !== undefined ||
+        bVal !== undefined;
 
       setFieldId(initialAnalysis.fieldId);
       setAnalysisDate(initialAnalysis.analysisDate || getTodayIso());
       setLabName(initialAnalysis.labName ?? '');
       setSampleDepthCm(initialAnalysis.sampleDepthCm || SOIL_SAMPLE_DEPTHS[0]);
       setTexture(initialAnalysis.texture ?? '');
+      setSaturationPercent('');
       setPh(initialAnalysis.ph !== undefined ? String(initialAnalysis.ph) : '');
       setOrganicMatter(
         initialAnalysis.organicMatterPercent !== undefined
@@ -130,9 +167,11 @@ export function SoilAnalysisForm({
       setPhosphorus(
         initialAnalysis.phosphorus !== undefined ? String(initialAnalysis.phosphorus) : '',
       );
+      setPhosphorusUnit('kg_p2o5_da');
       setPotassium(
         initialAnalysis.potassium !== undefined ? String(initialAnalysis.potassium) : '',
       );
+      setPotassiumUnit('kg_k2o_da');
       setLime(
         initialAnalysis.limePercent !== undefined
           ? String(initialAnalysis.limePercent)
@@ -141,16 +180,26 @@ export function SoilAnalysisForm({
       setSalinity(
         initialAnalysis.salinityEc !== undefined ? String(initialAnalysis.salinityEc) : '',
       );
+      setSalinityUnit('ece_ms_cm');
       setShowExtras(hasExtras);
       setNitrogen(
         initialAnalysis.nitrogenPercent !== undefined
           ? String(initialAnalysis.nitrogenPercent)
           : '',
       );
+      setSulfur(
+        initialAnalysis.sulfurPpm !== undefined
+          ? String(initialAnalysis.sulfurPpm)
+          : '',
+      );
       setFe(feVal !== undefined ? String(feVal) : '');
       setZn(znVal !== undefined ? String(znVal) : '');
       setMn(mnVal !== undefined ? String(mnVal) : '');
       setCu(cuVal !== undefined ? String(cuVal) : '');
+      setBoron(bVal !== undefined ? String(bVal) : '');
+      setSoilDepthClass(initialAnalysis.soilDepthClass ?? '');
+      setDrainageClass(initialAnalysis.drainageClass ?? '');
+      setSlopeClass(initialAnalysis.slopeClass ?? '');
       setCostTry(
         initialAnalysis.costTry !== undefined ? String(initialAnalysis.costTry) : '',
       );
@@ -165,18 +214,27 @@ export function SoilAnalysisForm({
     setLabName('');
     setSampleDepthCm(SOIL_SAMPLE_DEPTHS[0]);
     setTexture('');
+    setSaturationPercent('');
     setPh('');
     setOrganicMatter('');
     setPhosphorus('');
+    setPhosphorusUnit('kg_p2o5_da');
     setPotassium('');
+    setPotassiumUnit('kg_k2o_da');
     setLime('');
     setSalinity('');
+    setSalinityUnit('ece_ms_cm');
     setShowExtras(false);
     setNitrogen('');
+    setSulfur('');
     setFe('');
     setZn('');
     setMn('');
     setCu('');
+    setBoron('');
+    setSoilDepthClass('');
+    setDrainageClass('');
+    setSlopeClass('');
     setCostTry('');
     setRecommendations('');
     setErrorMsg(null);
@@ -196,10 +254,23 @@ export function SoilAnalysisForm({
 
   const phNum = parseOptionalNumber(ph);
   const omNum = parseOptionalNumber(organicMatter);
-  const pNum = parseOptionalNumber(phosphorus);
-  const kNum = parseOptionalNumber(potassium);
+  const pRawNum = parseOptionalNumber(phosphorus);
+  const kRawNum = parseOptionalNumber(potassium);
   const limeNum = parseOptionalNumber(lime);
-  const ecNum = parseOptionalNumber(salinity);
+  const ecRawNum = parseOptionalNumber(salinity);
+
+  const pNum =
+    pRawNum !== undefined
+      ? convertPhosphorusToKgP2O5PerDekar(pRawNum, phosphorusUnit)
+      : undefined;
+  const kNum =
+    kRawNum !== undefined
+      ? convertPotassiumToKgK2OPerDekar(kRawNum, potassiumUnit)
+      : undefined;
+  const ecNum =
+    ecRawNum !== undefined
+      ? convertSalinityToEceMsCm(ecRawNum, salinityUnit)
+      : undefined;
 
   const phEval = phNum !== undefined ? evaluatePh(phNum) : null;
   const omEval = omNum !== undefined ? evaluateOrganicMatter(omNum) : null;
@@ -222,11 +293,14 @@ export function SoilAnalysisForm({
     const znNum = parseOptionalNumber(zn);
     const mnNum = parseOptionalNumber(mn);
     const cuNum = parseOptionalNumber(cu);
+    const bNum = parseOptionalNumber(boron);
     const nNum = parseOptionalNumber(nitrogen);
+    const sNum = parseOptionalNumber(sulfur);
     if (feNum !== undefined) microElements['Fe (Demir)'] = feNum;
     if (znNum !== undefined) microElements['Zn (Çinko)'] = znNum;
     if (mnNum !== undefined) microElements['Mn (Mangan)'] = mnNum;
     if (cuNum !== undefined) microElements['Cu (Bakır)'] = cuNum;
+    if (bNum !== undefined) microElements['B (Bor)'] = bNum;
 
     const hasAnyValue =
       phNum !== undefined ||
@@ -236,6 +310,10 @@ export function SoilAnalysisForm({
       limeNum !== undefined ||
       ecNum !== undefined ||
       nNum !== undefined ||
+      sNum !== undefined ||
+      Boolean(soilDepthClass) ||
+      Boolean(drainageClass) ||
+      Boolean(slopeClass) ||
       Object.keys(microElements).length > 0 ||
       Boolean(texture);
 
@@ -261,6 +339,10 @@ export function SoilAnalysisForm({
         salinityEc: ecNum,
         texture: texture || undefined,
         nitrogenPercent: nNum,
+        sulfurPpm: sNum,
+        soilDepthClass: soilDepthClass || undefined,
+        drainageClass: drainageClass || undefined,
+        slopeClass: slopeClass || undefined,
         microElements: Object.keys(microElements).length > 0 ? microElements : undefined,
         recommendations: recommendations.trim() || undefined,
         costTry: costNum !== undefined && costNum > 0 ? costNum : undefined,
@@ -406,7 +488,10 @@ export function SoilAnalysisForm({
                   <select
                     aria-label="Toprak bünyesi"
                     value={texture}
-                    onChange={(e) => setTexture(e.target.value)}
+                    onChange={(e) => {
+                      setTexture(e.target.value);
+                      setSaturationPercent('');
+                    }}
                     className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-2 text-xs focus:border-emerald-600 focus:outline-none"
                   >
                     <option value="">Seçilmedi</option>
@@ -416,6 +501,30 @@ export function SoilAnalysisForm({
                       </option>
                     ))}
                   </select>
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      step="1"
+                      min="10"
+                      max="150"
+                      aria-label="Saturasyon yüzdesi"
+                      value={saturationPercent}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setSaturationPercent(val);
+                        const num = parseOptionalNumber(val);
+                        if (num !== undefined) {
+                          const inferred = classifyTextureFromSaturationPercent(num);
+                          if (inferred) setTexture(inferred);
+                        }
+                      }}
+                      placeholder="Saturasyon %"
+                      className="h-7 w-24 rounded-lg border border-stone-200 bg-stone-50 px-2 text-[11px] focus:border-emerald-600 focus:bg-white focus:outline-none"
+                    />
+                    <span className="text-[10px] text-stone-500">
+                      % doygunluktan seç
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -471,43 +580,87 @@ export function SoilAnalysisForm({
                 <div>
                   <div className="flex items-center justify-between gap-1">
                     <label className="text-xs font-semibold text-stone-700">
-                      Fosfor P₂O₅ (kg/da)
+                      Fosfor (P₂O₅ / P)
                     </label>
                     {pEval && (
                       <MiniEvalBadge level={pEval.level} label={pEval.statusLabel} />
                     )}
                   </div>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label="Fosfor miktarı"
-                    value={phosphorus}
-                    onChange={(e) => setPhosphorus(e.target.value)}
-                    placeholder="Örn: 5.4"
-                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
-                  />
+                  <div className="mt-1 flex gap-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="Fosfor miktarı"
+                      value={phosphorus}
+                      onChange={(e) => setPhosphorus(e.target.value)}
+                      placeholder={phosphorusUnit === 'kg_p2o5_da' ? 'Örn: 5.4' : 'Örn: 18'}
+                      className="h-10 min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    />
+                    <select
+                      aria-label="Fosfor birimi"
+                      value={phosphorusUnit}
+                      onChange={(e) => setPhosphorusUnit(e.target.value as PhosphorusInputUnit)}
+                      className="h-10 w-24 shrink-0 rounded-xl border border-stone-300 bg-stone-50 px-1.5 text-[11px] font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
+                    >
+                      {PHOSPHORUS_UNIT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {phosphorusUnit !== 'kg_p2o5_da' && pNum !== undefined && (
+                    <p
+                      data-testid="phosphorus-converted-preview"
+                      className="mt-1 text-[10px] font-semibold text-emerald-800"
+                    >
+                      → Standart kayıt: {pNum.toLocaleString('tr-TR')} kg P₂O₅/da
+                    </p>
+                  )}
                 </div>
 
                 <div>
                   <div className="flex items-center justify-between gap-1">
                     <label className="text-xs font-semibold text-stone-700">
-                      Potasyum K₂O (kg/da)
+                      Potasyum (K₂O / K)
                     </label>
                     {kEval && (
                       <MiniEvalBadge level={kEval.level} label={kEval.statusLabel} />
                     )}
                   </div>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label="Potasyum miktarı"
-                    value={potassium}
-                    onChange={(e) => setPotassium(e.target.value)}
-                    placeholder="Örn: 48.0"
-                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
-                  />
+                  <div className="mt-1 flex gap-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="Potasyum miktarı"
+                      value={potassium}
+                      onChange={(e) => setPotassium(e.target.value)}
+                      placeholder={potassiumUnit === 'kg_k2o_da' ? 'Örn: 48.0' : 'Örn: 160'}
+                      className="h-10 min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    />
+                    <select
+                      aria-label="Potasyum birimi"
+                      value={potassiumUnit}
+                      onChange={(e) => setPotassiumUnit(e.target.value as PotassiumInputUnit)}
+                      className="h-10 w-24 shrink-0 rounded-xl border border-stone-300 bg-stone-50 px-1.5 text-[11px] font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
+                    >
+                      {POTASSIUM_UNIT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {potassiumUnit !== 'kg_k2o_da' && kNum !== undefined && (
+                    <p
+                      data-testid="potassium-converted-preview"
+                      className="mt-1 text-[10px] font-semibold text-emerald-800"
+                    >
+                      → Standart kayıt: {kNum.toLocaleString('tr-TR')} kg K₂O/da
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -534,34 +687,65 @@ export function SoilAnalysisForm({
                 <div>
                   <div className="flex items-center justify-between gap-1">
                     <label className="text-xs font-semibold text-stone-700">
-                      Tuzluluk EC (mS/cm)
+                      Tuzluluk (EC / Tuz)
                     </label>
                     {ecEval && (
                       <MiniEvalBadge level={ecEval.level} label={ecEval.statusLabel} />
                     )}
                   </div>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label="Tuzluluk EC değeri"
-                    value={salinity}
-                    onChange={(e) => setSalinity(e.target.value)}
-                    placeholder="Örn: 0.85"
-                    className="mt-1 h-10 w-full rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
-                  />
+                  <div className="mt-1 flex gap-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label="Tuzluluk EC değeri"
+                      value={salinity}
+                      onChange={(e) => setSalinity(e.target.value)}
+                      placeholder={
+                        salinityUnit === 'ece_us_cm'
+                          ? 'Örn: 650'
+                          : salinityUnit === 'total_salt_percent'
+                            ? 'Örn: 0.12'
+                            : 'Örn: 0.85'
+                      }
+                      className="h-10 min-w-0 flex-1 rounded-xl border border-stone-300 bg-white px-3 text-sm focus:border-emerald-600 focus:outline-none"
+                    />
+                    <select
+                      aria-label="Tuzluluk birimi"
+                      value={salinityUnit}
+                      onChange={(e) => setSalinityUnit(e.target.value as SalinityInputUnit)}
+                      className="h-10 w-24 shrink-0 rounded-xl border border-stone-300 bg-stone-50 px-1.5 text-[11px] font-semibold text-stone-700 focus:border-emerald-600 focus:outline-none"
+                    >
+                      {SALINITY_UNIT_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.shortLabel}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {salinityUnit !== 'ece_ms_cm' && ecNum !== undefined && (
+                    <p
+                      data-testid="salinity-converted-preview"
+                      className="mt-1 text-[10px] font-semibold text-emerald-800"
+                    >
+                      → Standart ECe: {ecNum.toLocaleString('tr-TR')} mS/cm (dS/m)
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* Opsiyonel Mikro Elementler & Azot */}
+            {/* Opsiyonel Mikro Elementler, Kükürt, Azot & Arazi Özellikleri */}
             <div className="rounded-2xl border border-stone-200 bg-stone-50/70">
               <button
                 type="button"
                 onClick={() => setShowExtras((p) => !p)}
                 className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold text-stone-700"
               >
-                <span>Azot (% N) ve Mikro Elementler (Fe, Zn, Mn, Cu — Opsiyonel)</span>
+                <span>
+                  Azot (% N), Kükürt (S), Mikro Elementler (Fe, Zn, Mn, Cu, Bor) &amp; Arazi
+                  Özellikleri (Opsiyonel)
+                </span>
                 {showExtras ? (
                   <ChevronUp className="h-4 w-4" />
                 ) : (
@@ -570,76 +754,178 @@ export function SoilAnalysisForm({
               </button>
 
               {showExtras && (
-                <div className="grid grid-cols-2 gap-3 border-t border-stone-200 p-4 sm:grid-cols-5">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-600">
-                      Azot (% N)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      aria-label="Toplam azot yüzdesi"
-                      value={nitrogen}
-                      onChange={(e) => setNitrogen(e.target.value)}
-                      placeholder="0.12"
-                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
-                    />
+                <div className="space-y-3 border-t border-stone-200 p-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Azot (% N)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        aria-label="Toplam azot yüzdesi"
+                        value={nitrogen}
+                        onChange={(e) => setNitrogen(e.target.value)}
+                        placeholder="0.12"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Kükürt S (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        aria-label="Kükürt ppm"
+                        value={sulfur}
+                        onChange={(e) => setSulfur(e.target.value)}
+                        placeholder="12.0"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Bor B (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        aria-label="Bor ppm"
+                        value={boron}
+                        onChange={(e) => setBoron(e.target.value)}
+                        placeholder="0.8"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Fe (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        aria-label="Demir ppm"
+                        value={fe}
+                        onChange={(e) => setFe(e.target.value)}
+                        placeholder="3.5"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Zn (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        aria-label="Çinko ppm"
+                        value={zn}
+                        onChange={(e) => setZn(e.target.value)}
+                        placeholder="0.6"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Mn (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        aria-label="Mangan ppm"
+                        value={mn}
+                        onChange={(e) => setMn(e.target.value)}
+                        placeholder="6.2"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Cu (ppm)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        aria-label="Bakır ppm"
+                        value={cu}
+                        onChange={(e) => setCu(e.target.value)}
+                        placeholder="1.1"
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-600">
-                      Fe (ppm)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      aria-label="Demir ppm"
-                      value={fe}
-                      onChange={(e) => setFe(e.target.value)}
-                      placeholder="3.5"
-                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-600">
-                      Zn (ppm)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      aria-label="Çinko ppm"
-                      value={zn}
-                      onChange={(e) => setZn(e.target.value)}
-                      placeholder="0.6"
-                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-600">
-                      Mn (ppm)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      aria-label="Mangan ppm"
-                      value={mn}
-                      onChange={(e) => setMn(e.target.value)}
-                      placeholder="6.2"
-                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-stone-600">
-                      Cu (ppm)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      aria-label="Bakır ppm"
-                      value={cu}
-                      onChange={(e) => setCu(e.target.value)}
-                      placeholder="1.1"
-                      className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
-                    />
+
+                  {/* Arazi Fiziksel Özellikleri (Derinlik / Drenaj / Eğim) */}
+                  <div className="grid grid-cols-1 gap-3 border-t border-stone-200/80 pt-3 sm:grid-cols-3">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Toprak Derinliği
+                      </label>
+                      <select
+                        aria-label="Toprak derinliği sınıfı"
+                        value={soilDepthClass}
+                        onChange={(e) =>
+                          setSoilDepthClass(e.target.value as SoilDepthClass | '')
+                        }
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      >
+                        <option value="">Belirtilmedi</option>
+                        {(Object.keys(SOIL_DEPTH_CLASS_LABELS) as SoilDepthClass[]).map(
+                          (k) => (
+                            <option key={k} value={k}>
+                              {SOIL_DEPTH_CLASS_LABELS[k]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Drenaj / Taban Suyu
+                      </label>
+                      <select
+                        aria-label="Drenaj sınıfı"
+                        value={drainageClass}
+                        onChange={(e) =>
+                          setDrainageClass(e.target.value as SoilDrainageClass | '')
+                        }
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      >
+                        <option value="">Belirtilmedi</option>
+                        {(Object.keys(SOIL_DRAINAGE_CLASS_LABELS) as SoilDrainageClass[]).map(
+                          (k) => (
+                            <option key={k} value={k}>
+                              {SOIL_DRAINAGE_CLASS_LABELS[k]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-stone-600">
+                        Arazi Eğimi
+                      </label>
+                      <select
+                        aria-label="Arazi eğim sınıfı"
+                        value={slopeClass}
+                        onChange={(e) =>
+                          setSlopeClass(e.target.value as SoilSlopeClass | '')
+                        }
+                        className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-2.5 text-xs"
+                      >
+                        <option value="">Belirtilmedi</option>
+                        {(Object.keys(SOIL_SLOPE_CLASS_LABELS) as SoilSlopeClass[]).map(
+                          (k) => (
+                            <option key={k} value={k}>
+                              {SOIL_SLOPE_CLASS_LABELS[k]}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </div>
                   </div>
                 </div>
               )}

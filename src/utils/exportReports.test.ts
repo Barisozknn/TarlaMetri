@@ -2,8 +2,10 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFinanceCsv,
   buildHistoryCsv,
+  buildPrintableFertilizerPrescriptionHtml,
   buildPrintableReportHtml,
 } from './exportReports';
+import { generateFertilizerAdvice } from './fertilizerAdvisor';
 import {
   DEFAULT_HISTORY_FILTER,
   type ReportAnalyticsSummary,
@@ -139,5 +141,52 @@ describe('exportReports — Türkçe Karakter Destekli CSV & Yazdırılabilir PD
     expect(csv).toContain('Ürün Satışı');
     expect(csv).toContain('Çığlık Şeker Tarlası');
     expect(csv).toContain('TMO Çumra Şubesi');
+  });
+
+  it('Faz 3: Gübreleme & Islah reçetesini yazdırılabilir A4 HTML olarak eksiksiz üretir', () => {
+    const field = {
+      id: 'f-edirne',
+      customName: 'Tosba Çayırı (189/1)',
+      ownershipType: 'own' as const,
+      color: '#eab308',
+      calculatedAreaDekar: 25,
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [[[26.55, 41.67], [26.56, 41.67], [26.56, 41.68], [26.55, 41.67]]],
+      },
+      center: [26.555, 41.675] as [number, number],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+    const analysis = {
+      id: 'soil-1',
+      fieldId: 'f-edirne',
+      analysisDate: '2026-03-10',
+      ph: 7.4,
+      organicMatterPercent: 1.5,
+      phosphorus: 4.5,
+      potassium: 45,
+      limePercent: 10,
+      salinityEc: 0.8,
+      texture: 'Killi-Tınlı',
+      microElements: { B: 0.35 },
+      createdAt: '2026-03-10T00:00:00Z',
+      updatedAt: '2026-03-10T00:00:00Z',
+    };
+    const report = generateFertilizerAdvice({
+      analysis,
+      cropName: 'Kanola',
+      irrigationMode: 'dry',
+      provinceName: 'Edirne',
+      areaDekar: field.calculatedAreaDekar,
+    });
+    const html = buildPrintableFertilizerPrescriptionHtml({ field, analysis, report });
+
+    expect(html).toContain('TarlaMetri — Bilimsel Gübreleme');
+    expect(html).toContain('Tosba Çayırı (189/1)');
+    expect(html).toContain('Kanola');
+    expect(html).toContain('Amonyum Sülfat');
+    expect(html).toContain('çuval (50 kg)');
+    expect(html).toContain('Bor (B — Sıcak Su)');
   });
 });

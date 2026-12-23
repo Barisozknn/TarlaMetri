@@ -15,6 +15,8 @@ import {
   ArrowRight,
   Package,
   MapPin,
+  Printer,
+  PlusCircle,
 } from 'lucide-react';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import {
@@ -23,6 +25,7 @@ import {
   CROP_AGRONOMIC_PROFILES,
   DRYLAND_RAINFALL_BAND_LABELS,
   TURKISH_PROVINCES,
+  findAgronomicProfile,
   findNearestTurkishProvince,
   findTurkishProvince,
   getTurkishRegionLabel,
@@ -36,8 +39,10 @@ import {
   type CropSuitabilityResult,
   type SuitabilityClassCode,
 } from '../../utils/cropSuitabilityEngine';
+import { openPrintableFertilizerPrescription } from '../../utils/exportReports';
 import {
   generateFertilizerAdvice,
+  type AlfalfaStage,
   type ApplicationStepId,
   type ApplicationStepPlan,
   type NutrientBalanceStatus,
@@ -48,15 +53,46 @@ import {
   SearchableFieldSingleSelect,
 } from '../common/SearchableFieldPicker';
 
+export interface FertilizerStepPrefill {
+  fieldId: string;
+  fertilizerType: string;
+  applicationStage: string;
+  amountPerDekar: number;
+  note: string;
+}
+
 interface SoilAgronomyAdvisorPanelProps {
   fields: Field[];
   analyses: SoilAnalysis[];
   seasons?: CropSeason[];
   activities?: FieldActivity[];
   selectedFieldFilter: string;
+  onRecordFertilizerStep?: (prefill: FertilizerStepPrefill) => void;
 }
 
 type AdvisorTab = 'crops' | 'fertilizer';
+type SuitabilityGroupTab = 'field' | 'perennial';
+
+const FERTILIZER_ID_TO_FORM_OPTION: Record<string, string> = {
+  '20-20-0': '20-20-0 Kompoze',
+  '20-20-0-zn': '20-20-0 + Zn Kompoze',
+  '20-20-0-so3': '20-20-0 + SO3 (Kükürtlü Kompoze)',
+  dap: 'DAP (18-46-0)',
+  '15-15-15': '15-15-15 Kompoze',
+  '15-15-15-zn': '15-15-15 + Zn Kompoze',
+  '13-24-12': '13-24-12 + SO3 + Zn (Süper Kompoze)',
+  '10-25-10': '10-25-10 + Zn Kompoze',
+  map: 'MAP (12-61-0)',
+  tsp: 'TSP (%43 P2O5)',
+  ure: 'Üre (%46 N)',
+  'can-26': 'Amonyum Nitrat / CAN (%26)',
+  'amonyum-sulfat': 'Amonyum Sülfat (%21)',
+  'an-33': 'Amonyum Nitrat (%33)',
+  'uan-32': 'UAN-32 (Sıvı %32 N)',
+  'kalsiyum-nitrat': 'Kalsiyum Nitrat',
+  'potasyum-sulfat': 'Potasyum Sülfat (%50 K2O)',
+  'potasyum-klorur': 'Potasyum Klorür / MOP (%60 K2O)',
+};
 
 const CLASS_BADGE_STYLES: Record<SuitabilityClassCode, string> = {
   S1: 'bg-emerald-100 text-emerald-800 border-emerald-200',
@@ -113,6 +149,17 @@ function formatRange(range: NutrientRange, unit: string): string {
     return `${maxStr} ${unit}`;
   }
   return `${minStr} – ${maxStr} ${unit}`;
+}
+
+function shiftIsoDateDays(isoDate: string, deltaDays: number): string {
+  const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return isoDate;
+  const utc = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + deltaDays);
+  const d = new Date(utc);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
 }
 
 function CropSuitabilityRow({
@@ -178,9 +225,11 @@ function CropSuitabilityRow({
             <span className="text-base font-extrabold text-stone-900">
               %{item.finalScore}
             </span>
-            {item.rotationMultiplier < 1 && (
+            {(item.rotationMultiplier < 1 ||
+              (item.climateScore !== null && item.climateScore < item.soilScore)) && (
               <p className="text-[10px] text-stone-500">
                 Toprak: %{item.soilScore}
+                {item.climateScore !== null ? ` · İklim: %${item.climateScore}` : ''}
               </p>
             )}
           </div>
@@ -317,9 +366,11 @@ function formatFertilizerSelectOption(
 function ApplicationStepCard({
   step,
   onSelectFertilizer,
+  onRecordStep,
 }: {
   step: ApplicationStepPlan;
   onSelectFertilizer: (stepId: ApplicationStepId, fertId: string) => void;
+  onRecordStep?: (step: ApplicationStepPlan) => void;
 }) {
   const isCustomSelected = step.selectedFertilizerId !== step.defaultFertilizerId;
   const contributions: string[] = [];
@@ -338,9 +389,11 @@ function ApplicationStepCard({
       data-testid={`fertilizer-step-${step.stepId}`}
       className={[
         'min-w-0 space-y-2.5 overflow-hidden rounded-2xl border p-3.5 text-xs',
-        step.warning
-          ? 'border-amber-300 bg-amber-50/40'
-          : 'border-emerald-200 bg-emerald-50/35',
+        step.warningSeverity === 'critical'
+          ? 'border-red-300 bg-red-50/40'
+          : step.warning
+            ? 'border-amber-300 bg-amber-50/40'
+            : 'border-emerald-200 bg-emerald-50/35',
       ].join(' ')}
     >
       {/* Adım Başlığı ve Zamanlama */}
@@ -441,16 +494,40 @@ function ApplicationStepCard({
         )}
       </div>
 
-      {/* Bilimsel Açıklama */}
-      <p className="text-[11px] leading-snug text-stone-600">{step.rationale}</p>
+      {/* Bilimsel Açıklama & Tek Tıkla İşlem Kaydet */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 flex-1 text-[11px] leading-snug text-stone-600">
+          {step.rationale}
+        </p>
+        {onRecordStep && step.perDekarKg.max > 0 && (
+          <button
+            type="button"
+            data-testid={`record-step-${step.stepId}`}
+            onClick={() => onRecordStep(step)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-700 hover:text-white"
+          >
+            <PlusCircle className="h-3.5 w-3.5" />
+            İşlem Olarak Kaydet
+          </button>
+        )}
+      </div>
 
-      {/* Uyumsuzluk / Dikkat Uyarısı (ör. Tabanda Üre seçilirse fosfor uyarısı) */}
+      {/* Uyumsuzluk / Dikkat Uyarısı (ör. Çeltik denitrifikasyon veya tabanda fosforsuz gübre uyarısı) */}
       {step.warning && (
         <div
           data-testid={`fertilizer-step-${step.stepId}-warning`}
-          className="flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950"
+          className={[
+            'flex items-start gap-2 rounded-xl border px-3 py-2 text-[11px]',
+            step.warningSeverity === 'critical'
+              ? 'border-red-300 bg-red-50 text-red-950'
+              : 'border-amber-300 bg-amber-50 text-amber-950',
+          ].join(' ')}
         >
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          {step.warningSeverity === 'critical' ? (
+            <AlertOctagon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-600" />
+          ) : (
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+          )}
           <span>{step.warning}</span>
         </div>
       )}
@@ -464,6 +541,7 @@ export function SoilAgronomyAdvisorPanel({
   seasons = [],
   activities = [],
   selectedFieldFilter,
+  onRecordFertilizerStep,
 }: SoilAgronomyAdvisorPanelProps) {
   const fieldById = useMemo(
     () => new Map(fields.map((f) => [f.id, f])),
@@ -514,10 +592,15 @@ export function SoilAgronomyAdvisorPanel({
   const [manualTargetYieldByKey, setManualTargetYieldByKey] = useState<
     Record<string, string>
   >({});
+  const [alfalfaStageByField, setAlfalfaStageByField] = useState<
+    Record<string, AlfalfaStage>
+  >({});
   const [selectedFertilizersByKey, setSelectedFertilizersByKey] = useState<
     Record<string, SelectedFertilizersByStep>
   >({});
   const [activeTab, setActiveTab] = useState<AdvisorTab>('crops');
+  const [suitabilityGroup, setSuitabilityGroup] =
+    useState<SuitabilityGroupTab>('field');
   const [manualCropName, setManualCropName] = useState<string>('');
   const [expandedCropId, setExpandedCropId] = useState<string | null>(null);
   const [showAllCrops, setShowAllCrops] = useState(false);
@@ -536,6 +619,12 @@ export function SoilAgronomyAdvisorPanel({
     }
     return fieldsWithAnalyses[0]?.id ?? '';
   }, [selectedFieldFilter, manualFieldId, analysesByField, fieldsWithAnalyses]);
+
+  // Üst filtre veya iç seçiciden tarla değişince önceki tarlanın manuel ürün/analiz seçimini sıfırla
+  useEffect(() => {
+    setManualCropName('');
+    setSelectedAnalysisId('');
+  }, [targetFieldId]);
 
   const targetField = targetFieldId ? fieldById.get(targetFieldId) : undefined;
   const fieldAnalyses = useMemo(
@@ -611,13 +700,24 @@ export function SoilAgronomyAdvisorPanel({
     };
   }, [targetField, tkgmProvince, geocodedProvinceByField]);
 
-  const detectedProvince: TurkishProvinceMeta | null = useMemo(() => {
-    if (tkgmProvince) return tkgmProvince;
+  const detectedProvinceInfo = useMemo<{
+    province: TurkishProvinceMeta | null;
+    source: 'tkgm' | 'location' | null;
+  }>(() => {
+    if (tkgmProvince) return { province: tkgmProvince, source: 'tkgm' };
     if (targetFieldId && geocodedProvinceByField[targetFieldId]) {
-      return findTurkishProvince(geocodedProvinceByField[targetFieldId]) ?? coordFallbackProvince;
+      const matched =
+        findTurkishProvince(geocodedProvinceByField[targetFieldId]) ?? coordFallbackProvince;
+      return { province: matched, source: matched ? 'location' : null };
     }
-    return coordFallbackProvince;
+    return {
+      province: coordFallbackProvince,
+      source: coordFallbackProvince ? 'location' : null,
+    };
   }, [tkgmProvince, targetFieldId, geocodedProvinceByField, coordFallbackProvince]);
+
+  const detectedProvince = detectedProvinceInfo.province;
+  const detectedProvinceSource = detectedProvinceInfo.source;
 
   const effectiveProvince: TurkishProvinceMeta | null = useMemo(() => {
     if (!targetFieldId) return null;
@@ -650,18 +750,26 @@ export function SoilAgronomyAdvisorPanel({
     return suitabilityReport?.recommendedCrops[0]?.cropName ?? 'Buğday';
   }, [manualCropName, activeCropName, suitabilityReport]);
 
-  const isEvaluatingActiveSeasonCrop = Boolean(
-    activeSeason &&
-      activeSeason.status === 'active' &&
-      activeSeason.cropName.trim().toLocaleLowerCase('tr-TR') ===
-        effectiveFertilizerCrop.trim().toLocaleLowerCase('tr-TR'),
-  );
+  const isEvaluatingActiveSeasonCrop = useMemo(() => {
+    if (!activeSeason || activeSeason.status !== 'active') return false;
+    const activeNorm = activeSeason.cropName.trim().toLocaleLowerCase('tr-TR');
+    const selectedNorm = effectiveFertilizerCrop.trim().toLocaleLowerCase('tr-TR');
+    if (activeNorm === selectedNorm) return true;
+    const activeProf = findAgronomicProfile(activeSeason.cropName);
+    const selectedProf = findAgronomicProfile(effectiveFertilizerCrop);
+    return Boolean(activeProf && selectedProf && activeProf.id === selectedProf.id);
+  }, [activeSeason, effectiveFertilizerCrop]);
 
-  // Yalnızca aktif ekili ürün değerlendiriliyorsa bu sezonun gübrelemelerini düş
+  // Yalnızca aktif ekili ürün değerlendiriliyorsa bu sezonun (ekim öncesi 15 gün taban dahil) gübrelemelerini düş
   const activeSeasonFertActivities = useMemo(() => {
     if (!isEvaluatingActiveSeasonCrop || !activeSeason || !targetFieldId) {
       return [];
     }
+    const previousSeason = fieldSeasons.find(
+      (s) => s.id !== activeSeason.id && s.plantingDate < activeSeason.plantingDate,
+    );
+    const prePlantWindowStart = shiftIsoDateDays(activeSeason.plantingDate, -15);
+
     return activities.filter((act) => {
       if (act.fieldId !== targetFieldId || act.activityType !== 'fertilizer') {
         return false;
@@ -669,11 +777,17 @@ export function SoilAgronomyAdvisorPanel({
       if (act.seasonId) {
         return act.seasonId === activeSeason.id;
       }
-      return act.date >= activeSeason.plantingDate;
+      if (previousSeason?.harvestDate && act.date <= previousSeason.harvestDate) {
+        return false;
+      }
+      return act.date >= prePlantWindowStart;
     });
-  }, [isEvaluatingActiveSeasonCrop, activeSeason, targetFieldId, activities]);
+  }, [isEvaluatingActiveSeasonCrop, activeSeason, fieldSeasons, targetFieldId, activities]);
 
-  const yieldContextKey = `${targetFieldId}|${effectiveFertilizerCrop}|${irrigationMode}|${effectiveProvince?.name ?? 'none'}`;
+  const currentAlfalfaStage: AlfalfaStage =
+    (targetFieldId ? alfalfaStageByField[targetFieldId] : undefined) ?? 'establishment';
+
+  const yieldContextKey = `${targetFieldId}|${effectiveFertilizerCrop}|${irrigationMode}|${effectiveProvince?.name ?? 'none'}|${currentAlfalfaStage}`;
   const rawTargetYieldStr = manualTargetYieldByKey[yieldContextKey] ?? '';
   const parsedCustomTargetYield = useMemo(() => {
     const num = Number(rawTargetYieldStr.replace(',', '.'));
@@ -682,7 +796,7 @@ export function SoilAgronomyAdvisorPanel({
       : undefined;
   }, [rawTargetYieldStr]);
 
-  const fertSelectionKey = `${targetFieldId}|${effectiveFertilizerCrop}|${irrigationMode}`;
+  const fertSelectionKey = `${targetFieldId}|${effectiveFertilizerCrop}|${irrigationMode}|${currentAlfalfaStage}`;
   const currentSelectedFertilizers = selectedFertilizersByKey[fertSelectionKey];
   const hasCustomFertilizerSelection = Boolean(
     currentSelectedFertilizers &&
@@ -697,9 +811,12 @@ export function SoilAgronomyAdvisorPanel({
       irrigationMode,
       provinceName: effectiveProvince?.name ?? null,
       targetYieldKgPerDekar: parsedCustomTargetYield,
+      alfalfaStage: currentAlfalfaStage,
       selectedFertilizers: currentSelectedFertilizers,
       areaDekar: targetField.calculatedAreaDekar,
       seasonActivities: activeSeasonFertActivities,
+      previousSeasons: fieldSeasons,
+      activeSeasonId: isEvaluatingActiveSeasonCrop ? activeSeason?.id : undefined,
     });
   }, [
     activeAnalysis,
@@ -708,8 +825,12 @@ export function SoilAgronomyAdvisorPanel({
     irrigationMode,
     effectiveProvince?.name,
     parsedCustomTargetYield,
+    currentAlfalfaStage,
     currentSelectedFertilizers,
     activeSeasonFertActivities,
+    fieldSeasons,
+    isEvaluatingActiveSeasonCrop,
+    activeSeason?.id,
   ]);
 
   const fertilizerCropSelectOptions = useMemo(() => {
@@ -731,9 +852,33 @@ export function SoilAgronomyAdvisorPanel({
     return null;
   }
 
+  const activeSuitabilityList =
+    suitabilityGroup === 'perennial'
+      ? suitabilityReport.perennialCrops
+      : suitabilityReport.recommendedCrops;
+
   const visibleCrops = showAllCrops
-    ? suitabilityReport.recommendedCrops
-    : suitabilityReport.recommendedCrops.slice(0, 6);
+    ? activeSuitabilityList
+    : activeSuitabilityList.slice(0, 6);
+
+  const handleRecordStep = (step: ApplicationStepPlan) => {
+    if (!onRecordFertilizerStep || !targetField) return;
+    const midpoint =
+      Math.round(((step.perDekarKg.min + step.perDekarKg.max) / 2) * 10) / 10;
+    const fertilizerType =
+      FERTILIZER_ID_TO_FORM_OPTION[step.selectedFertilizerId] ?? step.fertilizerName;
+    const applicationStage =
+      step.stepId === 'base' || step.stepId === 'potassium'
+        ? 'Taban Gübresi'
+        : 'Üst Gübreleme';
+    onRecordFertilizerStep({
+      fieldId: targetField.id,
+      fertilizerType,
+      applicationStage,
+      amountPerDekar: midpoint > 0 ? midpoint : step.perDekarKg.max,
+      note: `${fertilizerReport.cropName} — ${step.title} (Danışman önerisi: ${formatRange(step.perDekarKg, 'kg/da')})`,
+    });
+  };
 
   return (
     <section
@@ -880,7 +1025,11 @@ export function SoilAgronomyAdvisorPanel({
               {TURKISH_PROVINCES.map((prov) => (
                 <option key={prov.name} value={prov.name}>
                   İl: {prov.name} ({getTurkishRegionLabel(prov.region)})
-                  {detectedProvince?.name === prov.name ? ' • TKGM' : ''}
+                  {detectedProvince?.name === prov.name
+                    ? detectedProvinceSource === 'tkgm'
+                      ? ' • TKGM'
+                      : ' • Konum'
+                    : ''}
                 </option>
               ))}
             </select>
@@ -952,12 +1101,22 @@ export function SoilAgronomyAdvisorPanel({
               </span>
 
               {suitabilityReport.climateRegionLabel ? (
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
-                  <MapPin className="h-3 w-3" />
-                  {suitabilityReport.provinceName
-                    ? `${suitabilityReport.provinceName} → ${suitabilityReport.climateRegionLabel}`
-                    : `Bölge / İklim: ${suitabilityReport.climateRegionLabel}`}
-                </span>
+                <>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
+                    <MapPin className="h-3 w-3" />
+                    {suitabilityReport.provinceName
+                      ? `${suitabilityReport.provinceName} → ${suitabilityReport.climateRegionLabel}`
+                      : `Bölge / İklim: ${suitabilityReport.climateRegionLabel}`}
+                  </span>
+                  {suitabilityReport.agroZoneLabel && (
+                    <span
+                      data-testid="advisor-agro-zone-badge"
+                      className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-2.5 py-1 font-semibold text-teal-800"
+                    >
+                      Zon: {suitabilityReport.agroZoneLabel}
+                    </span>
+                  )}
+                </>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-medium text-amber-900">
                   <MapPin className="h-3 w-3" />
@@ -1000,6 +1159,22 @@ export function SoilAgronomyAdvisorPanel({
               </div>
             )}
 
+            {suitabilityReport.analysisQualityWarnings.length > 0 && (
+              <div data-testid="advisor-analysis-quality-warnings" className="space-y-2">
+                {suitabilityReport.analysisQualityWarnings.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-[11px] text-amber-950"
+                  >
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      <strong>{w.title}:</strong> {w.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
             {suitabilityReport.insufficientData ? (
               <div
                 data-testid="advisor-insufficient-data"
@@ -1015,6 +1190,50 @@ export function SoilAgronomyAdvisorPanel({
               </div>
             ) : (
               <>
+                {/* Tarla Bitkileri vs Bahçe & Çok Yıllık Geçişi */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div
+                    role="group"
+                    aria-label="Ürün grubu seçimi"
+                    className="inline-flex rounded-xl border border-stone-200 bg-stone-50 p-0.5 text-xs"
+                  >
+                    <button
+                      type="button"
+                      data-testid="suitability-group-field"
+                      aria-pressed={suitabilityGroup === 'field'}
+                      onClick={() => {
+                        setSuitabilityGroup('field');
+                        setShowAllCrops(false);
+                      }}
+                      className={[
+                        'rounded-lg px-3 py-1 font-semibold transition',
+                        suitabilityGroup === 'field'
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'text-stone-600 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      Tarla Bitkileri ({suitabilityReport.recommendedCrops.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="suitability-group-perennial"
+                      aria-pressed={suitabilityGroup === 'perennial'}
+                      onClick={() => {
+                        setSuitabilityGroup('perennial');
+                        setShowAllCrops(false);
+                      }}
+                      className={[
+                        'rounded-lg px-3 py-1 font-semibold transition',
+                        suitabilityGroup === 'perennial'
+                          ? 'bg-emerald-700 text-white shadow-2xs'
+                          : 'text-stone-600 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      Bahçe &amp; Çok Yıllık ({suitabilityReport.perennialCrops.length})
+                    </button>
+                  </div>
+                </div>
+
                 <div className="space-y-2.5">
                   {visibleCrops.map((crop, idx) => (
                     <CropSuitabilityRow
@@ -1035,7 +1254,7 @@ export function SoilAgronomyAdvisorPanel({
                   ))}
                 </div>
 
-                {suitabilityReport.recommendedCrops.length > 6 && (
+                {activeSuitabilityList.length > 6 && (
                   <button
                     type="button"
                     onClick={() => setShowAllCrops((v) => !v)}
@@ -1043,12 +1262,13 @@ export function SoilAgronomyAdvisorPanel({
                   >
                     {showAllCrops
                       ? 'Daha Az Göster (İlk 6 Ürün)'
-                      : `Tüm Uygunluk Listesini Göster (${suitabilityReport.recommendedCrops.length} Ürün)`}
+                      : `Tüm Uygunluk Listesini Göster (${activeSuitabilityList.length} Ürün)`}
                   </button>
                 )}
 
                 {/* Kuru Tarımda Sulama Gerektiren Ürünler Ayrımı */}
-                {suitabilityReport.irrigationRequiredCrops.length > 0 && (
+                {suitabilityGroup === 'field' &&
+                  suitabilityReport.irrigationRequiredCrops.length > 0 && (
                   <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-3">
                     <button
                       type="button"
@@ -1076,7 +1296,11 @@ export function SoilAgronomyAdvisorPanel({
                             <span>{c.emoji}</span>
                             <span>{c.cropName}</span>
                             <span className="font-bold text-stone-800">
-                              (Toprak %{c.finalScore})
+                              (Toprak %{c.soilScore}
+                              {c.climateScore !== null && c.climateScore < 75
+                                ? ` · İklim %${c.climateScore}`
+                                : ''}
+                              )
                             </span>
                           </span>
                         ))}
@@ -1131,17 +1355,37 @@ export function SoilAgronomyAdvisorPanel({
                   </span>
                 </div>
 
-                {isEvaluatingActiveSeasonCrop && activeSeason ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    {activeSeason.seasonLabel} gübrelemeleri otomatik düşüldü
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-600">
-                    <Info className="h-3.5 w-3.5 text-sky-600" />
-                    Planlama / Simülasyon Modu
-                  </span>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {isEvaluatingActiveSeasonCrop && activeSeason ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-800">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {activeSeason.seasonLabel} gübrelemeleri otomatik düşüldü
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-600">
+                      <Info className="h-3.5 w-3.5 text-sky-600" />
+                      Planlama / Simülasyon Modu
+                    </span>
+                  )}
+
+                  {fertilizerReport.supportedCrop && (
+                    <button
+                      type="button"
+                      data-testid="print-fertilizer-prescription"
+                      onClick={() =>
+                        openPrintableFertilizerPrescription({
+                          field: targetField,
+                          analysis: activeAnalysis,
+                          report: fertilizerReport,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-50"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      Reçeteyi Yazdır / PDF
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Hedef Verim (kg/da) ve Yağış Kuşağı Şeridi */}
@@ -1175,7 +1419,7 @@ export function SoilAgronomyAdvisorPanel({
                           className="h-8 w-24 rounded-lg border border-stone-300 bg-white px-2 text-xs font-bold text-stone-900 focus:border-emerald-600 focus:outline-none"
                         />
                         <span className="text-[11px] font-medium text-stone-500">
-                          kg/da
+                          {fertilizerReport.yieldUnitLabel}
                         </span>
                       </div>
 
@@ -1239,19 +1483,126 @@ export function SoilAgronomyAdvisorPanel({
                             {fertilizerReport.referenceTargetYieldKgPerDekar.toLocaleString(
                               'tr-TR',
                             )}{' '}
-                            kg/da
+                            {fertilizerReport.yieldUnitLabel}
                           </strong>
                         </>
                       )}
                     </span>
                   </div>
                 )}
+
+              {/* Çok Yıllık Yonca / Korunga: Tesis Yılı vs Bakım Yılı (2.–5. Yıl) Seçici */}
+              {fertilizerReport.alfalfaStage !== undefined && (
+                <div
+                  data-testid="alfalfa-stage-toggle"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-200/80 pt-2.5 text-xs"
+                >
+                  <span className="font-bold text-stone-700">
+                    {fertilizerReport.cropName} Gelişim Yılı:
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Yonca dönemi seçimi"
+                    className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5"
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={currentAlfalfaStage === 'establishment'}
+                      onClick={() =>
+                        setAlfalfaStageByField((prev) => ({
+                          ...prev,
+                          [targetFieldId]: 'establishment',
+                        }))
+                      }
+                      className={[
+                        'rounded-md px-2.5 py-1 text-[11px] font-semibold transition',
+                        currentAlfalfaStage === 'establishment'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-stone-600 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      Tesis Yılı (Ekim)
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={currentAlfalfaStage === 'maintenance'}
+                      onClick={() =>
+                        setAlfalfaStageByField((prev) => ({
+                          ...prev,
+                          [targetFieldId]: 'maintenance',
+                        }))
+                      }
+                      className={[
+                        'rounded-md px-2.5 py-1 text-[11px] font-semibold transition',
+                        currentAlfalfaStage === 'maintenance'
+                          ? 'bg-emerald-700 text-white'
+                          : 'text-stone-600 hover:text-stone-900',
+                      ].join(' ')}
+                    >
+                      Bakım Yılı (2.–5. Yıl)
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+
+            {isEvaluatingActiveSeasonCrop &&
+              fertilizerReport.appliedNpkSummary.unclassifiedCount > 0 && (
+                <div
+                  data-testid="unclassified-fertilizer-notice"
+                  className="flex items-start gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-[11px] text-sky-950"
+                >
+                  <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-600" />
+                  <span>
+                    Bu sezonda kayıtlı{' '}
+                    <strong>{fertilizerReport.appliedNpkSummary.unclassifiedCount} adet</strong>{' '}
+                    gübreleme (
+                    {fertilizerReport.appliedNpkSummary.unclassifiedNames.join(', ')}) standart
+                    saf NPK yüzdesine sahip olmadığı için yukarıdaki mahsuptan düşülmedi;
+                    organik/sıvı besin katkısını uygulama sırasında dikkate alın.
+                  </span>
+                </div>
+              )}
 
             {fertilizerReport.irrigationMismatchWarning && (
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-950">
                 <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <span>{fertilizerReport.irrigationMismatchWarning}</span>
+              </div>
+            )}
+
+            {fertilizerReport.analysisQualityWarnings.length > 0 && (
+              <div className="space-y-2">
+                {fertilizerReport.analysisQualityWarnings.map((w) => (
+                  <div
+                    key={w.id}
+                    className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2 text-[11px] text-amber-950"
+                  >
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                    <span>
+                      <strong>{w.title}:</strong> {w.detail}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {fertilizerReport.previousCropNitrogenCredit && (
+              <div
+                data-testid="legume-nitrogen-credit-banner"
+                className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-[11px] text-emerald-950"
+              >
+                <Sprout className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                <span>
+                  <strong>
+                    Baklagil Ön Bitki Azot Kredisi (−
+                    {fertilizerReport.previousCropNitrogenCredit.creditKgPerDekar.toLocaleString(
+                      'tr-TR',
+                    )}{' '}
+                    kg/da saf N):
+                  </strong>{' '}
+                  {fertilizerReport.previousCropNitrogenCredit.note}
+                </span>
               </div>
             )}
 
@@ -1373,6 +1724,9 @@ export function SoilAgronomyAdvisorPanel({
                               },
                             }));
                           }}
+                          onRecordStep={
+                            onRecordFertilizerStep ? handleRecordStep : undefined
+                          }
                         />
                       ))}
                     </div>
@@ -1389,17 +1743,24 @@ export function SoilAgronomyAdvisorPanel({
                         <span
                           className={[
                             'rounded-full border px-2.5 py-0.5',
-                            fertilizerReport.planTotals.unmetN
-                              ? 'border-amber-300 bg-amber-100 text-amber-900'
-                              : 'border-emerald-200 bg-emerald-50 text-emerald-800',
+                            fertilizerReport.planTotals.overSuppliedN
+                              ? 'border-red-300 bg-red-100 text-red-800'
+                              : fertilizerReport.planTotals.unmetN
+                                ? 'border-amber-300 bg-amber-100 text-amber-900'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800',
                           ].join(' ')}
                         >
                           Saf N: {formatRange(fertilizerReport.planTotals.suppliedN, 'kg/da')}
-                          {fertilizerReport.planTotals.unmetN ? ' (Eksik)' : ''}
+                          {fertilizerReport.planTotals.overSuppliedN
+                            ? ' (Fazla!)'
+                            : fertilizerReport.planTotals.unmetN
+                              ? ' (Eksik)'
+                              : ''}
                         </span>
                         <span
                           className={[
                             'rounded-full border px-2.5 py-0.5',
+                            fertilizerReport.planTotals.overSuppliedP ||
                             fertilizerReport.planTotals.unmetP
                               ? 'border-red-300 bg-red-100 text-red-800'
                               : 'border-emerald-200 bg-emerald-50 text-emerald-800',
@@ -1407,21 +1768,31 @@ export function SoilAgronomyAdvisorPanel({
                         >
                           Saf P₂O₅:{' '}
                           {formatRange(fertilizerReport.planTotals.suppliedP, 'kg/da')}
-                          {fertilizerReport.planTotals.unmetP ? ' (Eksik!)' : ''}
+                          {fertilizerReport.planTotals.overSuppliedP
+                            ? ' (Fazla!)'
+                            : fertilizerReport.planTotals.unmetP
+                              ? ' (Eksik!)'
+                              : ''}
                         </span>
                         {(fertilizerReport.planTotals.targetRemainingK.max > 0 ||
                           fertilizerReport.planTotals.suppliedK.max > 0) && (
                           <span
                             className={[
                               'rounded-full border px-2.5 py-0.5',
-                              fertilizerReport.planTotals.unmetK
-                                ? 'border-amber-300 bg-amber-100 text-amber-900'
-                                : 'border-emerald-200 bg-emerald-50 text-emerald-800',
+                              fertilizerReport.planTotals.overSuppliedK
+                                ? 'border-red-300 bg-red-100 text-red-800'
+                                : fertilizerReport.planTotals.unmetK
+                                  ? 'border-amber-300 bg-amber-100 text-amber-900'
+                                  : 'border-emerald-200 bg-emerald-50 text-emerald-800',
                             ].join(' ')}
                           >
                             Saf K₂O:{' '}
                             {formatRange(fertilizerReport.planTotals.suppliedK, 'kg/da')}
-                            {fertilizerReport.planTotals.unmetK ? ' (Eksik)' : ''}
+                            {fertilizerReport.planTotals.overSuppliedK
+                              ? ' (Fazla!)'
+                              : fertilizerReport.planTotals.unmetK
+                                ? ' (Eksik)'
+                                : ''}
                           </span>
                         )}
                       </div>
@@ -1445,13 +1816,17 @@ export function SoilAgronomyAdvisorPanel({
                         'flex items-start gap-2.5 rounded-xl border p-3 text-xs',
                         alert.severity === 'critical'
                           ? 'border-red-200 bg-red-50/70 text-red-950'
-                          : 'border-amber-200 bg-amber-50/70 text-amber-950',
+                          : alert.severity === 'warning'
+                            ? 'border-amber-200 bg-amber-50/70 text-amber-950'
+                            : 'border-sky-200 bg-sky-50/70 text-sky-950',
                       ].join(' ')}
                     >
                       {alert.severity === 'critical' ? (
                         <AlertOctagon className="mt-0.5 h-4 w-4 shrink-0 text-red-600" />
-                      ) : (
+                      ) : alert.severity === 'warning' ? (
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                      ) : (
+                        <Info className="mt-0.5 h-4 w-4 shrink-0 text-sky-600" />
                       )}
                       <div>
                         <p className="font-bold">{alert.title}</p>
@@ -1503,7 +1878,7 @@ export function SoilAgronomyAdvisorPanel({
 
           <p className="text-[11px] leading-relaxed text-stone-500">
             <strong>Bilgilendirme:</strong> Hesaplamalar standart laboratuvar analiz
-            yöntemleri (Olsen P₂O₅, Amonyum Asetat K₂O, saturasyon/1:1 EC, DTPA mikro
+            yöntemleri (Olsen P₂O₅, Amonyum Asetat K₂O, saturasyon çamuru ECe, DTPA mikro
             element) ve hakemli akademik referans aralıklarına dayanır. Bölgesel iklim,
             çeşit ve hedef verime göre nihai uygulama kararında yerel bir{' '}
             <strong>Ziraat Mühendisi</strong> görüşü alınması önerilir.

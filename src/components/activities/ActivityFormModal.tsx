@@ -52,12 +52,19 @@ export type FormActivityKind =
   | 'tillage'
   | 'observation';
 
+export interface FertilizerFormPrefill {
+  fertilizerType?: string;
+  applicationStage?: string;
+  amountPerDekar?: number;
+}
+
 interface ActivityFormModalProps {
   open: boolean;
   fields: Field[];
   defaultFieldId?: string | null;
   defaultType?: FormActivityKind;
   defaultNote?: string;
+  defaultFertilizerPrefill?: FertilizerFormPrefill | null;
   editingActivity?: FieldActivity | null;
   onClose: () => void;
   onSaveActivity: (input: RecordActivityInput) => Promise<void> | void;
@@ -123,6 +130,7 @@ export function ActivityFormModal({
   defaultFieldId = null,
   defaultType = 'fertilizer',
   defaultNote = '',
+  defaultFertilizerPrefill = null,
   editingActivity = null,
   onClose,
   onSaveActivity,
@@ -280,12 +288,35 @@ export function ActivityFormModal({
     setCost('');
     setNotes(defaultNote);
     setPhotos([]);
-    setFertilizerPreset(FERTILIZER_OPTIONS[0]);
-    setIsCustomFertilizer(false);
-    setCustomFertilizerName('');
-    setApplicationStage(FERTILIZER_STAGES[1]);
+    if (defaultFertilizerPrefill?.fertilizerType) {
+      if (FERTILIZER_OPTIONS.includes(defaultFertilizerPrefill.fertilizerType)) {
+        setFertilizerPreset(defaultFertilizerPrefill.fertilizerType);
+        setIsCustomFertilizer(false);
+        setCustomFertilizerName('');
+      } else {
+        setFertilizerPreset(FERTILIZER_OPTIONS[0]);
+        setIsCustomFertilizer(true);
+        setCustomFertilizerName(defaultFertilizerPrefill.fertilizerType);
+      }
+    } else {
+      setFertilizerPreset(FERTILIZER_OPTIONS[0]);
+      setIsCustomFertilizer(false);
+      setCustomFertilizerName('');
+    }
+    setApplicationStage(
+      defaultFertilizerPrefill?.applicationStage &&
+        FERTILIZER_STAGES.includes(defaultFertilizerPrefill.applicationStage)
+        ? defaultFertilizerPrefill.applicationStage
+        : FERTILIZER_STAGES[1],
+    );
     setAmountMode('perDekar');
-    setFertAmount('');
+    setFertAmount(
+      defaultFertilizerPrefill?.amountPerDekar &&
+        Number.isFinite(defaultFertilizerPrefill.amountPerDekar) &&
+        defaultFertilizerPrefill.amountPerDekar > 0
+        ? String(defaultFertilizerPrefill.amountPerDekar)
+        : '',
+    );
     setFertUnit('kg');
     setPesticideName('');
     setPesticideCategory(PESTICIDE_CATEGORIES[0]);
@@ -301,7 +332,7 @@ export function ActivityFormModal({
     setTillageEquipment('');
     setErrorMsg(null);
     setSubmitting(false);
-  }, [open, defaultFieldId, defaultType, defaultNote, editingActivity]);
+  }, [open, defaultFieldId, defaultType, defaultNote, defaultFertilizerPrefill, editingActivity]);
 
   useEffect(() => {
     if (!open) return;

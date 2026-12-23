@@ -41,7 +41,9 @@ const KNOWN_FERTILIZER_RATIOS: { match: string[]; ratio: NpkRatio }[] = [
   { match: ['amonyum sülfat', 'amonyum sulfat', 'şeker gübresi', 'seker gubresi'], ratio: { n: 21, p: 0, k: 0 } },
   { match: ['can (%26)', 'amonyum nitrat / can', 'can 26'], ratio: { n: 26, p: 0, k: 0 } },
   { match: ['amonyum nitrat'], ratio: { n: 33, p: 0, k: 0 } },
+  { match: ['uan-32', 'uan 32', 'üan-32', 'üan 32'], ratio: { n: 32, p: 0, k: 0 } },
   { match: ['potasyum sülfat', 'potasyum sulfat'], ratio: { n: 0, p: 0, k: 50 } },
+  { match: ['potasyum klorür', 'potasyum klorur', 'mop'], ratio: { n: 0, p: 0, k: 60 } },
   { match: ['potasyum nitrat'], ratio: { n: 13, p: 0, k: 46 } },
   { match: ['kalsiyum nitrat'], ratio: { n: 15.5, p: 0, k: 0 } },
   { match: ['tsp', 'triple süperfosfat', 'triple superfosfat'], ratio: { n: 0, p: 43, k: 0 } },
@@ -124,10 +126,21 @@ export function parseFertilizerNpkRatio(fertilizerType?: string): NpkRatio | nul
   return null;
 }
 
-function toKilograms(amount: number, unit: 'kg' | 'litre' | 'ton'): number {
+function toKilograms(
+  amount: number,
+  unit: 'kg' | 'litre' | 'ton',
+  fertilizerType?: string,
+): number {
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   if (unit === 'ton') return amount * 1000;
-  // Sıvı NPK gübrelerinde 1 litre ≈ 1 kg tarımsal pratik kabulü
+  if (unit === 'litre' && fertilizerType) {
+    const norm = fertilizerType.toLocaleLowerCase('tr-TR');
+    // UAN-32 sıvı gübresi yoğunluğu ~1,32 kg/L (standart tarım kimyası)
+    if (norm.includes('uan-32') || norm.includes('uan 32') || norm.includes('üan-32')) {
+      return amount * 1.32;
+    }
+  }
+  // Genel sıvı NPK gübrelerinde 1 litre ≈ 1 kg tarımsal pratik kabulü
   return amount;
 }
 
@@ -150,7 +163,7 @@ export function calculateNpkBudget(
     if (act.activityType !== 'fertilizer' || !act.fertilizerDetails) continue;
     const fert = act.fertilizerDetails;
     const ratio = parseFertilizerNpkRatio(fert.fertilizerType);
-    const kgAmount = toKilograms(fert.totalAmount, fert.unit);
+    const kgAmount = toKilograms(fert.totalAmount, fert.unit, fert.fertilizerType);
 
     if (!ratio || kgAmount <= 0) {
       unclassifiedCount += 1;

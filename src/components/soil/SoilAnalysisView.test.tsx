@@ -311,4 +311,97 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       );
     });
   });
+
+  it('toprak analizi formunda ppm P2O5, ppm K, µS/cm tuzluluk ve % Saturasyon dönüştürücüleri doğru çalışır', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SoilAnalysisForm
+        open={true}
+        fields={testFields}
+        defaultFieldId="f-soil-1"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    // Saturasyon %58 -> otomatik Killi-Tınlı seçilmeli
+    fireEvent.change(screen.getByLabelText('Saturasyon yüzdesi'), {
+      target: { value: '58' },
+    });
+    expect((screen.getByLabelText('Toprak bünyesi') as HTMLSelectElement).value).toBe(
+      'Killi-Tınlı',
+    );
+
+    // Fosfor: 18 ppm P2O5 -> 4.5 kg/da
+    fireEvent.change(screen.getByLabelText('Fosfor birimi'), {
+      target: { value: 'ppm_p2o5' },
+    });
+    fireEvent.change(screen.getByLabelText('Fosfor miktarı'), {
+      target: { value: '18' },
+    });
+    expect(screen.getByTestId('phosphorus-converted-preview')).toHaveTextContent('4,5');
+
+    // Potasyum: 60 ppm K -> 18.08 kg/da
+    fireEvent.change(screen.getByLabelText('Potasyum birimi'), {
+      target: { value: 'ppm_k' },
+    });
+    fireEvent.change(screen.getByLabelText('Potasyum miktarı'), {
+      target: { value: '60' },
+    });
+    expect(screen.getByTestId('potassium-converted-preview')).toHaveTextContent('18,08');
+
+    // Tuzluluk: 650 µS/cm -> 0.65 mS/cm (Tuzsuz)
+    fireEvent.change(screen.getByLabelText('Tuzluluk birimi'), {
+      target: { value: 'ece_us_cm' },
+    });
+    fireEvent.change(screen.getByLabelText('Tuzluluk EC değeri'), {
+      target: { value: '650' },
+    });
+    expect(screen.getByTestId('salinity-converted-preview')).toHaveTextContent('0,65');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analizi Kaydet' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          texture: 'Killi-Tınlı',
+          phosphorus: 4.5,
+          potassium: 18.08,
+          salinityEc: 0.65,
+        }),
+      );
+    });
+  });
+
+  it('Faz 3: formda Bor (B), Kükürt (S), Toprak Derinliği, Drenaj ve Eğim alanlarını kaydeder ve kartta gösterir', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SoilAnalysisForm
+        open={true}
+        fields={testFields}
+        defaultFieldId="f-soil-1"
+        onClose={vi.fn()}
+        onSave={onSave}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Bor.*Arazi Özellikleri/i }));
+    fireEvent.change(screen.getByLabelText('Kükürt ppm'), { target: { value: '8.5' } });
+    fireEvent.change(screen.getByLabelText('Bor ppm'), { target: { value: '0.4' } });
+    fireEvent.change(screen.getByLabelText('Toprak derinliği sınıfı'), { target: { value: 'deep' } });
+    fireEvent.change(screen.getByLabelText('Drenaj sınıfı'), { target: { value: 'good' } });
+    fireEvent.change(screen.getByLabelText('Arazi eğim sınıfı'), { target: { value: 'flat' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analizi Kaydet' }));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sulfurPpm: 8.5,
+          soilDepthClass: 'deep',
+          drainageClass: 'good',
+          slopeClass: 'flat',
+          microElements: expect.objectContaining({ 'B (Bor)': 0.4 }),
+        }),
+      );
+    });
+  });
 });

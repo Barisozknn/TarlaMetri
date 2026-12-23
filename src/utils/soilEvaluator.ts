@@ -14,10 +14,14 @@ export interface SoilParameterEvaluation {
 
 export const SOIL_TEXTURES: string[] = [
   'Kumlu',
+  'Tınlı-Kum',
   'Kumlu-Tınlı',
   'Tınlı',
   'Siltli-Tınlı',
+  'Kumlu-Killi-Tınlı',
   'Killi-Tınlı',
+  'Siltli-Killi-Tınlı',
+  'Siltli-Kil',
   'Killi',
 ];
 
@@ -62,7 +66,7 @@ export function evaluatePh(ph: number): SoilParameterEvaluation {
       advice: 'Bitki besin elementlerinin alımı için en uygun aralıktadır.',
     };
   }
-  if (ph <= 8.2) {
+  if (ph <= 8.5) {
     return {
       key: 'ph',
       label: 'pH (Asitlik / Alkalilik)',
@@ -80,7 +84,7 @@ export function evaluatePh(ph: number): SoilParameterEvaluation {
     unit: 'pH',
     level: 'critical',
     statusLabel: 'Kuvvetli Alkali',
-    advice: 'Kükürt uygulaması ve asidik gübreleme (Amonyum Sülfat vb.) önerilir.',
+    advice: 'pH > 8,5 sodiklik/alkalilik riskidir (USDA Handbook 60). Jips/kükürt ıslahı ve asidik gübreleme (Amonyum Sülfat) önerilir.',
   };
 }
 
@@ -376,12 +380,31 @@ export function evaluateSoilAnalysis(analysis: SoilAnalysis): SoilParameterEvalu
 
 export type ComparisonTrend = 'improved' | 'worsened' | 'unchanged' | 'changed';
 
-export type MicroElementKey = 'Fe' | 'Zn' | 'Mn' | 'Cu';
+export type MicroElementKey = 'Fe' | 'Zn' | 'Mn' | 'Cu' | 'B';
 
 export type SoilComparisonKey =
   | SoilParameterEvaluation['key']
   | 'nitrogenPercent'
+  | 'sulfurPpm'
   | `micro_${MicroElementKey}`;
+
+export const SOIL_DEPTH_CLASS_LABELS = {
+  shallow: 'Sığ (< 40 cm)',
+  medium: 'Orta (40–80 cm)',
+  deep: 'Derin (> 80 cm)',
+} as const;
+
+export const SOIL_DRAINAGE_CLASS_LABELS = {
+  good: 'İyi Drenaj (Su Tutmayan)',
+  moderate: 'Orta Drenaj',
+  poor: 'Zayıf Drenaj / Taban Suyu',
+} as const;
+
+export const SOIL_SLOPE_CLASS_LABELS = {
+  flat: 'Düz (%0–2)',
+  gentle: 'Hafif Eğimli (%2–8)',
+  steep: 'Dik Eğimli (> %8)',
+} as const;
 
 export interface SoilStatusSummary {
   level: SoilRatingLevel;
@@ -454,6 +477,16 @@ export const DTPA_MICRO_STANDARDS: Record<
     marginalAdvice: 'Bakır düzeyi kritik eşiğe yakındır.',
     sufficientAdvice: 'DTPA alınabilir bakır düzeyi yeterlidir (≥ 0.2 ppm).',
   },
+  B: {
+    label: 'Bor (B — Sıcak Su)',
+    criticalPpm: 0.5,
+    marginalLowPpm: 1.0,
+    deficientAdvice:
+      'Belirgin bor eksikliği (< 0.5 ppm). Şeker pancarı, ayçiçeği, kanola, pamuk, yonca, zeytin ve fındıkta yapraktan Boraks / Etidot-67 (%20 B) uygulaması önerilir.',
+    marginalAdvice:
+      'Bor düzeyi sınırda (0.5–1.0 ppm). Bor hassas ürünlerde (pancar, ayçiçeği, kanola, zeytin) çiçeklenme öncesi yaprak takviyesi önerilir.',
+    sufficientAdvice: 'Alınabilir bor düzeyi yeterlidir (≥ 1.0 ppm; > 3–5 ppm aşırı düzeyde toksisite izlenmelidir).',
+  },
 };
 
 export function evaluateMicroElement(
@@ -461,6 +494,10 @@ export function evaluateMicroElement(
   ppm: number,
 ): MicroElementEvaluation {
   const std = DTPA_MICRO_STANDARDS[element];
+  const source =
+    element === 'B'
+      ? 'Berger & Truog / TAGEM & FAO Bor Sınırları'
+      : 'Lindsay & Norvell (1978)';
   if (ppm < std.criticalPpm) {
     return {
       element,
@@ -471,7 +508,7 @@ export function evaluateMicroElement(
       level: 'critical',
       statusLabel: 'Eksik',
       advice: std.deficientAdvice,
-      source: 'Lindsay & Norvell (1978)',
+      source,
     };
   }
   if (ppm < std.marginalLowPpm) {
@@ -484,7 +521,21 @@ export function evaluateMicroElement(
       level: 'warning',
       statusLabel: 'Sınırda / Düşük',
       advice: std.marginalAdvice,
-      source: 'Lindsay & Norvell (1978)',
+      source,
+    };
+  }
+  if (element === 'B' && ppm > 5.0) {
+    return {
+      element,
+      label: std.label,
+      value: ppm,
+      unit: 'ppm',
+      criticalThresholdPpm: std.marginalLowPpm,
+      level: 'critical',
+      statusLabel: 'Yüksek / Toksisite Riski',
+      advice:
+        'Toprak bor düzeyi > 5 ppm olup hassas bitkilerde (fasulye, ceviz, bağ, meyve ağaçları) bor toksisitesi riski oluşturur; ek bor uygulamayın.',
+      source,
     };
   }
   return {
@@ -496,7 +547,52 @@ export function evaluateMicroElement(
     level: 'ideal',
     statusLabel: 'Yeterli',
     advice: std.sufficientAdvice,
-    source: 'Lindsay & Norvell (1978)',
+    source,
+  };
+}
+
+/**
+ * Yarayışlı Kükürt (SO₄-S, ppm) sınıflandırması — TAGEM & FAO Bitki Besleme Standartları.
+ */
+export function evaluateSulfur(ppm: number): SoilStatusSummary & {
+  label: string;
+  value: number;
+  unit: 'ppm';
+  advice: string;
+  source: string;
+} {
+  if (ppm < 10) {
+    return {
+      label: 'Yarayışlı Kükürt (S)',
+      value: ppm,
+      unit: 'ppm',
+      level: 'critical',
+      statusLabel: 'Eksik',
+      advice:
+        'Belirgin kükürt eksikliği (< 10 ppm). Kanola, soğan, buğday ve baklagillerde Amonyum Sülfat (%24 S), kükürtlü kompoze (20-20-0+SO₃) veya Potasyum Sülfat tercih edilmelidir.',
+      source: 'TAGEM / FAO Kükürt Yeterlilik Sınırları',
+    };
+  }
+  if (ppm < 20) {
+    return {
+      label: 'Yarayışlı Kükürt (S)',
+      value: ppm,
+      unit: 'ppm',
+      level: 'warning',
+      statusLabel: 'Sınırda / Düşük',
+      advice:
+        'Kükürt düzeyi sınırda (10–20 ppm). Kükürt seven ürünlerde (kanola, soğan, ekmeklik buğday) kükürtlü azot/taban gübresi önerilir.',
+      source: 'TAGEM / FAO Kükürt Yeterlilik Sınırları',
+    };
+  }
+  return {
+    label: 'Yarayışlı Kükürt (S)',
+    value: ppm,
+    unit: 'ppm',
+    level: 'ideal',
+    statusLabel: 'Yeterli',
+    advice: 'Toprak yarayışlı kükürt düzeyi yeterlidir (≥ 20 ppm).',
+    source: 'TAGEM / FAO Kükürt Yeterlilik Sınırları',
   };
 }
 
@@ -632,6 +728,7 @@ export function parseMicroElementKey(rawKey: string): MicroElementKey | null {
   if (/^zn(?:\b|[\s(])/.test(norm) || norm.includes('çinko') || norm.includes('cinko')) return 'Zn';
   if (/^mn(?:\b|[\s(])/.test(norm) || norm.includes('mangan')) return 'Mn';
   if (/^cu(?:\b|[\s(])/.test(norm) || norm.includes('bakır') || norm.includes('bakir')) return 'Cu';
+  if (/^b(?:\b|[\s(])/.test(norm) || norm.includes('bor')) return 'B';
   return null;
 }
 
@@ -817,8 +914,52 @@ export function buildDetailedSoilComparison(
     });
   }
 
-  // DTPA Mikro Elementler (Fe, Zn, Mn, Cu)
-  const microKeys: MicroElementKey[] = ['Fe', 'Zn', 'Mn', 'Cu'];
+  // Yarayışlı Kükürt (ppm)
+  if (older.sulfurPpm !== undefined || newer.sulfurPpm !== undefined) {
+    const oldS = older.sulfurPpm;
+    const newS = newer.sulfurPpm;
+    const oldStatus =
+      oldS !== undefined
+        ? {
+            level: evaluateSulfur(oldS).level,
+            statusLabel: evaluateSulfur(oldS).statusLabel,
+          }
+        : undefined;
+    const newStatus =
+      newS !== undefined
+        ? {
+            level: evaluateSulfur(newS).level,
+            statusLabel: evaluateSulfur(newS).statusLabel,
+          }
+        : undefined;
+
+    let delta: number | undefined;
+    let trend: ComparisonTrend = 'unchanged';
+    if (oldS !== undefined && newS !== undefined) {
+      delta = Math.round((newS - oldS) * 100) / 100;
+      if (Math.abs(delta) >= 0.1) {
+        if (oldS < 20 && delta > 0) trend = 'improved';
+        else if (newS < 20 && delta < 0) trend = 'worsened';
+        else trend = 'changed';
+      }
+    }
+
+    extraRows.push({
+      key: 'sulfurPpm',
+      category: 'micro',
+      label: 'Yarayışlı Kükürt (S)',
+      unit: 'ppm',
+      olderValue: oldS,
+      newerValue: newS,
+      olderStatus: oldStatus,
+      newerStatus: newStatus,
+      delta,
+      trend,
+    });
+  }
+
+  // DTPA Mikro Elementler (Fe, Zn, Mn, Cu) + Sıcak Su Bor (B)
+  const microKeys: MicroElementKey[] = ['Fe', 'Zn', 'Mn', 'Cu', 'B'];
   for (const el of microKeys) {
     const oldVal = readMicroValue(older, el);
     const newVal = readMicroValue(newer, el);
