@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Upload,
   PenTool,
@@ -23,7 +23,7 @@ import {
 import type { CropSeason, Field, FieldActivity, OwnershipType } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
 import {
-  findMergeCandidateField,
+  buildMergeCandidateMap,
   stripSplitSuffix,
 } from '../../utils/geoCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
@@ -43,6 +43,8 @@ interface FieldListProps {
   onDeleteField: (fieldId: string) => void;
 }
 
+const FIELDS_PAGE_SIZE = 48;
+
 export function FieldList({
   fields,
   seasons = [],
@@ -59,8 +61,46 @@ export function FieldList({
   const [ownershipFilter, setOwnershipFilter] = useState<
     'all' | OwnershipType | 'meadow_pasture'
   >('all');
+  const [visibleCount, setVisibleCount] = useState(FIELDS_PAGE_SIZE);
   const [pendingDeleteField, setPendingDeleteField] = useState<Field | null>(null);
   const [pendingMergePair, setPendingMergePair] = useState<[Field, Field] | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(FIELDS_PAGE_SIZE);
+  }, [ownershipFilter, searchQuery]);
+
+  // O(S) aktif sezon indeksi
+  const activeSeasonByFieldId = useMemo(() => {
+    const map = new Map<string, CropSeason>();
+    for (const s of seasons) {
+      if (s.status === 'active' && !map.has(s.fieldId)) {
+        map.set(s.fieldId, s);
+      }
+    }
+    return map;
+  }, [seasons]);
+
+  // O(A) tarla bazlı aktif PHI uyarı indeksi
+  const phiWarningByFieldId = useMemo(() => {
+    const actsByField = new Map<string, FieldActivity[]>();
+    for (const act of activities) {
+      const list = actsByField.get(act.fieldId) ?? [];
+      list.push(act);
+      actsByField.set(act.fieldId, list);
+    }
+    const map = new Map<string, ReturnType<typeof getActivePhiWarning>>();
+    for (const [fid, list] of actsByField.entries()) {
+      const warn = getActivePhiWarning(list);
+      if (warn) map.set(fid, warn);
+    }
+    return map;
+  }, [activities]);
+
+  // O(F) bölünmüş kardeş parça eşleştirme haritası
+  const mergeCandidateByFieldId = useMemo(
+    () => (onMergeFields ? buildMergeCandidateMap(fields) : new Map<string, Field>()),
+    [fields, onMergeFields],
+  );
 
   const stats = useMemo(() => {
     const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
@@ -220,25 +260,20 @@ export function FieldList({
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {filteredFields.map((field) => {
-            const ownerMeta = OWNERSHIP_LABELS[field.ownershipType];
-            const landUse = getFieldLandUse(field);
-            const nonCropLand = isNonCropLandUse(landUse);
-            const tkgm = field.tkgmInfo;
-            const loc = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean).join(' / ');
-            const activeSeason = seasons.find(
-              (s) => s.fieldId === field.id && s.status === 'active',
-            );
-            const phiWarning = getActivePhiWarning(
-              activities.filter((a) => a.fieldId === field.id),
-            );
-            const leaseSummary = formatLeaseSummary(field);
-            const mergeCandidate = onMergeFields
-              ? findMergeCandidateField(field, fields)
-              : null;
-            const canAddActivity =
-              Boolean(onAddActivity) && field.ownershipType !== 'neighbor';
+        <>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {filteredFields.slice(0, visibleCount).map((field) => {
+              const ownerMeta = OWNERSHIP_LABELS[field.ownershipType];
+              const landUse = getFieldLandUse(field);
+              const nonCropLand = isNonCropLandUse(landUse);
+              const tkgm = field.tkgmInfo;
+              const loc = [tkgm?.il, tkgm?.ilce, tkgm?.mahalle].filter(Boolean).join(' / ');
+              const activeSeason = activeSeasonByFieldId.get(field.id);
+              const phiWarning = phiWarningByFieldId.get(field.id) ?? null;
+              const leaseSummary = formatLeaseSummary(field);
+              const mergeCandidate = mergeCandidateByFieldId.get(field.id) ?? null;
+              const canAddActivity =
+                Boolean(onAddActivity) && field.ownershipType !== 'neighbor';
 
             return (
               <article
@@ -431,7 +466,28 @@ export function FieldList({
               </article>
             );
           })}
-        </div>
+          </div>
+
+          {filteredFields.length > visibleCount && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                data-testid="fields-load-more-btn"
+                onClick={() => setVisibleCount((c) => c + FIELDS_PAGE_SIZE)}
+                className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
+              >
+                Daha Fazla Tarla Göster ({filteredFields.length - visibleCount} kaldı)
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleCount(filteredFields.length)}
+                className="rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-100"
+              >
+                Tümünü Göster ({filteredFields.length})
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       <ConfirmDeleteModal

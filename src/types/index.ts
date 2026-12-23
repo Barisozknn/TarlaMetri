@@ -107,7 +107,13 @@ export type PhotoTag =
 
 export interface FieldPhoto {
   id: string;
+  /**
+   * Fotoğraf görsel verisi (Base64 dataUrl). Yerel Dexie `activity_photos` tablosuna
+   * ayrıştırılmış kayıtlarda bellek tasarrufu için boş bırakılır ve yalnızca gerektiğinde yüklenir.
+   */
   dataUrl: string;
+  /** İsteğe bağlı harici bulut nesne deposu (ör. Cloudflare R2 / Firebase Storage) HTTPS URL'si */
+  storageUrl?: string;
   tag?: PhotoTag;
   caption?: string;
   takenAt: string;

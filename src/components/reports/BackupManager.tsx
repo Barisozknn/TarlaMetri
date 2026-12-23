@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Download,
   Upload,
@@ -13,6 +13,7 @@ import {
   DatabaseZap,
   Sun,
   Moon,
+  HardDrive,
 } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import type { SyncState } from '../../services/syncService';
@@ -22,6 +23,12 @@ import {
   restoreDatabaseBackup,
   type RestoreSummary,
 } from '../../utils/backupService';
+import {
+  formatBytesTR,
+  formatStorageErrorTR,
+  getStorageHealthEstimate,
+  type StorageHealthInfo,
+} from '../../utils/storageHealth';
 
 interface BackupManagerProps {
   counts: {
@@ -66,7 +73,20 @@ export function BackupManager({
   const [confirmDeleteCloudData, setConfirmDeleteCloudData] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [storageInfo, setStorageInfo] = useState<StorageHealthInfo | null>(null);
   const { isDark, setTheme } = useTheme();
+
+  useEffect(() => {
+    let active = true;
+    void getStorageHealthEstimate().then((info) => {
+      if (active && info.supported) {
+        setStorageInfo(info);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [counts.fields, counts.activities, counts.soilAnalyses, counts.financialRecords]);
 
   const handleDownloadBackup = async () => {
     setErrorMessage(null);
@@ -95,7 +115,7 @@ export function BackupManager({
       );
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Yedek geri yüklenemedi.',
+        formatStorageErrorTR(err, 'Yedek geri yüklenemedi.'),
       );
     }
   };
@@ -266,6 +286,57 @@ export function BackupManager({
             </p>
           </div>
         </div>
+
+        {storageInfo?.supported && (
+          <div
+            data-testid="device-storage-health"
+            className={[
+              'mt-4 rounded-xl border p-3',
+              storageInfo.isLowSpace
+                ? 'border-amber-300 bg-amber-50/70'
+                : 'border-stone-200 bg-stone-50/70',
+            ].join(' ')}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-stone-700">
+                <HardDrive className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                Cihaz Depolama Kullanımı:{' '}
+                <strong className="text-stone-900">
+                  {formatBytesTR(storageInfo.usageBytes)} / {formatBytesTR(storageInfo.quotaBytes)}
+                </strong>
+                <span className="text-stone-500">
+                  (%{storageInfo.usagePercent.toLocaleString('tr-TR')})
+                </span>
+              </span>
+              {storageInfo.persisted !== null && (
+                <span
+                  className={[
+                    'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                    storageInfo.persisted
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : 'bg-stone-200 text-stone-700',
+                  ].join(' ')}
+                >
+                  {storageInfo.persisted ? 'Kalıcı Depolama Aktif' : 'Standart Depolama'}
+                </span>
+              )}
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-stone-200">
+              <div
+                className={[
+                  'h-full rounded-full transition-all',
+                  storageInfo.isLowSpace ? 'bg-amber-500' : 'bg-emerald-600',
+                ].join(' ')}
+                style={{ width: `${Math.max(2, Math.min(100, storageInfo.usagePercent))}%` }}
+              />
+            </div>
+            {storageInfo.isLowSpace && (
+              <p className="mt-1.5 text-[11px] font-medium text-amber-900">
+                Cihaz depolama alanı dolmaya yakın. Veri kaybını önlemek için yedek almanız veya bulut eşitlemesini açmanız önerilir.
+              </p>
+            )}
+          </div>
+        )}
       </section>
 
       {/* Bildirimler */}

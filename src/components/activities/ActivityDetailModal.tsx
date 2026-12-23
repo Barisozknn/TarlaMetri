@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Calendar,
@@ -16,6 +16,11 @@ import {
 } from 'lucide-react';
 import { isFallowCrop } from '../../constants/crops';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
+import {
+  resolvePhotoSrc,
+  useActivityPhotoUrls,
+  type PhotoRefItem,
+} from '../../hooks/useActivityPhotoUrls';
 import type { FieldActivity, FieldPhoto } from '../../types';
 import type { UnifiedTimelineEntry } from '../../utils/historyFilter';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
@@ -46,6 +51,14 @@ export function ActivityDetailModal({
 }: ActivityDetailModalProps) {
   const [zoomedPhoto, setZoomedPhoto] = useState<FieldPhoto | null>(null);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  const detailPhotoRefs = useMemo<PhotoRefItem[]>(() => {
+    const rawAct = entry?.rawActivity;
+    if (!rawAct?.photos || rawAct.photos.length === 0) return [];
+    return rawAct.photos.map((photo) => ({ activityId: rawAct.id, photo }));
+  }, [entry?.rawActivity]);
+
+  const loadedPhotoUrls = useActivityPhotoUrls(detailPhotoRefs);
 
   useEffect(() => {
     setZoomedPhoto(null);
@@ -546,32 +559,43 @@ export function ActivityDetailModal({
                 Tarla Fotoğrafları ({activity.photos.length})
               </p>
               <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                {activity.photos.map((photo) => (
-                  <button
-                    key={photo.id}
-                    type="button"
-                    onClick={() => setZoomedPhoto(photo)}
-                    className="group overflow-hidden rounded-xl border border-stone-200 bg-white text-left shadow-xs transition hover:border-teal-400"
-                  >
-                    <div className="relative h-28 w-full bg-stone-100">
-                      <img
-                        src={photo.dataUrl}
-                        alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
-                        className="h-full w-full object-cover transition group-hover:scale-105"
-                      />
-                      {photo.tag && (
-                        <span className="absolute left-1.5 top-1.5 rounded-md bg-stone-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                          {photo.tag}
-                        </span>
+                {activity.photos.map((photo) => {
+                  const imgSrc = resolvePhotoSrc(
+                    activity.id,
+                    photo,
+                    loadedPhotoUrls,
+                  );
+                  return (
+                    <button
+                      key={photo.id}
+                      type="button"
+                      onClick={() => setZoomedPhoto(photo)}
+                      className="group overflow-hidden rounded-xl border border-stone-200 bg-white text-left shadow-xs transition hover:border-teal-400"
+                    >
+                      <div className="relative h-28 w-full bg-stone-100">
+                        {imgSrc && (
+                          <img
+                            src={imgSrc}
+                            alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition group-hover:scale-105"
+                          />
+                        )}
+                        {photo.tag && (
+                          <span className="absolute left-1.5 top-1.5 rounded-md bg-stone-950/75 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {photo.tag}
+                          </span>
+                        )}
+                      </div>
+                      {photo.caption && (
+                        <p className="truncate px-2 py-1.5 text-[11px] text-stone-600">
+                          {photo.caption}
+                        </p>
                       )}
-                    </div>
-                    {photo.caption && (
-                      <p className="truncate px-2 py-1.5 text-[11px] text-stone-600">
-                        {photo.caption}
-                      </p>
-                    )}
-                  </button>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -634,7 +658,11 @@ export function ActivityDetailModal({
             <X className="h-5 w-5" />
           </button>
           <img
-            src={zoomedPhoto.dataUrl}
+            src={
+              activity
+                ? resolvePhotoSrc(activity.id, zoomedPhoto, loadedPhotoUrls)
+                : zoomedPhoto.dataUrl
+            }
             alt={zoomedPhoto.caption || zoomedPhoto.tag || 'Tarla fotoğrafı'}
             onClick={(e) => e.stopPropagation()}
             className="max-h-[82dvh] max-w-full rounded-2xl object-contain shadow-2xl"

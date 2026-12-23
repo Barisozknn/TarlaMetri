@@ -1,4 +1,9 @@
-import { db, type TarlaMetriDatabase } from '../db/database';
+import {
+  db,
+  hydrateActivityPhotos,
+  putActivitiesWithSeparatedPhotos,
+  type TarlaMetriDatabase,
+} from '../db/database';
 import type {
   CropSeason,
   Field,
@@ -52,6 +57,11 @@ export async function exportDatabaseBackup(
     targetDb.financial_records.toArray(),
   ]);
 
+  const hydratedActivities = await hydrateActivityPhotos(
+    field_activities,
+    targetDb,
+  );
+
   return {
     format: BACKUP_FORMAT_SIGNATURE,
     version: BACKUP_SCHEMA_VERSION,
@@ -59,7 +69,7 @@ export async function exportDatabaseBackup(
     data: {
       fields,
       crop_seasons,
-      field_activities,
+      field_activities: hydratedActivities,
       soil_analyses,
       financial_records,
     },
@@ -193,15 +203,21 @@ export async function restoreDatabaseBackup(
       targetDb.fields,
       targetDb.crop_seasons,
       targetDb.field_activities,
+      targetDb.activity_photos,
       targetDb.soil_analyses,
       targetDb.financial_records,
       targetDb.sync_deletions,
+      targetDb.sync_meta,
     ],
     async () => {
+      // Yedek geri yüklendiğinde bir sonraki senkronizasyonun tam uzlaştırma yapması için delta imlecini sıfırla
+      await targetDb.sync_meta.clear();
+
       if (mode === 'replace') {
         await targetDb.fields.clear();
         await targetDb.crop_seasons.clear();
         await targetDb.field_activities.clear();
+        await targetDb.activity_photos.clear();
         await targetDb.soil_analyses.clear();
         await targetDb.financial_records.clear();
         await targetDb.sync_deletions.clear();
@@ -220,9 +236,6 @@ export async function restoreDatabaseBackup(
 
       if (fields.length > 0) await targetDb.fields.bulkPut(fields);
       if (crop_seasons.length > 0) await targetDb.crop_seasons.bulkPut(crop_seasons);
-      if (field_activities.length > 0) {
-        await targetDb.field_activities.bulkPut(field_activities);
-      }
       if (soil_analyses.length > 0) {
         await targetDb.soil_analyses.bulkPut(soil_analyses);
       }
@@ -231,6 +244,11 @@ export async function restoreDatabaseBackup(
       }
     },
   );
+
+  // İşlemleri ve gömülü fotoğraflarını `field_activities` + `activity_photos` olarak ayrıştırarak yaz
+  if (field_activities.length > 0) {
+    await putActivitiesWithSeparatedPhotos(field_activities, targetDb);
+  }
 
   return {
     fieldsCount: fields.length,
@@ -251,19 +269,23 @@ export async function clearAllLocalData(
       targetDb.fields,
       targetDb.crop_seasons,
       targetDb.field_activities,
+      targetDb.activity_photos,
       targetDb.soil_analyses,
       targetDb.weather_cache,
       targetDb.financial_records,
       targetDb.sync_deletions,
+      targetDb.sync_meta,
     ],
     async () => {
       await targetDb.fields.clear();
       await targetDb.crop_seasons.clear();
       await targetDb.field_activities.clear();
+      await targetDb.activity_photos.clear();
       await targetDb.soil_analyses.clear();
       await targetDb.weather_cache.clear();
       await targetDb.financial_records.clear();
       await targetDb.sync_deletions.clear();
+      await targetDb.sync_meta.clear();
     },
   );
 }

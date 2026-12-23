@@ -1,5 +1,4 @@
 import { kml as kmlToGeoJson } from '@tmcw/togeojson';
-import { parseZip } from 'shpjs';
 import type { TkgmInfo } from '../types';
 import type { Geometry, Position } from '../types/geojson';
 import { calculateAreaDekar, calculateCenter } from './geoCalculations';
@@ -322,6 +321,7 @@ export async function parseParcelZipBuffer(
 
   let parsedRaw: unknown;
   try {
+    const { parseZip } = await import('shpjs');
     parsedRaw = await parseZip(buffer);
   } catch {
     throw new Error(

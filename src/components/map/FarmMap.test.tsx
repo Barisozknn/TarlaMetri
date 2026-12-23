@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import type { Field } from '../../types';
-import { FarmMap } from './FarmMap';
+import { FarmMap, selectVisibleFieldsForLabels } from './FarmMap';
 
 const mockSetLayoutProperty = vi.fn();
 const mockSetData = vi.fn();
@@ -541,5 +541,29 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     const sheet = screen.getByTestId('field-detail-sheet');
     expect(sheet).toHaveTextContent('Çayır Alanı');
     expect(screen.queryByRole('button', { name: /Yeni Ekim/i })).not.toBeInTheDocument();
+  });
+
+  it('Faz B: 60+ tarlada görünür harita penceresi kırpması uygular ve seçili tarlayı korur', () => {
+    const manyFields: Field[] = Array.from({ length: 100 }, (_, i) => ({
+      ...testField,
+      id: `f-${i}`,
+      customName: `Tarla ${i}`,
+      calculatedAreaDekar: i + 1,
+      center: i < 80 ? [32.5 + i * 0.0005, 37.87] : [40.0, 41.0], // ilk 80 görünür alanda, son 20 dışarıda
+    }));
+
+    const visible = selectVisibleFieldsForLabels(
+      manyFields,
+      'f-0', // en küçük alanlı (1 da) ama seçili olduğu için mutlaka korunmalı
+      { west: 32.4, south: 37.8, east: 32.6, north: 37.95 },
+      60,
+    );
+
+    expect(visible).toHaveLength(60);
+    expect(visible.some((f) => f.id === 'f-0')).toBe(true);
+    // Pencere dışındaki (40.0, 41.0) tarlalar etiket listesine girmemeli
+    expect(visible.some((f) => f.id === 'f-99')).toBe(false);
+    // Görünür alandaki en büyük tarla dahil olmalı
+    expect(visible.some((f) => f.id === 'f-79')).toBe(true);
   });
 });

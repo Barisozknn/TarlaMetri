@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   TrendingDown,
   TrendingUp,
@@ -52,6 +52,8 @@ interface FinanceDashboardProps {
   onUpdateRecordSeason?: (recordId: string, seasonId?: string) => void;
 }
 
+const FINANCE_LEDGER_PAGE_SIZE = 50;
+
 export function FinanceDashboard({
   fields,
   seasons,
@@ -68,8 +70,21 @@ export function FinanceDashboard({
   const [typeFilter, setTypeFilter] = useState<'all' | FinancialRecordType>('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [seasonLabelFilter, setSeasonLabelFilter] = useState('all');
+  const [visibleCount, setVisibleCount] = useState(FINANCE_LEDGER_PAGE_SIZE);
   const [pendingDeleteRecord, setPendingDeleteRecord] =
     useState<FinancialRecord | null>(null);
+
+  useEffect(() => {
+    setVisibleCount(FINANCE_LEDGER_PAGE_SIZE);
+  }, [
+    startDate,
+    endDate,
+    fieldFilter,
+    typeFilter,
+    categoryFilter,
+    seasonLabelFilter,
+    searchQuery,
+  ]);
 
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
@@ -631,7 +646,7 @@ export function FinanceDashboard({
               filteredRecords.length > 8 ? 'max-h-[560px] overflow-y-auto' : '',
             ].join(' ')}
           >
-            {filteredRecords.map((rec) => {
+            {filteredRecords.slice(0, visibleCount).map((rec) => {
               const isIncome = rec.recordType === 'income';
               const fieldLabel = rec.fieldId
                 ? fieldMap.get(rec.fieldId) ?? 'Silinmiş Tarla'
@@ -730,6 +745,26 @@ export function FinanceDashboard({
                 </div>
               );
             })}
+
+            {filteredRecords.length > visibleCount && (
+              <div className="flex flex-wrap items-center justify-center gap-2 bg-stone-50/70 px-4 py-3">
+                <button
+                  type="button"
+                  data-testid="finance-load-more-btn"
+                  onClick={() => setVisibleCount((c) => c + FINANCE_LEDGER_PAGE_SIZE)}
+                  className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-1.5 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
+                >
+                  Daha Fazla Hareket Göster ({filteredRecords.length - visibleCount} kaldı)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(filteredRecords.length)}
+                  className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-600 transition hover:bg-stone-100"
+                >
+                  Tümünü Göster ({filteredRecords.length})
+                </button>
+              </div>
+            )}
           </div>
         )}
       </section>

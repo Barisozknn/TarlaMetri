@@ -9,6 +9,8 @@ import {
 } from '../db/database';
 import type { Field } from '../types';
 import {
+  FULL_SYNC_RECONCILE_INTERVAL_MS,
+  chunkDocumentsForBatch,
   deleteCloudAccount,
   deleteCloudAccountData,
   fieldToFirestoreDoc,
@@ -385,7 +387,7 @@ describe('syncService — Firebase Firestore Çevrimdışı Senkronizasyon & Hes
       deleteAllUserData: vi.fn().mockResolvedValue(undefined),
     };
 
-    await syncWithFirebase('uid-photo', mockAdapter, testDb);
+    await syncWithFirebase('uid-photo', mockAdapter, testDb, { photoUploader: null });
 
     expect(uploadedActivities).toHaveLength(1);
     const photos = uploadedActivities[0].photos as Record<string, unknown>[];
@@ -393,5 +395,286 @@ describe('syncService — Firebase Firestore Çevrimdışı Senkronizasyon & Hes
     expect('tag' in photos[0]).toBe(false);
     expect('caption' in photos[0]).toBe(false);
     expect(photos[0].dataUrl).toBe('data:image/jpeg;base64,AAA');
+  });
+
+  it('Faz A: ilk senkronizasyondan sonra artırımlı (Delta) moda geçer, değişmeyen kayıtları tekrar yüklemez ve sadece güncellenenleri çeker', async () => {
+    const t0 = new Date('2026-06-01T10:00:00.000Z');
+    const t1 = new Date('2026-06-01T10:10:00.000Z');
+    const t2 = new Date('2026-06-01T10:20:00.000Z');
+    const tAfter8Days = new Date(t2.getTime() + FULL_SYNC_RECONCILE_INTERVAL_MS + 60_000);
+
+    const field1 = makeField('f-delta-1', 'Eski Tarla', '2026-06-01T09:00:00.000Z');
+    await addFields([field1], testDb);
+
+    const cloudStore = new Map<string, Map<string, Record<string, unknown>>>();
+    const getCol = (colName: string) => {
+      let col = cloudStore.get(colName);
+      if (!col) {
+        col = new Map();
+        cloudStore.set(colName, col);
+      }
+      return col;
+    };
+
+    const fetchCalls: { col: string; updatedSince?: string }[] = [];
+    const upsertCalls: { col: string; ids: string[] }[] = [];
+
+    const deltaAdapter: CloudSyncAdapter = {
+      async fetchCollection(_uid, colName, options) {
+        fetchCalls.push({ col: colName, updatedSince: options?.updatedSince });
+        const entries = Array.from(getCol(colName).entries()).map(([id, data]) => ({
+          id,
+          data: { ...data },
+        }));
+        if (!options?.updatedSince) return entries;
+        return entries.filter((e) => {
+          const ts = typeof e.data.updatedAt === 'string' ? e.data.updatedAt : '';
+          return ts >= options.updatedSince!;
+        });
+      },
+      async upsertDocuments(_uid, colName, docs) {
+        upsertCalls.push({ col: colName, ids: docs.map((d) => d.id) });
+        const col = getCol(colName);
+        for (const d of docs) {
+          col.set(d.id, { ...d.data });
+        }
+      },
+      async deleteAllUserData() {
+        cloudStore.clear();
+      },
+    };
+
+    // 1) İlk senkronizasyon: FULL mod, updatedSince gönderilmez
+    const r1 = await syncWithFirebase('uid-delta', deltaAdapter, testDb, { now: t0 });
+    expect(r1.mode).toBe('full');
+    expect(r1.uploadedCount).toBe(1);
+    expect(fetchCalls.every((c) => c.updatedSince === undefined)).toBe(true);
+
+    // 2) İkinci senkronizasyon (değişiklik yok): DELTA mod, updatedSince gönderilir, 0 yükleme
+    fetchCalls.length = 0;
+    upsertCalls.length = 0;
+    const r2 = await syncWithFirebase('uid-delta', deltaAdapter, testDb, { now: t1 });
+    expect(r2.mode).toBe('delta');
+    expect(r2.uploadedCount).toBe(0);
+    expect(r2.downloadedCount).toBe(0);
+    expect(fetchCalls.every((c) => typeof c.updatedSince === 'string')).toBe(true);
+    expect(upsertCalls).toHaveLength(0);
+
+    // 3) Yerelde 1 yeni tarla + bulutta 1 yeni tarla: yalnızca değişenler işlenir, eski tarla tekrar yüklenmez
+    const field2Local = makeField('f-delta-2', 'Yeni Yerel Tarla', '2026-06-01T10:15:00.000Z');
+    await addFields([field2Local], testDb);
+
+    const field3Remote = makeField('f-delta-3', 'Diğer Cihaz Tarlası', '2026-06-01T10:16:00.000Z');
+    getCol('fields').set(field3Remote.id, fieldToFirestoreDoc(field3Remote));
+
+    upsertCalls.length = 0;
+    const r3 = await syncWithFirebase('uid-delta', deltaAdapter, testDb, { now: t2 });
+    expect(r3.mode).toBe('delta');
+    expect(r3.uploadedCount).toBe(1);
+    expect(r3.downloadedCount).toBe(1);
+    expect(upsertCalls).toEqual([{ col: 'fields', ids: ['f-delta-2'] }]);
+    expect((await testDb.fields.get('f-delta-3'))?.customName).toBe('Diğer Cihaz Tarlası');
+
+    // 4) 7 günden uzun süre geçince güvenlik ağı olarak otomatik FULL uzlaştırma yapar
+    fetchCalls.length = 0;
+    const r4 = await syncWithFirebase('uid-delta', deltaAdapter, testDb, { now: tAfter8Days });
+    expect(r4.mode).toBe('full');
+    expect(fetchCalls.every((c) => c.updatedSince === undefined)).toBe(true);
+  });
+
+  it('Faz A: chunkDocumentsForBatch belgeleri bayt sınırına göre güvenli paketlere böler ve >1 MB tek belgeyi reddeder', () => {
+    const bigPayload = 'A'.repeat(400_000); // ~400 KB
+    const docs = Array.from({ length: 5 }, (_, i) => ({
+      id: `doc-${i}`,
+      data: { id: `doc-${i}`, payload: bigPayload },
+    }));
+
+    // Adet limiti 450 olsa bile 1 MB bayt sınırında en fazla 2 belge/batch olmalı -> 3 paket (2 + 2 + 1)
+    const batches = chunkDocumentsForBatch(docs, 450, 1_000_000, 950_000);
+    expect(batches).toHaveLength(3);
+    expect(batches.map((b) => b.length)).toEqual([2, 2, 1]);
+
+    // 1 MiB tavanını aşan tek belge Türkçe hata fırlatmalı
+    const oversizedDoc = [{ id: 'doc-huge', data: { id: 'doc-huge', payload: 'X'.repeat(1_000_000) } }];
+    expect(() => chunkDocumentsForBatch(oversizedDoc)).toThrow(/belge boyut sınırını aşıyor/i);
+  });
+
+  it('Faz C: fotoğrafları yerelde activity_photos tablosunda ayrıştırır, bulut eşitlemesinde şeffaf biçimde doldurur ve diğer cihaza yine ayrıştırılmış kaydeder', async () => {
+    const mobileDb = testDb;
+    const desktopDb = new TarlaMetriDatabase(
+      `TarlaMetriPhotoSepDesktop_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    );
+    await desktopDb.open();
+
+    const cloudStore = new Map<string, Map<string, Record<string, unknown>>>();
+    const getCol = (colName: string) => {
+      let col = cloudStore.get(colName);
+      if (!col) {
+        col = new Map();
+        cloudStore.set(colName, col);
+      }
+      return col;
+    };
+    const sharedAdapter: CloudSyncAdapter = {
+      async fetchCollection(_uid, colName) {
+        return Array.from(getCol(colName).entries()).map(([id, data]) => ({
+          id,
+          data: { ...data },
+        }));
+      },
+      async upsertDocuments(_uid, colName, docs) {
+        const col = getCol(colName);
+        for (const d of docs) col.set(d.id, { ...d.data });
+      },
+      async deleteAllUserData() {
+        cloudStore.clear();
+      },
+    };
+
+    try {
+      const field = makeField('f-sep-photo', 'Fotoğraf Ayrım Tarlası', '2026-06-01T10:00:00Z');
+      await addFields([field], mobileDb);
+      const [created] = await recordFieldActivities(
+        {
+          fieldIds: [field.id],
+          activityType: 'observation',
+          date: '2026-06-02',
+          notes: 'Çıkış kontrolü',
+          photos: [
+            {
+              id: 'ph-sep-1',
+              dataUrl: 'data:image/jpeg;base64,FAZ_C_BLOB_DATA',
+              tag: 'Çıkış Durumu',
+              takenAt: '2026-06-02T09:00:00Z',
+            },
+          ],
+        },
+        mobileDb,
+      );
+
+      // Mobilde ana tablo RAM'de hafif (dataUrl boş), blob ayrı tabloda olmalı
+      const storedAct = await mobileDb.field_activities.get(created.id);
+      expect(storedAct?.photos?.[0].dataUrl).toBe('');
+      expect(await mobileDb.activity_photos.count()).toBe(1);
+
+      // Buluta senkronize et -> Firestore belgesine gerçek dataUrl gitmeli (uploader yoksa)
+      await syncWithFirebase('uid-sep', sharedAdapter, mobileDb, { photoUploader: null });
+      const cloudAct = getCol('field_activities').get(created.id);
+      const cloudPhotos = cloudAct?.photos as { dataUrl: string }[];
+      expect(cloudPhotos[0].dataUrl).toBe('data:image/jpeg;base64,FAZ_C_BLOB_DATA');
+
+      // Masaüstüne indir -> masaüstünde de ana tablo hafif, blob activity_photos içinde olmalı
+      await syncWithFirebase('uid-sep', sharedAdapter, desktopDb, { photoUploader: null });
+      const desktopAct = await desktopDb.field_activities.get(created.id);
+      expect(desktopAct?.photos?.[0].dataUrl).toBe('');
+      const desktopBlob = await desktopDb.activity_photos.get(`${created.id}:ph-sep-1`);
+      expect(desktopBlob?.dataUrl).toBe('data:image/jpeg;base64,FAZ_C_BLOB_DATA');
+    } finally {
+      await desktopDb.delete();
+    }
+  });
+
+  it('Faz C: harici photoUploader tanımlıysa fotoğrafı nesne deposuna yükleyip Firestore belgesine yalnızca storageUrl yazar', async () => {
+    const field = makeField('f-r2', 'R2 Tarlası', '2026-06-01T10:00:00Z');
+    await addFields([field], testDb);
+    const [created] = await recordFieldActivities(
+      {
+        fieldIds: [field.id],
+        activityType: 'observation',
+        date: '2026-06-02',
+        photos: [
+          {
+            id: 'ph-r2-1',
+            dataUrl: 'data:image/jpeg;base64,BIG_R2_IMAGE',
+            tag: 'Genel Gözlem',
+            takenAt: '2026-06-02T09:00:00Z',
+          },
+        ],
+      },
+      testDb,
+    );
+
+    const uploadedActs: Record<string, unknown>[] = [];
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn().mockResolvedValue([]),
+      upsertDocuments: vi.fn(
+        async (
+          _uid: string,
+          colName: string,
+          docs: { id: string; data: Record<string, unknown> }[],
+        ) => {
+          if (colName === 'field_activities') {
+            docs.forEach((d) => uploadedActs.push(d.data));
+          }
+        },
+      ),
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const uploadPhotoSpy = vi
+      .fn()
+      .mockResolvedValue('https://cdn.example.com/tarlametri/ph-r2-1.jpg');
+
+    await syncWithFirebase('uid-r2', mockAdapter, testDb, {
+      photoUploader: { uploadPhoto: uploadPhotoSpy },
+    });
+
+    expect(uploadPhotoSpy).toHaveBeenCalledTimes(1);
+    const syncedPhotos = uploadedActs[0].photos as { dataUrl: string; storageUrl?: string }[];
+    expect(syncedPhotos[0].storageUrl).toBe('https://cdn.example.com/tarlametri/ph-r2-1.jpg');
+    expect(syncedPhotos[0].dataUrl).toBe('');
+
+    // Yerel üstveri kaydı da storageUrl bilgisini saklamalı
+    const localUpdated = await testDb.field_activities.get(created.id);
+    expect(localUpdated?.photos?.[0].storageUrl).toBe(
+      'https://cdn.example.com/tarlametri/ph-r2-1.jpg',
+    );
+  });
+
+  it('Faz C: tam eşitleme sırasında 90 günden eski bulut tombstone kayıtlarını temizler, yenilerini korur', async () => {
+    const now = new Date('2026-06-15T12:00:00.000Z');
+    const oldDeletedAt = '2026-02-01T10:00:00.000Z'; // > 90 gün önce
+    const recentDeletedAt = '2026-06-10T10:00:00.000Z'; // 5 gün önce
+
+    const deleteDocsSpy = vi.fn().mockResolvedValue(undefined);
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn(async (_uid, colName) => {
+        if (colName === 'fields') {
+          return [
+            {
+              id: 'tomb-old',
+              data: {
+                id: 'tomb-old',
+                _deleted: true,
+                deletedAt: oldDeletedAt,
+                updatedAt: oldDeletedAt,
+              },
+            },
+            {
+              id: 'tomb-recent',
+              data: {
+                id: 'tomb-recent',
+                _deleted: true,
+                deletedAt: recentDeletedAt,
+                updatedAt: recentDeletedAt,
+              },
+            },
+          ];
+        }
+        return [];
+      }),
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteDocuments: deleteDocsSpy,
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const res = await syncWithFirebase('uid-prune', mockAdapter, testDb, {
+      forceFullSync: true,
+      now,
+    });
+
+    expect(res.prunedTombstonesCount).toBe(1);
+    expect(deleteDocsSpy).toHaveBeenCalledTimes(1);
+    expect(deleteDocsSpy).toHaveBeenCalledWith('uid-prune', 'fields', ['tomb-old']);
   });
 });

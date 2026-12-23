@@ -261,4 +261,45 @@ describe('ActivityTimeline — İşlem Notları, Detay Penceresi ve Düzenleme',
     fireEvent.click(screen.getByRole('button', { name: 'Evet, Sil' }));
     expect(onDeleteActivity).toHaveBeenCalledWith('act-1');
   });
+
+  it('Faz B: 40 üzeri işlem kaydında ilk sayfayı 40 kartla sınırlar, fotoğraflara lazy/async ekler ve Daha Fazla Kayıt Göster ile genişletir', () => {
+    const manyActivities = Array.from({ length: 55 }, (_, i) => ({
+      ...sampleActivities[0],
+      id: `bulk-act-${i}`,
+      date: i === 0 ? '2025-08-01' : `2025-07-${String((i % 28) + 1).padStart(2, '0')}`,
+      photos:
+        i === 0
+          ? [
+              {
+                id: 'p-lazy',
+                dataUrl: 'data:image/jpeg;base64,AAA',
+                takenAt: '2025-08-01T10:00:00Z',
+              },
+            ]
+          : undefined,
+    }));
+
+    render(
+      <ActivityTimeline
+        fields={sampleFields}
+        seasons={sampleSeasons}
+        activities={manyActivities}
+        searchQuery=""
+        onOpenNewActivity={vi.fn()}
+        onDeleteActivity={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('activity-timeline-card')).toHaveLength(40);
+    const loadMoreBtn = screen.getByTestId('timeline-load-more-btn');
+    expect(loadMoreBtn).toHaveTextContent('15 kaldı');
+
+    const img = screen.getByAltText('Tarla fotoğrafı');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('decoding', 'async');
+
+    fireEvent.click(loadMoreBtn);
+    expect(screen.getAllByTestId('activity-timeline-card')).toHaveLength(55);
+    expect(screen.queryByTestId('timeline-load-more-btn')).not.toBeInTheDocument();
+  });
 });

@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tarlametri-photos",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true,
+      "persist": true
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.2,
+      "persist": true
+    }
+  },
+  "vars": {
+    "FIREBASE_PROJECT_ID": "tarlametri",
+    "ALLOWED_ORIGINS": "https://tarla-metri.vercel.app,http://localhost:5173,http://127.0.0.1:5173"
+  },
+  "r2_buckets": [
+    {
+      "binding": "PHOTOS_BUCKET",
+      "bucket_name": "tarlametri-photos"
+    }
+  ]
+}

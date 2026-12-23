@@ -9,6 +9,11 @@ import {
   Plus,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META, PHOTO_TAG_OPTIONS } from '../../constants/fertilizers';
+import {
+  resolvePhotoSrc,
+  useActivityPhotoUrls,
+  type PhotoRefItem,
+} from '../../hooks/useActivityPhotoUrls';
 import type { CropSeason, Field, FieldActivity, FieldPhoto, PhotoTag } from '../../types';
 
 interface PhotoCompareModalProps {
@@ -34,6 +39,8 @@ interface IndexedFieldPhoto {
   activityLabel: string;
 }
 
+const PHOTO_GALLERY_PAGE_SIZE = 24;
+
 export function PhotoCompareModal({
   open,
   fields,
@@ -47,6 +54,7 @@ export function PhotoCompareModal({
   const [seasonFilter, setSeasonFilter] = useState<string>('all');
   const [tagFilter, setTagFilter] = useState<'all' | PhotoTag>('all');
   const [viewMode, setViewMode] = useState<'gallery' | 'compare'>('gallery');
+  const [visibleCount, setVisibleCount] = useState(PHOTO_GALLERY_PAGE_SIZE);
   const [leftKey, setLeftKey] = useState<string>('');
   const [rightKey, setRightKey] = useState<string>('');
   const [lightboxPhoto, setLightboxPhoto] = useState<IndexedFieldPhoto | null>(null);
@@ -57,8 +65,13 @@ export function PhotoCompareModal({
     setSeasonFilter('all');
     setTagFilter('all');
     setViewMode('gallery');
+    setVisibleCount(PHOTO_GALLERY_PAGE_SIZE);
     setLightboxPhoto(null);
   }, [open, initialFieldId]);
+
+  useEffect(() => {
+    setVisibleCount(PHOTO_GALLERY_PAGE_SIZE);
+  }, [fieldFilter, seasonFilter, tagFilter]);
 
   useEffect(() => {
     if (!open) return;
@@ -137,12 +150,36 @@ export function PhotoCompareModal({
     }
   }, [filteredPhotos, leftKey, rightKey]);
 
-  if (!open) return null;
+  const visibleGalleryPhotos = useMemo(
+    () => filteredPhotos.slice(0, visibleCount),
+    [filteredPhotos, visibleCount],
+  );
 
   const leftPhoto = filteredPhotos.find((p) => p.key === leftKey) ?? filteredPhotos[0];
   const rightPhoto =
     filteredPhotos.find((p) => p.key === rightKey) ??
     filteredPhotos[Math.min(1, filteredPhotos.length - 1)];
+
+  const activePhotoRefs = useMemo<PhotoRefItem[]>(() => {
+    if (!open) return [];
+    const refs: PhotoRefItem[] = [];
+    if (viewMode === 'gallery') {
+      for (const item of visibleGalleryPhotos) {
+        refs.push({ activityId: item.activity.id, photo: item.photo });
+      }
+    } else {
+      if (leftPhoto) refs.push({ activityId: leftPhoto.activity.id, photo: leftPhoto.photo });
+      if (rightPhoto) refs.push({ activityId: rightPhoto.activity.id, photo: rightPhoto.photo });
+    }
+    if (lightboxPhoto) {
+      refs.push({ activityId: lightboxPhoto.activity.id, photo: lightboxPhoto.photo });
+    }
+    return refs;
+  }, [open, viewMode, visibleGalleryPhotos, leftPhoto, rightPhoto, lightboxPhoto]);
+
+  const loadedPhotoUrls = useActivityPhotoUrls(activePhotoRefs);
+
+  if (!open) return null;
 
   const actionableFields = fields.filter((f) => f.ownershipType !== 'neighbor');
 
@@ -323,50 +360,76 @@ export function PhotoCompareModal({
               </p>
             </div>
           ) : viewMode === 'gallery' ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredPhotos.map((item) => (
-                <article
-                  key={item.key}
-                  data-testid="photo-gallery-card"
-                  onClick={() => setLightboxPhoto(item)}
-                  className="group cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-teal-400 hover:shadow-md"
-                >
-                  <div className="relative h-48 w-full overflow-hidden bg-stone-100">
-                    <img
-                      src={item.photo.dataUrl}
-                      alt={item.photo.caption || item.photo.tag || item.fieldName}
-                      className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
-                    />
-                    <span className="absolute left-2.5 top-2.5 rounded-full bg-stone-950/75 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
-                      {item.photo.tag ?? 'Genel Gözlem'}
-                    </span>
-                    <span className="absolute bottom-2 right-2 rounded-lg bg-stone-950/75 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
-                      {item.seasonLabel}
-                    </span>
-                  </div>
-                  <div className="p-3">
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="flex items-center gap-1 truncate font-bold text-stone-900">
-                        <MapPin className="h-3 w-3 shrink-0 text-teal-700" />
-                        {item.fieldName}
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1 text-[11px] text-stone-500">
-                        <Calendar className="h-3 w-3" />
-                        {new Date(item.date).toLocaleDateString('tr-TR')}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] font-medium text-stone-600">
-                      {item.activityLabel}
-                      {item.cropName ? ` • ${item.cropName}` : ''}
-                    </p>
-                    {(item.photo.caption || item.activity.notes) && (
-                      <p className="mt-1 line-clamp-2 text-[11px] text-stone-500">
-                        {item.photo.caption || item.activity.notes}
-                      </p>
-                    )}
-                  </div>
-                </article>
-              ))}
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleGalleryPhotos.map((item) => {
+                  const imgSrc = resolvePhotoSrc(
+                    item.activity.id,
+                    item.photo,
+                    loadedPhotoUrls,
+                  );
+                  return (
+                    <article
+                      key={item.key}
+                      data-testid="photo-gallery-card"
+                      onClick={() => setLightboxPhoto(item)}
+                      className="group cursor-pointer overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xs transition hover:border-teal-400 hover:shadow-md"
+                    >
+                      <div className="relative h-48 w-full overflow-hidden bg-stone-100">
+                        {imgSrc && (
+                          <img
+                            src={imgSrc}
+                            alt={item.photo.caption || item.photo.tag || item.fieldName}
+                            loading="lazy"
+                            decoding="async"
+                            className="h-full w-full object-cover transition duration-200 group-hover:scale-105"
+                          />
+                        )}
+                        <span className="absolute left-2.5 top-2.5 rounded-full bg-stone-950/75 px-2.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                          {item.photo.tag ?? 'Genel Gözlem'}
+                        </span>
+                        <span className="absolute bottom-2 right-2 rounded-lg bg-stone-950/75 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                          {item.seasonLabel}
+                        </span>
+                      </div>
+                      <div className="p-3">
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="flex items-center gap-1 truncate font-bold text-stone-900">
+                            <MapPin className="h-3 w-3 shrink-0 text-teal-700" />
+                            {item.fieldName}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] text-stone-500">
+                            <Calendar className="h-3 w-3" />
+                            {new Date(item.date).toLocaleDateString('tr-TR')}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[11px] font-medium text-stone-600">
+                          {item.activityLabel}
+                          {item.cropName ? ` • ${item.cropName}` : ''}
+                        </p>
+                        {(item.photo.caption || item.activity.notes) && (
+                          <p className="mt-1 line-clamp-2 text-[11px] text-stone-500">
+                            {item.photo.caption || item.activity.notes}
+                          </p>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+
+              {filteredPhotos.length > visibleCount && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    data-testid="photo-gallery-load-more-btn"
+                    onClick={() => setVisibleCount((c) => c + PHOTO_GALLERY_PAGE_SIZE)}
+                    className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-900 transition hover:bg-teal-100"
+                  >
+                    Daha Fazla Fotoğraf Göster ({filteredPhotos.length - visibleCount} kaldı)
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div data-testid="photo-compare-view" className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -399,8 +462,14 @@ export function PhotoCompareModal({
                   {slot.selected && (
                     <>
                       <img
-                        src={slot.selected.photo.dataUrl}
+                        src={resolvePhotoSrc(
+                          slot.selected.activity.id,
+                          slot.selected.photo,
+                          loadedPhotoUrls,
+                        )}
                         alt={slot.selected.photo.caption || slot.selected.fieldName}
+                        loading="lazy"
+                        decoding="async"
                         onClick={() => setLightboxPhoto(slot.selected!)}
                         className="h-64 w-full cursor-pointer bg-stone-200 object-cover sm:h-72"
                       />
@@ -446,7 +515,11 @@ export function PhotoCompareModal({
             <X className="h-5 w-5" />
           </button>
           <img
-            src={lightboxPhoto.photo.dataUrl}
+            src={resolvePhotoSrc(
+              lightboxPhoto.activity.id,
+              lightboxPhoto.photo,
+              loadedPhotoUrls,
+            )}
             alt={lightboxPhoto.photo.caption || lightboxPhoto.fieldName}
             onClick={(e) => e.stopPropagation()}
             className="max-h-[80dvh] max-w-full rounded-2xl object-contain shadow-2xl"

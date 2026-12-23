@@ -1,6 +1,12 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAuth, type Auth } from 'firebase/auth';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -66,7 +72,16 @@ export function getFirebaseServices(): {
     const existing = getApps();
     cachedApp = existing.length > 0 ? existing[0] : initializeApp(config);
     cachedAuth = getAuth(cachedApp);
-    cachedDb = getFirestore(cachedApp);
+    try {
+      cachedDb = initializeFirestore(cachedApp, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
+    } catch {
+      // Örn. gizli sekme (IndexedDB kısıtlı) veya HMR yeniden başlatmada mevcut örneğe düş
+      cachedDb = getFirestore(cachedApp);
+    }
   }
 
   return {

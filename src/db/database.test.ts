@@ -9,6 +9,7 @@ import {
   deleteFieldCascade,
   deleteSoilAnalysis,
   mergeSplitFieldsRecord,
+  migrateInlineActivityPhotos,
   migrateLegacyLocalStorageFields,
   reconcileFieldSeasonsIntegrity,
   recordFieldActivities,
@@ -762,5 +763,42 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     expect(
       await testDb.financial_records.where('soilAnalysisId').equals(saved.id).count(),
     ).toBe(0);
+  });
+
+  it('Faz C: eski sürümden gömülü fotoğrafları activity_photos tablosuna taşır ve işlem silinince fotoğraf blobunu da temizler', async () => {
+    await addFields([makeField('mig-f1', 'Eski Foto Tarlası')], testDb);
+
+    // Eski sürüm simülasyonu: doğrudan field_activities içine gömülü dataUrl
+    await testDb.field_activities.put({
+      id: 'legacy-act-1',
+      fieldId: 'mig-f1',
+      activityType: 'observation',
+      date: '2026-04-10',
+      photos: [
+        {
+          id: 'leg-p1',
+          dataUrl: 'data:image/jpeg;base64,LEGACY_INLINE_PHOTO',
+          tag: 'Genel Gözlem',
+          takenAt: '2026-04-10T08:00:00Z',
+        },
+      ],
+      createdAt: '2026-04-10T08:00:00Z',
+      updatedAt: '2026-04-10T08:00:00Z',
+    });
+
+    const migratedCount = await migrateInlineActivityPhotos(testDb);
+    expect(migratedCount).toBe(1);
+
+    const stripped = await testDb.field_activities.get('legacy-act-1');
+    expect(stripped?.photos?.[0].dataUrl).toBe('');
+    const blob = await testDb.activity_photos.get('legacy-act-1:leg-p1');
+    expect(blob?.dataUrl).toBe('data:image/jpeg;base64,LEGACY_INLINE_PHOTO');
+
+    // İkinci çağrıda taşınacak kayıt kalmamış olmalı (0)
+    expect(await migrateInlineActivityPhotos(testDb)).toBe(0);
+
+    // İşlem silinince activity_photos satırı da silinmeli
+    await deleteFieldActivity('legacy-act-1', testDb);
+    expect(await testDb.activity_photos.count()).toBe(0);
   });
 });

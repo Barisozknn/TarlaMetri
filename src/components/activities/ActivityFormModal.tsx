@@ -20,10 +20,11 @@ import {
   PESTICIDE_CATEGORIES,
   TILLAGE_EQUIPMENT_OPTIONS,
 } from '../../constants/fertilizers';
-import type {
-  RecordActivityInput,
-  RecordHarvestInput,
-  UpdateActivityInput,
+import {
+  hydrateActivityPhotos,
+  type RecordActivityInput,
+  type RecordHarvestInput,
+  type UpdateActivityInput,
 } from '../../db/database';
 import {
   fetchFieldWeather,
@@ -182,6 +183,21 @@ export function ActivityFormModal({
   const [submitting, setSubmitting] = useState(false);
   const [fetchingWeatherNote, setFetchingWeatherNote] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  // Düzenleme modunda `activity_photos` tablosuna ayrıştırılmış fotoğraf verilerini tembel yükle
+  useEffect(() => {
+    if (!open || !editingActivity?.photos || editingActivity.photos.length === 0) return;
+    if (!editingActivity.photos.some((p) => !p.dataUrl && !p.storageUrl)) return;
+    let active = true;
+    void hydrateActivityPhotos([editingActivity]).then(([hydrated]) => {
+      if (active && hydrated?.photos) {
+        setPhotos(hydrated.photos);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, editingActivity]);
 
   useEffect(() => {
     if (!open) return;

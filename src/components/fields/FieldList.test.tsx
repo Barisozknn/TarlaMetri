@@ -164,4 +164,30 @@ describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması',
     expect(screen.getAllByTestId('fallow-crop-icon')).toHaveLength(1);
     expect(screen.getByText('Nadas')).toBeInTheDocument();
   });
+
+  it('Faz B: 48 üzeri tarlada ilk sayfayı 48 kartla sınırlar ve Daha Fazla Tarla Göster ile genişletir', () => {
+    const manyFields: Field[] = Array.from({ length: 60 }, (_, i) => ({
+      ...sampleField,
+      id: `bulk-f-${i}`,
+      customName: `Tarla ${i + 1}`,
+    }));
+
+    render(
+      <FieldList
+        fields={manyFields}
+        onOpenImport={vi.fn()}
+        onStartDrawOnMap={vi.fn()}
+        onViewOnMap={vi.fn()}
+        onDeleteField={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(48);
+    const loadMoreBtn = screen.getByTestId('fields-load-more-btn');
+    expect(loadMoreBtn).toHaveTextContent('12 kaldı');
+
+    fireEvent.click(loadMoreBtn);
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(60);
+    expect(screen.queryByTestId('fields-load-more-btn')).not.toBeInTheDocument();
+  });
 });

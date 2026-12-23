@@ -474,3 +474,68 @@ export function findMergeCandidateField<
 
   return null;
 }
+
+/**
+ * Tüm tarlalar için kardeş (birleştirilebilir) parça eşleşmelerini tek geçişli O(F)
+ * harita olarak hesaplar (FieldList içinde O(F²) taramayı ortadan kaldırır).
+ */
+export function buildMergeCandidateMap<
+  T extends {
+    id: string;
+    customName: string;
+    geometry: Geometry;
+    splitMeta?: { splitGroupId: string; originalName: string; originalGeometryJson: string };
+  },
+>(allFields: T[]): Map<string, T> {
+  const result = new Map<string, T>();
+  if (allFields.length < 2) return result;
+
+  // 1) splitGroupId üzerinden O(F) eşleştirme
+  const byGroup = new Map<string, T[]>();
+  for (const f of allFields) {
+    const gid = f.splitMeta?.splitGroupId;
+    if (!gid) continue;
+    const list = byGroup.get(gid) ?? [];
+    list.push(f);
+    byGroup.set(gid, list);
+  }
+  for (const list of byGroup.values()) {
+    if (list.length < 2) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const sibling = list.find((other) => other.id !== list[i].id);
+      if (sibling) result.set(list[i].id, sibling);
+    }
+  }
+
+  // 2) Eski sürümlerden kalan "(A)" / "(B)" isimli kardeşler için temel ada göre O(F) gruplama
+  const legacyByBase = new Map<string, { a: T[]; b: T[] }>();
+  for (const f of allFields) {
+    if (result.has(f.id)) continue;
+    const m = f.customName.match(/^(.*?)\s*\((A|B)\)\s*$/i);
+    if (!m) continue;
+    const baseName = m[1].trim().toLocaleLowerCase('tr-TR');
+    const bucket = legacyByBase.get(baseName) ?? { a: [], b: [] };
+    if (m[2].toUpperCase() === 'A') {
+      bucket.a.push(f);
+    } else {
+      bucket.b.push(f);
+    }
+    legacyByBase.set(baseName, bucket);
+  }
+
+  for (const bucket of legacyByBase.values()) {
+    if (bucket.a.length === 0 || bucket.b.length === 0) continue;
+    for (const fa of bucket.a) {
+      for (const fb of bucket.b) {
+        if (fa.id === fb.id) continue;
+        if (mergeAdjacentPolygons(fa.geometry, fb.geometry)) {
+          if (!result.has(fa.id)) result.set(fa.id, fb);
+          if (!result.has(fb.id)) result.set(fb.id, fa);
+          break;
+        }
+      }
+    }
+  }
+
+  return result;
+}

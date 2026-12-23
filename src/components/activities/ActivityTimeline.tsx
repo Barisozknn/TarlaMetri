@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   Sprout,
@@ -18,6 +18,11 @@ import {
   Images,
 } from 'lucide-react';
 import { ACTIVITY_TYPE_META } from '../../constants/fertilizers';
+import {
+  resolvePhotoSrc,
+  useActivityPhotoUrls,
+  type PhotoRefItem,
+} from '../../hooks/useActivityPhotoUrls';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import { getActivePhiWarning } from '../../utils/activityCalculations';
 import {
@@ -51,6 +56,8 @@ interface ActivityTimelineProps {
   onDeleteSoilAnalysis?: (analysisId: string) => void;
 }
 
+const TIMELINE_PAGE_SIZE = 40;
+
 export function ActivityTimeline({
   fields,
   seasons = [],
@@ -67,12 +74,24 @@ export function ActivityTimeline({
   const [filterCriteria, setFilterCriteria] = useState<HistoryFilterCriteria>(
     DEFAULT_HISTORY_FILTER,
   );
+  const [visibleCount, setVisibleCount] = useState(TIMELINE_PAGE_SIZE);
   const [selectedEntryKey, setSelectedEntryKey] = useState<string | null>(null);
   const [pendingDeleteEntry, setPendingDeleteEntry] =
     useState<UnifiedTimelineEntry | null>(null);
 
-  // Aktif PHI (ilaç-hasat arası bekleme) uyarısı olan tarlalar
+  useEffect(() => {
+    setVisibleCount(TIMELINE_PAGE_SIZE);
+  }, [filterCriteria, searchQuery]);
+
+  // Aktif PHI (ilaç-hasat arası bekleme) uyarısı olan tarlalar — tek geçişli O(F + A)
   const activePhiWarnings = useMemo(() => {
+    const actsByField = new Map<string, FieldActivity[]>();
+    for (const act of activities) {
+      const list = actsByField.get(act.fieldId) ?? [];
+      list.push(act);
+      actsByField.set(act.fieldId, list);
+    }
+
     const warnings: {
       fieldName: string;
       remainingDays: number;
@@ -80,7 +99,8 @@ export function ActivityTimeline({
       productName: string;
     }[] = [];
     for (const field of fields) {
-      const fieldActs = activities.filter((a) => a.fieldId === field.id);
+      const fieldActs = actsByField.get(field.id);
+      if (!fieldActs || fieldActs.length === 0) continue;
       const warn = getActivePhiWarning(fieldActs);
       if (warn) {
         warnings.push({
@@ -113,6 +133,24 @@ export function ActivityTimeline({
     () => computeReportAnalytics(filteredEntries, fields, seasons, effectiveCriteria),
     [filteredEntries, fields, seasons, effectiveCriteria],
   );
+
+  const visibleEntries = useMemo(
+    () => filteredEntries.slice(0, visibleCount),
+    [filteredEntries, visibleCount],
+  );
+
+  const visiblePhotoRefs = useMemo<PhotoRefItem[]>(() => {
+    const refs: PhotoRefItem[] = [];
+    for (const entry of visibleEntries) {
+      if (!entry.rawActivity?.photos) continue;
+      for (const photo of entry.rawActivity.photos) {
+        refs.push({ activityId: entry.rawActivity.id, photo });
+      }
+    }
+    return refs;
+  }, [visibleEntries]);
+
+  const loadedPhotoUrls = useActivityPhotoUrls(visiblePhotoRefs);
 
   const selectedEntry: UnifiedTimelineEntry | null = useMemo(() => {
     if (!selectedEntryKey) return null;
@@ -287,8 +325,9 @@ export function ActivityTimeline({
           )}
         </div>
       ) : (
-        <div className="relative space-y-3 pl-4 before:absolute before:bottom-3 before:left-1.5 before:top-3 before:w-0.5 before:bg-stone-200 sm:pl-6 sm:before:left-2.5">
-          {filteredEntries.map((entry) => {
+        <>
+          <div className="relative space-y-3 pl-4 before:absolute before:bottom-3 before:left-1.5 before:top-3 before:w-0.5 before:bg-stone-200 sm:pl-6 sm:before:left-2.5">
+            {visibleEntries.map((entry) => {
             const isSoil = entry.entryType === 'soil_analysis';
             const activityMeta =
               entry.entryType === 'soil_analysis'
@@ -410,18 +449,29 @@ export function ActivityTimeline({
                       data-testid="activity-card-photos"
                       className="mt-2 flex flex-wrap items-center gap-1.5"
                     >
-                      {entry.rawActivity.photos.map((photo) => (
-                        <div
-                          key={photo.id}
-                          className="relative h-12 w-12 overflow-hidden rounded-lg border border-stone-200 bg-stone-100"
-                        >
-                          <img
-                            src={photo.dataUrl}
-                            alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                      ))}
+                      {entry.rawActivity.photos.map((photo) => {
+                        const imgSrc = resolvePhotoSrc(
+                          entry.rawActivity!.id,
+                          photo,
+                          loadedPhotoUrls,
+                        );
+                        return (
+                          <div
+                            key={photo.id}
+                            className="relative h-12 w-12 overflow-hidden rounded-lg border border-stone-200 bg-stone-100"
+                          >
+                            {imgSrc && (
+                              <img
+                                src={imgSrc}
+                                alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                                loading="lazy"
+                                decoding="async"
+                                className="h-full w-full object-cover"
+                              />
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -459,7 +509,28 @@ export function ActivityTimeline({
               </article>
             );
           })}
-        </div>
+          </div>
+
+          {filteredEntries.length > visibleCount && (
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                data-testid="timeline-load-more-btn"
+                onClick={() => setVisibleCount((c) => c + TIMELINE_PAGE_SIZE)}
+                className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
+              >
+                Daha Fazla Kayıt Göster ({filteredEntries.length - visibleCount} kaldı)
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleCount(filteredEntries.length)}
+                className="rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-100"
+              >
+                Tümünü Göster ({filteredEntries.length})
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       <ActivityDetailModal

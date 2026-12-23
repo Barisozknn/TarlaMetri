@@ -4,6 +4,34 @@ import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          if (id.includes('maplibre-gl')) return 'vendor-maplibre';
+          if (id.includes('firebase') || id.includes('@firebase')) {
+            return 'vendor-firebase';
+          }
+          if (id.includes('shpjs') || id.includes('jszip') || id.includes('proj4')) {
+            return 'vendor-shpjs';
+          }
+          if (id.includes('@turf') || id.includes('@tmcw')) return 'vendor-geo';
+          if (id.includes('dexie')) return 'vendor-dexie';
+          if (id.includes('lucide-react')) return 'vendor-icons';
+          if (
+            id.includes('react-dom') ||
+            id.includes('/react/') ||
+            id.includes('\\react\\') ||
+            id.includes('scheduler')
+          ) {
+            return 'vendor-react';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

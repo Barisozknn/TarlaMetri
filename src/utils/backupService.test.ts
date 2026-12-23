@@ -173,4 +173,40 @@ describe('backupService — .tarlametri.json Yedekleme ve Geri Yükleme Bütünl
     expect(await testDb.fields.get('f-existing')).toBeDefined();
     expect(await testDb.fields.get('f-new')).toBeDefined();
   });
+
+  it('Faz C: yedek dışa aktarırken ayrıştırılmış fotoğrafları yedeğe dahil eder, geri yüklerken tekrar activity_photos tablosuna ayırır', async () => {
+    await addFields([sampleField('f-photo-bk', 'Fotoğraflı Yedek Tarlası')], testDb);
+    const [act] = await recordFieldActivities(
+      {
+        fieldIds: ['f-photo-bk'],
+        activityType: 'observation',
+        date: '2026-06-05',
+        photos: [
+          {
+            id: 'bk-ph-1',
+            dataUrl: 'data:image/jpeg;base64,BACKUP_PHOTO_BLOB',
+            tag: 'Hasat',
+            takenAt: '2026-06-05T10:00:00Z',
+          },
+        ],
+      },
+      testDb,
+    );
+
+    // Dışa aktarılan yedek gerçek Base64 verisini içermeli (taşınabilirlik için)
+    const exported = await exportDatabaseBackup(testDb);
+    expect(exported.data.field_activities[0].photos?.[0].dataUrl).toBe(
+      'data:image/jpeg;base64,BACKUP_PHOTO_BLOB',
+    );
+
+    await clearAllLocalData(testDb);
+    expect(await testDb.activity_photos.count()).toBe(0);
+
+    // Geri yükleyince ana tablo hafif, blob tekrar activity_photos içinde olmalı
+    await restoreDatabaseBackup(JSON.stringify(exported), 'replace', testDb);
+    const restoredAct = await testDb.field_activities.get(act.id);
+    expect(restoredAct?.photos?.[0].dataUrl).toBe('');
+    const restoredBlob = await testDb.activity_photos.get(`${act.id}:bk-ph-1`);
+    expect(restoredBlob?.dataUrl).toBe('data:image/jpeg;base64,BACKUP_PHOTO_BLOB');
+  });
 });

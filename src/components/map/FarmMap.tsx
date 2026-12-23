@@ -55,6 +55,66 @@ const DRAW_FILL_LAYER_ID = 'tarlametri-draw-fill';
 const DRAW_LINE_LAYER_ID = 'tarlametri-draw-line';
 const DRAW_POINTS_LAYER_ID = 'tarlametri-draw-points';
 
+/** Mobil GPU akıcılığı için haritada eşzamanlı gösterilecek en fazla DOM etiket sayısı */
+export const MAX_VISIBLE_DOM_LABELS = 60;
+
+export interface MapViewportBounds {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+}
+
+/**
+ * Çok sayıda tarla (60+) olduğunda yalnızca görünür harita penceresindeki en büyük/seçili
+ * tarlaların etiketlerini seçerek mobil DOM & GPU yükünü sabit tutar.
+ */
+export function selectVisibleFieldsForLabels(
+  fields: Field[],
+  selectedFieldId: string | null,
+  bounds: MapViewportBounds | null,
+  maxLabels = MAX_VISIBLE_DOM_LABELS,
+): Field[] {
+  if (fields.length <= maxLabels) return fields;
+
+  let candidates = fields;
+  if (bounds) {
+    const padLng = Math.max(0.005, (bounds.east - bounds.west) * 0.1);
+    const padLat = Math.max(0.005, (bounds.north - bounds.south) * 0.1);
+    const minLng = bounds.west - padLng;
+    const maxLng = bounds.east + padLng;
+    const minLat = bounds.south - padLat;
+    const maxLat = bounds.north + padLat;
+
+    candidates = fields.filter((f) => {
+      if (f.id === selectedFieldId) return true;
+      const [lng, lat] = f.center;
+      return lng >= minLng && lng <= maxLng && lat >= minLat && lat <= maxLat;
+    });
+  }
+
+  if (candidates.length <= maxLabels) return candidates;
+
+  return [...candidates]
+    .sort((a, b) => {
+      if (a.id === selectedFieldId) return -1;
+      if (b.id === selectedFieldId) return 1;
+      return b.calculatedAreaDekar - a.calculatedAreaDekar;
+    })
+    .slice(0, maxLabels);
+}
+
+function getFieldLabelClassName(field: Field, isSelected: boolean): string {
+  return [
+    'pointer-events-auto rounded-lg px-2 py-1 text-center shadow-md transition-transform hover:scale-105',
+    field.ownershipType === 'neighbor'
+      ? 'border border-dashed border-stone-300 bg-stone-900/85 text-stone-100'
+      : isSelected
+        ? 'border-2 border-amber-300 bg-emerald-950/95 text-white ring-2 ring-amber-400/50'
+        : 'border border-white/30 bg-stone-950/88 text-white',
+  ].join(' ');
+}
+
 interface FarmMapProps {
   fields?: Field[];
   seasons?: CropSeason[];
@@ -100,14 +160,7 @@ function createFieldLabelElement(
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.dataset.testid = 'field-map-label';
-  btn.className = [
-    'pointer-events-auto rounded-lg px-2 py-1 text-center shadow-md transition-transform hover:scale-105',
-    field.ownershipType === 'neighbor'
-      ? 'border border-dashed border-stone-300 bg-stone-900/75 text-stone-100'
-      : isSelected
-        ? 'border-2 border-amber-300 bg-emerald-950/95 text-white ring-2 ring-amber-400/50'
-        : 'border border-white/30 bg-stone-950/80 text-white backdrop-blur-xs',
-  ].join(' ');
+  btn.className = getFieldLabelClassName(field, isSelected);
 
   const header = document.createElement('span');
   header.className = 'flex items-center justify-center gap-1';
@@ -163,7 +216,6 @@ function createEdgeLengthElement(label: string): HTMLDivElement {
 
 function fieldsToFeatureCollection(
   fields: Field[],
-  selectedFieldId: string | null,
   colorMode: 'crop' | 'custom',
 ) {
   return {
@@ -176,7 +228,6 @@ function fieldsToFeatureCollection(
         customName: f.customName,
         ownershipType: f.ownershipType,
         color: getFieldDisplayColor(f, colorMode),
-        isSelected: f.id === selectedFieldId,
       },
       geometry: f.geometry,
     })),
@@ -255,24 +306,37 @@ export function FarmMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const blueDotMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const fieldLabelMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const fieldLabelMarkersMapRef = useRef<
+    Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement; field: Field }>
+  >(new Map());
   const drawVertexMarkersRef = useRef<maplibregl.Marker[]>([]);
   const drawEdgeMarkersRef = useRef<maplibregl.Marker[]>([]);
   const mapLoadedRef = useRef(false);
   const followUserRef = useRef(false);
 
+  // 60 FPS sürükleme/yakınlaştırma sırasında React re-render'ını sıfırlamak için doğrudan DOM referansları
+  const coordsSpanRef = useRef<HTMLSpanElement>(null);
+  const zoomSpanRef = useRef<HTMLSpanElement>(null);
+  const compassIconRef = useRef<SVGSVGElement>(null);
+  const lastViewRef = useRef<{ lng: number; lat: number; zoom: number; bearing: number }>({
+    lng: TURKEY_DEFAULT_CENTER[0],
+    lat: TURKEY_DEFAULT_CENTER[1],
+    zoom: TURKEY_DEFAULT_ZOOM,
+    bearing: 0,
+  });
+
   const [activeLayer, setActiveLayer] = useState<MapLayerId>('hybrid');
   const [colorMode, setColorMode] = useState<'crop' | 'custom'>('crop');
   const [showFieldLabels, setShowFieldLabels] = useState(true);
   const [followUser, setFollowUser] = useState(false);
-  const [bearing, setBearing] = useState(0);
   const [mapReadyTick, setMapReadyTick] = useState(0);
-  const [viewCoords, setViewCoords] = useState<{ lng: number; lat: number; zoom: number }>({
-    lng: TURKEY_DEFAULT_CENTER[0],
-    lat: TURKEY_DEFAULT_CENTER[1],
-    zoom: TURKEY_DEFAULT_ZOOM,
-  });
+  const [viewportTick, setViewportTick] = useState(0);
   const [mapInitError, setMapInitError] = useState<string | null>(null);
+
+  const fieldsCountRef = useRef(fields.length);
+  fieldsCountRef.current = fields.length;
+  const selectedFieldIdRef = useRef<string | null>(selectedFieldId);
+  selectedFieldIdRef.current = selectedFieldId;
 
   // Elle çizim / 2'ye bölme durumu
   const [interactionMode, setInteractionMode] = useState<MapInteractionMode>('view');
@@ -498,7 +562,7 @@ export function FarmMap({
           filter: ['!=', ['get', 'ownershipType'], 'neighbor'],
           paint: {
             'fill-color': ['get', 'color'],
-            'fill-opacity': ['case', ['boolean', ['get', 'isSelected'], false], 0.4, 0.26],
+            'fill-opacity': ['case', ['==', ['get', 'id'], ''], 0.4, 0.26],
           },
         });
 
@@ -530,7 +594,7 @@ export function FarmMap({
           id: FIELDS_SELECTED_LINE_LAYER_ID,
           type: 'line',
           source: FIELDS_SOURCE_ID,
-          filter: ['==', ['get', 'isSelected'], true],
+          filter: ['==', ['get', 'id'], ''],
           paint: {
             'line-color': '#fef08a',
             'line-width': 4,
@@ -617,12 +681,33 @@ export function FarmMap({
 
     const handleMove = () => {
       const center = map.getCenter();
-      setViewCoords({
+      const zoom = map.getZoom();
+      const currentBearing = map.getBearing();
+      lastViewRef.current = {
         lng: center.lng,
         lat: center.lat,
-        zoom: map.getZoom(),
-      });
-      setBearing(map.getBearing());
+        zoom,
+        bearing: currentBearing,
+      };
+      if (coordsSpanRef.current) {
+        coordsSpanRef.current.textContent = formatCoordinatesTR(
+          center.lng,
+          center.lat,
+        );
+      }
+      if (zoomSpanRef.current) {
+        zoomSpanRef.current.textContent = `Yakınlaştırma: ${zoom.toFixed(1)}x`;
+      }
+      if (compassIconRef.current) {
+        compassIconRef.current.style.transform = `rotate(${-currentBearing}deg)`;
+      }
+    };
+
+    const handleMoveEnd = () => {
+      // 60+ tarla olduğunda harita hareketi bitince görünür pencere etiketlerini yenile
+      if (fieldsCountRef.current > MAX_VISIBLE_DOM_LABELS) {
+        setViewportTick((t) => t + 1);
+      }
     };
 
     const handleDragStart = () => {
@@ -699,6 +784,7 @@ export function FarmMap({
 
     map.on('load', handleLoad);
     map.on('move', handleMove);
+    map.on('moveend', handleMoveEnd);
     map.on('rotate', handleMove);
     map.on('dragstart', handleDragStart);
     map.on('click', handleMapClick);
@@ -713,8 +799,8 @@ export function FarmMap({
 
     return () => {
       resizeObserver?.disconnect();
-      fieldLabelMarkersRef.current.forEach((m) => m.remove());
-      fieldLabelMarkersRef.current = [];
+      fieldLabelMarkersMapRef.current.forEach(({ marker }) => marker.remove());
+      fieldLabelMarkersMapRef.current.clear();
       drawVertexMarkersRef.current.forEach((m) => m.remove());
       drawVertexMarkersRef.current = [];
       drawEdgeMarkersRef.current.forEach((m) => m.remove());
@@ -750,54 +836,110 @@ export function FarmMap({
     }
   }, [activeLayer, mapReadyTick]);
 
-  // Tarla poligon verilerini ve merkez etiketlerini haritaya senkronize et
+  // 1) Tarla poligon GeoJSON verisini yalnızca tarlalar veya renk modu değiştiğinde yükle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+    const source = map.getSource(FIELDS_SOURCE_ID) as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (source) {
+      source.setData(fieldsToFeatureCollection(fields, colorMode));
+    }
+  }, [fields, colorMode, mapReadyTick]);
+
+  // 2) Tarla etiket işaretçilerini görünür alan kırpması (60+ tarlada) ile yönet
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    if (mapLoadedRef.current) {
-      const source = map.getSource(FIELDS_SOURCE_ID) as
-        | maplibregl.GeoJSONSource
-        | undefined;
-      if (source) {
-        source.setData(fieldsToFeatureCollection(fields, selectedFieldId, colorMode));
+    fieldLabelMarkersMapRef.current.forEach(({ marker }) => marker.remove());
+    fieldLabelMarkersMapRef.current.clear();
+
+    if (!showFieldLabels || fields.length === 0) return;
+
+    let bounds: MapViewportBounds | null = null;
+    if (
+      fields.length > MAX_VISIBLE_DOM_LABELS &&
+      typeof map.getBounds === 'function'
+    ) {
+      const b = map.getBounds();
+      if (b) {
+        bounds = {
+          west: b.getWest(),
+          south: b.getSouth(),
+          east: b.getEast(),
+          north: b.getNorth(),
+        };
       }
     }
 
-    // Merkez etiket işaretçilerini yenile
-    fieldLabelMarkersRef.current.forEach((m) => m.remove());
-    fieldLabelMarkersRef.current = [];
+    const visibleFields = selectVisibleFieldsForLabels(
+      fields,
+      selectedFieldIdRef.current,
+      bounds,
+    );
 
-    if (showFieldLabels) {
-      fields.forEach((field) => {
-        const labelEl = createFieldLabelElement(
-          field,
-          field.id === selectedFieldId,
-          colorMode,
-          () => {
-            if (interactionModeRef.current !== 'view') return;
-            onSelectField?.(field.id);
-            focusOnField(field);
-          },
-        );
-        const marker = new maplibregl.Marker({
-          element: labelEl,
-          anchor: 'center',
-        })
-          .setLngLat(field.center)
-          .addTo(map);
-        fieldLabelMarkersRef.current.push(marker);
+    visibleFields.forEach((field) => {
+      const labelEl = createFieldLabelElement(
+        field,
+        field.id === selectedFieldIdRef.current,
+        colorMode,
+        () => {
+          if (interactionModeRef.current !== 'view') return;
+          onSelectFieldRef.current?.(field.id);
+          focusOnField(field);
+        },
+      );
+      const marker = new maplibregl.Marker({
+        element: labelEl,
+        anchor: 'center',
+      })
+        .setLngLat(field.center)
+        .addTo(map);
+      fieldLabelMarkersMapRef.current.set(field.id, {
+        marker,
+        el: labelEl,
+        field,
       });
-    }
+    });
   }, [
     fields,
-    selectedFieldId,
     colorMode,
     showFieldLabels,
     mapReadyTick,
-    onSelectField,
+    viewportTick,
     focusOnField,
   ]);
+
+  // 3) Tarla seçimi değiştiğinde tüm GeoJSON ve etiketleri yeniden kurmadan O(1) GPU filtresi + sınıf güncelle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map && mapLoadedRef.current) {
+      const targetId = selectedFieldId ?? '';
+      if (
+        typeof map.setFilter === 'function' &&
+        map.getLayer(FIELDS_SELECTED_LINE_LAYER_ID)
+      ) {
+        map.setFilter(FIELDS_SELECTED_LINE_LAYER_ID, ['==', ['get', 'id'], targetId]);
+      }
+      if (
+        typeof map.setPaintProperty === 'function' &&
+        map.getLayer(FIELDS_OWN_FILL_LAYER_ID)
+      ) {
+        map.setPaintProperty(FIELDS_OWN_FILL_LAYER_ID, 'fill-opacity', [
+          'case',
+          ['==', ['get', 'id'], targetId],
+          0.4,
+          0.26,
+        ]);
+      }
+    }
+
+    fieldLabelMarkersMapRef.current.forEach(({ el, field }, id) => {
+      el.className = getFieldLabelClassName(field, id === selectedFieldId);
+    });
+  }, [selectedFieldId, mapReadyTick]);
 
   // Seçili tarlaya dışarıdan odaklanma isteği (yeni yükleme veya "Haritada Gör")
   useEffect(() => {
@@ -1215,8 +1357,9 @@ export function FarmMap({
             className="flex h-10 w-10 items-center justify-center border-b border-stone-200 text-stone-700 transition hover:bg-stone-100 active:bg-stone-200"
           >
             <Compass
+              ref={compassIconRef}
               className="h-4 w-4 transition-transform duration-150"
-              style={{ transform: `rotate(${-bearing}deg)` }}
+              style={{ transform: `rotate(${-lastViewRef.current.bearing}deg)` }}
             />
           </button>
           <button
@@ -1281,9 +1424,13 @@ export function FarmMap({
           data-testid="map-coords-readout"
           className="pointer-events-none absolute bottom-10 left-3 z-10 hidden items-center gap-2 rounded-lg border border-white/15 bg-stone-950/75 px-2.5 py-1 text-[11px] font-medium text-stone-100 shadow-sm backdrop-blur sm:flex"
         >
-          <span>{formatCoordinatesTR(viewCoords.lng, viewCoords.lat)}</span>
+          <span ref={coordsSpanRef}>
+            {formatCoordinatesTR(lastViewRef.current.lng, lastViewRef.current.lat)}
+          </span>
           <span className="text-stone-400">•</span>
-          <span>Yakınlaştırma: {viewCoords.zoom.toFixed(1)}x</span>
+          <span ref={zoomSpanRef}>
+            Yakınlaştırma: {lastViewRef.current.zoom.toFixed(1)}x
+          </span>
         </div>
       )}
     </div>

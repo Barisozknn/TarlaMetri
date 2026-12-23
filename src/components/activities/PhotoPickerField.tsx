@@ -4,7 +4,9 @@ import { PHOTO_TAG_OPTIONS } from '../../constants/fertilizers';
 import type { FieldPhoto, PhotoTag } from '../../types';
 import {
   MAX_PHOTOS_PER_ACTIVITY,
+  MAX_TOTAL_ACTIVITY_PHOTOS_BYTES,
   compressImageFile,
+  estimatePhotosTotalBytes,
 } from '../../utils/imageCompressor';
 
 interface PhotoPickerFieldProps {
@@ -47,14 +49,26 @@ export function PhotoPickerField({
       const added: FieldPhoto[] = [];
       for (const file of files) {
         const dataUrl = await compressImageFile(file);
-        added.push({
+        const candidate: FieldPhoto = {
           id: createPhotoId(),
           dataUrl,
           tag: defaultTag,
           takenAt: new Date().toISOString(),
-        });
+        };
+        if (
+          estimatePhotosTotalBytes([...photos, ...added, candidate]) >
+          MAX_TOTAL_ACTIVITY_PHOTOS_BYTES
+        ) {
+          setErrorMsg(
+            'Bu kayıttaki fotoğrafların toplam boyutu bulut sınırına ulaştı. Daha fazla fotoğraf eklemek için yeni bir gözlem kaydı oluşturun.',
+          );
+          break;
+        }
+        added.push(candidate);
       }
-      onChange([...photos, ...added]);
+      if (added.length > 0) {
+        onChange([...photos, ...added]);
+      }
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Fotoğraf işlenirken hata oluştu.',
@@ -159,8 +173,10 @@ export function PhotoPickerField({
             >
               <div className="relative h-28 w-full bg-stone-100">
                 <img
-                  src={photo.dataUrl}
+                  src={photo.dataUrl || photo.storageUrl || ''}
                   alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                  loading="lazy"
+                  decoding="async"
                   className="h-full w-full object-cover"
                 />
                 <button

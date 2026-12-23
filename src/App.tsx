@@ -1,28 +1,93 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  ActivityFormModal,
-  type FertilizerFormPrefill,
-  type FormActivityKind,
+import type {
+  FertilizerFormPrefill,
+  FormActivityKind,
 } from './components/activities/ActivityFormModal';
-import { ActivityTimeline } from './components/activities/ActivityTimeline';
-import { PhotoCompareModal } from './components/activities/PhotoCompareModal';
-import { AuthModal } from './components/auth/AuthModal';
 import { AppShell } from './components/layout/AppShell';
 import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
-import { FinanceDashboard } from './components/finance/FinanceDashboard';
-import { FinanceFormModal } from './components/finance/FinanceFormModal';
-import { CropSeasonModal } from './components/fields/CropSeasonModal';
-import { FieldList } from './components/fields/FieldList';
 import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
 import { FarmMap } from './components/map/FarmMap';
-import { BackupManager } from './components/reports/BackupManager';
-import { ReportsDashboard } from './components/reports/ReportsDashboard';
-import { SoilAnalysisForm } from './components/soil/SoilAnalysisForm';
-import { SoilAnalysisView } from './components/soil/SoilAnalysisView';
 import type { FertilizerStepPrefill } from './components/soil/SoilAgronomyAdvisorPanel';
-import { FieldWeatherCard } from './components/weather/FieldWeatherCard';
+
+const ActivityFormModal = lazy(() =>
+  import('./components/activities/ActivityFormModal').then((m) => ({
+    default: m.ActivityFormModal,
+  })),
+);
+const ActivityTimeline = lazy(() =>
+  import('./components/activities/ActivityTimeline').then((m) => ({
+    default: m.ActivityTimeline,
+  })),
+);
+const PhotoCompareModal = lazy(() =>
+  import('./components/activities/PhotoCompareModal').then((m) => ({
+    default: m.PhotoCompareModal,
+  })),
+);
+const AuthModal = lazy(() =>
+  import('./components/auth/AuthModal').then((m) => ({
+    default: m.AuthModal,
+  })),
+);
+const FinanceDashboard = lazy(() =>
+  import('./components/finance/FinanceDashboard').then((m) => ({
+    default: m.FinanceDashboard,
+  })),
+);
+const FinanceFormModal = lazy(() =>
+  import('./components/finance/FinanceFormModal').then((m) => ({
+    default: m.FinanceFormModal,
+  })),
+);
+const CropSeasonModal = lazy(() =>
+  import('./components/fields/CropSeasonModal').then((m) => ({
+    default: m.CropSeasonModal,
+  })),
+);
+const FieldList = lazy(() =>
+  import('./components/fields/FieldList').then((m) => ({
+    default: m.FieldList,
+  })),
+);
+const BackupManager = lazy(() =>
+  import('./components/reports/BackupManager').then((m) => ({
+    default: m.BackupManager,
+  })),
+);
+const ReportsDashboard = lazy(() =>
+  import('./components/reports/ReportsDashboard').then((m) => ({
+    default: m.ReportsDashboard,
+  })),
+);
+const SoilAnalysisForm = lazy(() =>
+  import('./components/soil/SoilAnalysisForm').then((m) => ({
+    default: m.SoilAnalysisForm,
+  })),
+);
+const SoilAnalysisView = lazy(() =>
+  import('./components/soil/SoilAnalysisView').then((m) => ({
+    default: m.SoilAnalysisView,
+  })),
+);
+const FieldWeatherCard = lazy(() =>
+  import('./components/weather/FieldWeatherCard').then((m) => ({
+    default: m.FieldWeatherCard,
+  })),
+);
+
+function TabLoadingFallback() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex min-h-[240px] items-center justify-center p-8 text-xs font-semibold text-stone-500"
+    >
+      Modül yükleniyor...
+    </div>
+  );
+}
 import {
   addFields,
   db,
@@ -32,6 +97,7 @@ import {
   deleteFinancialRecord,
   deleteSoilAnalysis,
   mergeSplitFieldsRecord,
+  migrateInlineActivityPhotos,
   migrateLegacyLocalStorageFields,
   reconcileFieldSeasonsIntegrity,
   recordFieldActivities,
@@ -68,9 +134,14 @@ import type {
   TabId,
 } from './types';
 import type { PolygonGeometry } from './types/geojson';
+import { requestPersistentStorage } from './utils/storageHealth';
 import type { ParsedParcel } from './utils/tkgmParser';
 
 const FIRST_LAUNCH_AUTH_SEEN_KEY = 'tarlametri_first_launch_auth_seen_v1';
+/** Ardışık yerel düzenlemeleri tek bulut eşitlemesinde toplamak için debounce süresi */
+const AUTO_SYNC_DEBOUNCE_MS = 1_500;
+/** Sekme/pencere odağına dönüşte gereksiz Firestore okumasını önlemek için minimum aralık */
+const PULL_SYNC_STALE_COOLDOWN_MS = 120_000;
 
 function hasSeenFirstLaunchAuth(): boolean {
   if (typeof window === 'undefined' || !window.localStorage) return true;
@@ -140,11 +211,13 @@ export function App() {
 
   const firebaseConfigured = isFirebaseConfigured();
 
-  // İlk açılışta eski localStorage kayıtlarını aktar ve hasat/çift sezon bütünlüğünü onar
+  // İlk açılışta eski localStorage kayıtlarını aktar, gömülü fotoğrafları ayır, bütünlüğü onar ve kalıcı depolama iste
   useEffect(() => {
     void (async () => {
       await migrateLegacyLocalStorageFields();
+      await migrateInlineActivityPhotos();
       await reconcileFieldSeasonsIntegrity();
+      await requestPersistentStorage();
     })();
   }, []);
 
@@ -206,10 +279,10 @@ export function App() {
     autoSyncTimerRef.current = setTimeout(() => {
       autoSyncTimerRef.current = null;
       void runCloudSync();
-    }, 300);
+    }, AUTO_SYNC_DEBOUNCE_MS);
   }, [clearAutoSyncTimer, runCloudSync]);
 
-  // Firebase Auth oturum dinleyicisi & çoklu-cihaz otomatik eşitleme tetikleyicileri
+  // Firebase Auth oturum dinleyicisi & kota dostu artımlı (delta) eşitleme tetikleyicileri
   useEffect(() => {
     const services = getFirebaseServices();
     if (!services) return;
@@ -241,7 +314,9 @@ export function App() {
 
     const triggerPullSyncIfStale = () => {
       if (!firebaseUserRef.current?.uid) return;
-      if (Date.now() - lastSyncAttemptMsRef.current < 4000) return;
+      if (Date.now() - lastSyncAttemptMsRef.current < PULL_SYNC_STALE_COOLDOWN_MS) {
+        return;
+      }
       void runCloudSync();
     };
 
@@ -274,16 +349,6 @@ export function App() {
       flushPendingSync();
     };
 
-    // Uygulama açıkken diğer cihazdan gelen ekleme/silmeleri 30 sn'de bir sessizce çek
-    const periodicTimer = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
-        return;
-      }
-      if (!firebaseUserRef.current?.uid) return;
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
-      void runCloudSync();
-    }, 30_000);
-
     window.addEventListener('online', handleOnline);
     window.addEventListener('focus', handleFocus);
     window.addEventListener('pagehide', handlePageHide);
@@ -291,7 +356,6 @@ export function App() {
 
     return () => {
       clearAutoSyncTimer();
-      window.clearInterval(periodicTimer);
       unsubscribe();
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('focus', handleFocus);
@@ -642,92 +706,96 @@ export function App() {
             onQuickActionForField={handleQuickActionForField}
             onOpenPhotosForField={handleOpenPhotosForField}
           />
-        ) : activeTab === 'fields' ? (
-          <FieldList
-            fields={fields}
-            seasons={seasons}
-            activities={activities}
-            onOpenImport={handleOpenImport}
-            onStartDrawOnMap={handleStartDrawFromList}
-            onViewOnMap={handleViewOnMap}
-            onAddActivity={handleQuickActionForField}
-            onStartNewSeason={handleOpenSeasonModal}
-            onMergeFields={(a, b) => void handleMergeFields(a, b)}
-            onDeleteField={(id) => void handleDeleteField(id)}
-          />
-        ) : activeTab === 'activities' ? (
-          <ActivityTimeline
-            fields={fields}
-            seasons={seasons}
-            activities={activities}
-            soilAnalyses={soilAnalyses}
-            onOpenNewActivity={handleOpenActivityModal}
-            onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
-            onOpenPhotoGallery={handleOpenPhotoGallery}
-            onEditActivity={handleEditActivity}
-            onDeleteActivity={(id) => void handleDeleteActivity(id)}
-            onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
-          />
-        ) : activeTab === 'soil' ? (
-          <SoilAnalysisView
-            fields={fields}
-            analyses={soilAnalyses}
-            seasons={seasons}
-            activities={activities}
-            onOpenAddForm={handleOpenSoilForm}
-            onEditAnalysis={handleEditSoilAnalysis}
-            onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
-            onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
-          />
-        ) : activeTab === 'weather' ? (
-          <FieldWeatherCard
-            fields={fields}
-            seasons={seasons}
-            onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
-          />
-        ) : activeTab === 'finance' ? (
-          <FinanceDashboard
-            fields={fields}
-            seasons={seasons}
-            records={financialRecords}
-            onOpenNewRecord={handleOpenFinanceModal}
-            onDeleteRecord={(id) => void handleDeleteFinance(id)}
-            onUpdateRecordSeason={(id, seasonId) =>
-              void handleUpdateFinanceSeason(id, seasonId)
-            }
-          />
-        ) : activeTab === 'reports' ? (
-          <ReportsDashboard
-            fields={fields}
-            seasons={seasons}
-            activities={activities}
-            soilAnalyses={soilAnalyses}
-            financialRecords={financialRecords}
-          />
         ) : (
-          <BackupManager
-            counts={{
-              fields: fields.length,
-              seasons: seasons.length,
-              activities: activities.length,
-              soilAnalyses: soilAnalyses.length,
-              financialRecords: financialRecords.length,
-            }}
-            firebaseConfigured={firebaseConfigured}
-            userEmail={firebaseUser?.email ?? null}
-            syncState={syncState}
-            lastSyncedAt={lastSyncedAt}
-            syncError={syncError}
-            onOpenAuth={() => {
-              setAuthIsFirstLaunch(false);
-              setAuthModalOpen(true);
-            }}
-            onSyncNow={() => void runCloudSync()}
-            onDataRestored={scheduleAutoSync}
-            onSignOut={handleSignOut}
-            onDeleteAccountData={handleDeleteAccountData}
-            onDeleteAccount={handleDeleteAccount}
-          />
+          <Suspense fallback={<TabLoadingFallback />}>
+            {activeTab === 'fields' ? (
+              <FieldList
+                fields={fields}
+                seasons={seasons}
+                activities={activities}
+                onOpenImport={handleOpenImport}
+                onStartDrawOnMap={handleStartDrawFromList}
+                onViewOnMap={handleViewOnMap}
+                onAddActivity={handleQuickActionForField}
+                onStartNewSeason={handleOpenSeasonModal}
+                onMergeFields={(a, b) => void handleMergeFields(a, b)}
+                onDeleteField={(id) => void handleDeleteField(id)}
+              />
+            ) : activeTab === 'activities' ? (
+              <ActivityTimeline
+                fields={fields}
+                seasons={seasons}
+                activities={activities}
+                soilAnalyses={soilAnalyses}
+                onOpenNewActivity={handleOpenActivityModal}
+                onOpenNewPlanting={handleOpenNewPlantingFromTimeline}
+                onOpenPhotoGallery={handleOpenPhotoGallery}
+                onEditActivity={handleEditActivity}
+                onDeleteActivity={(id) => void handleDeleteActivity(id)}
+                onDeleteSoilAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
+              />
+            ) : activeTab === 'soil' ? (
+              <SoilAnalysisView
+                fields={fields}
+                analyses={soilAnalyses}
+                seasons={seasons}
+                activities={activities}
+                onOpenAddForm={handleOpenSoilForm}
+                onEditAnalysis={handleEditSoilAnalysis}
+                onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
+                onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
+              />
+            ) : activeTab === 'weather' ? (
+              <FieldWeatherCard
+                fields={fields}
+                seasons={seasons}
+                onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
+              />
+            ) : activeTab === 'finance' ? (
+              <FinanceDashboard
+                fields={fields}
+                seasons={seasons}
+                records={financialRecords}
+                onOpenNewRecord={handleOpenFinanceModal}
+                onDeleteRecord={(id) => void handleDeleteFinance(id)}
+                onUpdateRecordSeason={(id, seasonId) =>
+                  void handleUpdateFinanceSeason(id, seasonId)
+                }
+              />
+            ) : activeTab === 'reports' ? (
+              <ReportsDashboard
+                fields={fields}
+                seasons={seasons}
+                activities={activities}
+                soilAnalyses={soilAnalyses}
+                financialRecords={financialRecords}
+              />
+            ) : (
+              <BackupManager
+                counts={{
+                  fields: fields.length,
+                  seasons: seasons.length,
+                  activities: activities.length,
+                  soilAnalyses: soilAnalyses.length,
+                  financialRecords: financialRecords.length,
+                }}
+                firebaseConfigured={firebaseConfigured}
+                userEmail={firebaseUser?.email ?? null}
+                syncState={syncState}
+                lastSyncedAt={lastSyncedAt}
+                syncError={syncError}
+                onOpenAuth={() => {
+                  setAuthIsFirstLaunch(false);
+                  setAuthModalOpen(true);
+                }}
+                onSyncNow={() => void runCloudSync()}
+                onDataRestored={scheduleAutoSync}
+                onSignOut={handleSignOut}
+                onDeleteAccountData={handleDeleteAccountData}
+                onDeleteAccount={handleDeleteAccount}
+              />
+            )}
+          </Suspense>
         )}
       </AppShell>
 
@@ -746,88 +814,112 @@ export function App() {
         }
       />
 
-      <CropSeasonModal
-        open={seasonModalOpen}
-        field={seasonModalField}
-        fields={fields}
-        seasons={seasons}
-        activeSeason={activeSeasonForModal}
-        onClose={() => {
-          setSeasonModalOpen(false);
-          setSeasonModalField(null);
-        }}
-        onSubmit={handleCreateSeason}
-      />
+      {seasonModalOpen && (
+        <Suspense fallback={null}>
+          <CropSeasonModal
+            open={seasonModalOpen}
+            field={seasonModalField}
+            fields={fields}
+            seasons={seasons}
+            activeSeason={activeSeasonForModal}
+            onClose={() => {
+              setSeasonModalOpen(false);
+              setSeasonModalField(null);
+            }}
+            onSubmit={handleCreateSeason}
+          />
+        </Suspense>
+      )}
 
-      <ActivityFormModal
-        open={activityModalOpen}
-        fields={fields}
-        defaultFieldId={activityDefaultFieldId}
-        defaultType={activityDefaultKind}
-        defaultNote={activityDefaultNote}
-        defaultFertilizerPrefill={activityDefaultFertPrefill}
-        editingActivity={editingActivity}
-        onClose={() => {
-          setActivityModalOpen(false);
-          setEditingActivity(null);
-          setActivityDefaultFertPrefill(null);
-        }}
-        onSaveActivity={handleSaveActivity}
-        onSaveHarvest={handleSaveHarvest}
-        onUpdateActivity={handleUpdateActivity}
-      />
+      {activityModalOpen && (
+        <Suspense fallback={null}>
+          <ActivityFormModal
+            open={activityModalOpen}
+            fields={fields}
+            defaultFieldId={activityDefaultFieldId}
+            defaultType={activityDefaultKind}
+            defaultNote={activityDefaultNote}
+            defaultFertilizerPrefill={activityDefaultFertPrefill}
+            editingActivity={editingActivity}
+            onClose={() => {
+              setActivityModalOpen(false);
+              setEditingActivity(null);
+              setActivityDefaultFertPrefill(null);
+            }}
+            onSaveActivity={handleSaveActivity}
+            onSaveHarvest={handleSaveHarvest}
+            onUpdateActivity={handleUpdateActivity}
+          />
+        </Suspense>
+      )}
 
-      <SoilAnalysisForm
-        open={soilFormOpen}
-        fields={fields}
-        defaultFieldId={soilDefaultFieldId}
-        initialAnalysis={editingSoilAnalysis}
-        onClose={() => {
-          setSoilFormOpen(false);
-          setEditingSoilAnalysis(null);
-        }}
-        onSave={handleSaveSoilAnalysis}
-      />
+      {soilFormOpen && (
+        <Suspense fallback={null}>
+          <SoilAnalysisForm
+            open={soilFormOpen}
+            fields={fields}
+            defaultFieldId={soilDefaultFieldId}
+            initialAnalysis={editingSoilAnalysis}
+            onClose={() => {
+              setSoilFormOpen(false);
+              setEditingSoilAnalysis(null);
+            }}
+            onSave={handleSaveSoilAnalysis}
+          />
+        </Suspense>
+      )}
 
-      <FinanceFormModal
-        open={financeModalOpen}
-        fields={fields}
-        seasons={seasons}
-        defaultType={financeDefaultType}
-        defaultFieldId={financeDefaultFieldId}
-        onClose={() => setFinanceModalOpen(false)}
-        onSave={handleSaveFinance}
-      />
+      {financeModalOpen && (
+        <Suspense fallback={null}>
+          <FinanceFormModal
+            open={financeModalOpen}
+            fields={fields}
+            seasons={seasons}
+            defaultType={financeDefaultType}
+            defaultFieldId={financeDefaultFieldId}
+            onClose={() => setFinanceModalOpen(false)}
+            onSave={handleSaveFinance}
+          />
+        </Suspense>
+      )}
 
-      <AuthModal
-        open={authModalOpen}
-        isFirstLaunch={authIsFirstLaunch}
-        onClose={() => {
-          markFirstLaunchAuthSeen();
-          setAuthModalOpen(false);
-          setAuthIsFirstLaunch(false);
-        }}
-        onAuthenticated={() => {
-          markFirstLaunchAuthSeen();
-          setAuthIsFirstLaunch(false);
-          void runCloudSync();
-        }}
-      />
+      {authModalOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            open={authModalOpen}
+            isFirstLaunch={authIsFirstLaunch}
+            onClose={() => {
+              markFirstLaunchAuthSeen();
+              setAuthModalOpen(false);
+              setAuthIsFirstLaunch(false);
+            }}
+            onAuthenticated={() => {
+              markFirstLaunchAuthSeen();
+              setAuthIsFirstLaunch(false);
+              void runCloudSync();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <PhotoCompareModal
-        open={photoJournalOpen}
-        fields={fields}
-        seasons={seasons}
-        activities={activities}
-        initialFieldId={photoJournalFieldId}
-        onClose={() => {
-          setPhotoJournalOpen(false);
-          setPhotoJournalFieldId(null);
-        }}
-        onAddPhotoObservation={(fieldId) =>
-          handleOpenActivityModal('observation', fieldId)
-        }
-      />
+      {photoJournalOpen && (
+        <Suspense fallback={null}>
+          <PhotoCompareModal
+            open={photoJournalOpen}
+            fields={fields}
+            seasons={seasons}
+            activities={activities}
+            initialFieldId={photoJournalFieldId}
+            onClose={() => {
+              setPhotoJournalOpen(false);
+              setPhotoJournalFieldId(null);
+            }}
+            onAddPhotoObservation={(fieldId) =>
+              handleOpenActivityModal('observation', fieldId)
+            }
+          />
+        </Suspense>
+      )}
 
       <PwaUpdatePrompt />
     </>
