@@ -17,7 +17,7 @@ import {
   MapPin,
   Printer,
   PlusCircle,
-  Calculator,
+  Compass,
 } from 'lucide-react';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import {
@@ -342,7 +342,7 @@ function CropSuitabilityRow({
                     onClick={() => onSimulateProfit(item.cropId)}
                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 transition hover:bg-emerald-100"
                   >
-                    <Calculator className="h-3.5 w-3.5" />
+                    <Compass className="h-3.5 w-3.5" />
                     Kârlılığı Simüle Et
                   </button>
                 )}

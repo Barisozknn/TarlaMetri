@@ -114,7 +114,7 @@ export function MapPlaceSearch({
         aria-label="Köy veya ilçe ara"
         title="Haritada Köy, Mahalle veya İlçe Ara"
         data-testid="map-place-search-trigger"
-        className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-stone-200/90 bg-white/95 px-3 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98]"
+        className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-200/90 bg-white/95 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98] sm:w-auto sm:px-3"
       >
         <Search className="h-4 w-4 text-emerald-700" aria-hidden="true" />
         <span className="hidden sm:inline">Köy / İlçe Ara</span>
@@ -126,7 +126,7 @@ export function MapPlaceSearch({
     <div
       ref={containerRef}
       data-testid="map-place-search-panel"
-      className="relative w-[min(16rem,calc(100vw-10.5rem))] sm:w-72"
+      className="relative z-40 w-[min(22rem,calc(100vw-1.5rem))] sm:w-72"
     >
       <form
         onSubmit={(e) => {
@@ -188,7 +188,7 @@ export function MapPlaceSearch({
           role="listbox"
           aria-label="Konum arama sonuçları"
           data-testid="map-place-search-results"
-          className="mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-stone-200/90 bg-white/98 p-1 shadow-xl backdrop-blur"
+          className="absolute inset-x-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-stone-200/90 bg-white/98 p-1 shadow-xl backdrop-blur"
         >
           {error && (
             <p className="px-2.5 py-2 text-xs text-red-600">{error}</p>

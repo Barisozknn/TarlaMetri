@@ -1451,7 +1451,7 @@ export function FarmMap({
       {isVisible && (
         <>
           {/* Üst Orta Bildirim Alanı: Hangi Tarladayım & GPS Hata Uyarısı */}
-          <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-3">
+          <div className="pointer-events-none absolute inset-x-3 top-[6.75rem] z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-16 xl:top-3">
             <FieldDetectionBanner
               detectedField={detectedField}
               onQuickAction={onQuickActionForField}
@@ -1459,162 +1459,170 @@ export function FarmMap({
             <LocationErrorToast error={error} onDismiss={clearError} />
           </div>
 
-          {/* Sol Üst: TKGM / Parsel Yükle + Elle Çiz + Köy/İlçe Arama */}
-          <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-9.5rem)] flex-wrap items-start gap-2 sm:max-w-[calc(100%-16rem)]">
-        {onOpenImport && (
-          <button
-            type="button"
-            onClick={onOpenImport}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-3.5 text-xs font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98]"
-          >
-            <Upload className="h-4 w-4 text-amber-300" aria-hidden="true" />
-            <span className="hidden sm:inline">TKGM / Parsel Yükle</span>
-            <span className="sm:hidden">Parsel Yükle</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={handleStartManualDraw}
-          aria-label="Haritada elle tarla çiz"
-          title="Haritada Elle Sınır Çiz"
-          className={[
-            'inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
-            interactionMode === 'draw'
-              ? 'border-amber-400 bg-amber-400 text-emerald-950'
-              : 'border-stone-200/90 bg-white/95 text-stone-800 hover:bg-white',
-          ].join(' ')}
-        >
-          <PenTool className="h-4 w-4" aria-hidden="true" />
-          <span className="hidden md:inline">Elle Çiz</span>
-        </button>
-
-        <MapPlaceSearch onSelectPlace={handleSelectSearchPlace} />
-      </div>
-
-      {/* Sağ Üst: Tarla Etiketleri, Ürüne Göre Renklendir & Harita Katman Seçici + Lejand */}
-      <div className="absolute right-3 top-3 z-20 flex flex-col items-end gap-2">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowFieldLabels((prev) => !prev)}
-            aria-label="Tarla etiketlerini göster veya gizle"
-            aria-pressed={showFieldLabels}
-            title={
-              showFieldLabels
-                ? 'Tarla isim ve dekar etiketlerini gizle'
-                : 'Tarla isim ve dekar etiketlerini göster'
-            }
-            className={[
-              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
-              showFieldLabels
-                ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 hover:bg-emerald-100'
-                : 'border-stone-200/90 bg-white/95 text-stone-600 hover:bg-white',
-            ].join(' ')}
-          >
-            <Tag
-              className={showFieldLabels ? 'h-4 w-4 text-emerald-700' : 'h-4 w-4 text-stone-400'}
-              aria-hidden="true"
-            />
-            <span className="hidden lg:inline">Etiketler</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() =>
-              setColorMode((prev) => (prev === 'crop' ? 'custom' : 'crop'))
-            }
-            aria-label="Ürüne göre renklendirme modunu değiştir"
-            aria-pressed={colorMode === 'crop'}
-            title={
-              colorMode === 'crop'
-                ? 'Aktif: Ürüne Göre Renklendir (Özel renge geçmek için tıklayın)'
-                : 'Aktif: Özel Tarla Rengi (Ürüne göre renklendirmek için tıklayın)'
-            }
-            className={[
-              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
-              colorMode === 'crop'
-                ? 'border-amber-300 bg-amber-50/95 text-amber-950 hover:bg-amber-100'
-                : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
-            ].join(' ')}
-          >
-            <Palette className="h-4 w-4 text-amber-600" aria-hidden="true" />
-            <span className="hidden sm:inline">
-              {colorMode === 'crop' ? 'Ürüne Göre' : 'Özel Renk'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            data-testid="map-ndvi-toggle-btn"
-            onClick={handleToggleNdvi}
-            aria-label="Uydu bitki sağlığı (NDVI) katmanını aç veya kapat"
-            aria-pressed={ndviEnabled}
-            title="Sentinel-2 Uydu Bitki Sağlığı (NDVI) Haritası"
-            className={[
-              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
-              ndviEnabled
-                ? 'border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-800'
-                : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
-            ].join(' ')}
-          >
-            <Satellite
-              className={ndviEnabled ? 'h-4 w-4 text-amber-300' : 'h-4 w-4 text-emerald-700'}
-              aria-hidden="true"
-            />
-            <span className="hidden sm:inline">NDVI</span>
-          </button>
-
-          <LayerSwitcher activeLayer={activeLayer} onSelectLayer={setActiveLayer} />
-        </div>
-
-        {/* Uydu NDVI Kontrol Paneli */}
-        {ndviEnabled && (
-          <NdviOverlayControl
-            scenes={ndviScenes}
-            selectedSceneId={selectedNdviSceneId}
-            opacity={ndviOpacity}
-            loading={ndviLoading}
-            error={ndviError}
-            onSelectScene={setSelectedNdviSceneId}
-            onChangeOpacity={setNdviOpacity}
-            onRefresh={() => void loadNdviScenes(true)}
-            onClose={() => setNdviEnabled(false)}
-          />
-        )}
-
-        {/* Canlı Ürün Renk Lejandı */}
-        {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
+          {/* Üst Harita Araç Çubuğu: Tek esnek konteyner sayesinde dar mobil ekranlarda çakışma oluşmaz */}
           <div
-            data-testid="crop-color-legend"
-            className="max-w-[200px] rounded-xl border border-stone-200/80 bg-white/92 p-2.5 shadow-md backdrop-blur"
+            data-testid="map-top-controls"
+            className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2"
           >
-            <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-              Ürün Lejandı
-            </p>
-            <ul className="mt-1.5 space-y-1">
-              {cropLegendItems.map((item) => (
-                <li
-                  key={item.label}
-                  className="flex items-center justify-between gap-2 text-[11px]"
+            {/* Sol Grup: TKGM / Parsel Yükle + Elle Çiz + Köy/İlçe Arama */}
+            <div className="pointer-events-auto relative z-30 flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
+              {onOpenImport && (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-3 text-xs font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98] sm:px-3.5"
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
-                      style={{ backgroundColor: item.color }}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{item.label}</span>
+                  <Upload className="h-4 w-4 text-amber-300" aria-hidden="true" />
+                  <span className="hidden sm:inline">TKGM / Parsel Yükle</span>
+                  <span className="sm:hidden">Parsel Yükle</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleStartManualDraw}
+                aria-label="Haritada elle tarla çiz"
+                title="Haritada Elle Sınır Çiz"
+                className={[
+                  'inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] md:w-auto md:px-3',
+                  interactionMode === 'draw'
+                    ? 'border-amber-400 bg-amber-400 text-emerald-950'
+                    : 'border-stone-200/90 bg-white/95 text-stone-800 hover:bg-white',
+                ].join(' ')}
+              >
+                <PenTool className="h-4 w-4" aria-hidden="true" />
+                <span className="hidden md:inline">Elle Çiz</span>
+              </button>
+
+              <MapPlaceSearch onSelectPlace={handleSelectSearchPlace} />
+            </div>
+
+            {/* Sağ Grup: Tarla Etiketleri, Ürüne Göre Renklendir, NDVI & Harita Katman Seçici + Lejand */}
+            <div className="pointer-events-auto relative z-20 ml-auto flex max-w-full flex-col items-end">
+              <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFieldLabels((prev) => !prev)}
+                  aria-label="Tarla etiketlerini göster veya gizle"
+                  aria-pressed={showFieldLabels}
+                  title={
+                    showFieldLabels
+                      ? 'Tarla isim ve dekar etiketlerini gizle'
+                      : 'Tarla isim ve dekar etiketlerini göster'
+                  }
+                  className={[
+                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] lg:w-auto lg:px-3',
+                    showFieldLabels
+                      ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 hover:bg-emerald-100'
+                      : 'border-stone-200/90 bg-white/95 text-stone-600 hover:bg-white',
+                  ].join(' ')}
+                >
+                  <Tag
+                    className={showFieldLabels ? 'h-4 w-4 text-emerald-700' : 'h-4 w-4 text-stone-400'}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden lg:inline">Etiketler</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setColorMode((prev) => (prev === 'crop' ? 'custom' : 'crop'))
+                  }
+                  aria-label="Ürüne göre renklendirme modunu değiştir"
+                  aria-pressed={colorMode === 'crop'}
+                  title={
+                    colorMode === 'crop'
+                      ? 'Aktif: Ürüne Göre Renklendir (Özel renge geçmek için tıklayın)'
+                      : 'Aktif: Özel Tarla Rengi (Ürüne göre renklendirmek için tıklayın)'
+                  }
+                  className={[
+                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:w-auto sm:px-3',
+                    colorMode === 'crop'
+                      ? 'border-amber-300 bg-amber-50/95 text-amber-950 hover:bg-amber-100'
+                      : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
+                  ].join(' ')}
+                >
+                  <Palette className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                  <span className="hidden sm:inline">
+                    {colorMode === 'crop' ? 'Ürüne Göre' : 'Özel Renk'}
                   </span>
-                  <span className="shrink-0 font-semibold text-stone-600">
-                    {item.totalDekar.toLocaleString('tr-TR')} da
-                  </span>
-                </li>
-              ))}
-            </ul>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="map-ndvi-toggle-btn"
+                  onClick={handleToggleNdvi}
+                  aria-label="Uydu bitki sağlığı (NDVI) katmanını aç veya kapat"
+                  aria-pressed={ndviEnabled}
+                  title="Sentinel-2 Uydu Bitki Sağlığı (NDVI) Haritası"
+                  className={[
+                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:w-auto sm:px-3',
+                    ndviEnabled
+                      ? 'border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-800'
+                      : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
+                  ].join(' ')}
+                >
+                  <Satellite
+                    className={ndviEnabled ? 'h-4 w-4 text-amber-300' : 'h-4 w-4 text-emerald-700'}
+                    aria-hidden="true"
+                  />
+                  <span className="hidden sm:inline">NDVI</span>
+                </button>
+
+                <LayerSwitcher activeLayer={activeLayer} onSelectLayer={setActiveLayer} />
+              </div>
+
+              {/* Uydu NDVI Kontrol Paneli (buton satırının genişliğini etkilemeden altta açılır) */}
+              {ndviEnabled && (
+                <div className="absolute right-0 top-full z-10 mt-2">
+                  <NdviOverlayControl
+                    scenes={ndviScenes}
+                    selectedSceneId={selectedNdviSceneId}
+                    opacity={ndviOpacity}
+                    loading={ndviLoading}
+                    error={ndviError}
+                    onSelectScene={setSelectedNdviSceneId}
+                    onChangeOpacity={setNdviOpacity}
+                    onRefresh={() => void loadNdviScenes(true)}
+                    onClose={() => setNdviEnabled(false)}
+                  />
+                </div>
+              )}
+
+              {/* Canlı Ürün Renk Lejandı (buton satırının genişliğini etkilemeden altta görünür) */}
+              {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
+                <div
+                  data-testid="crop-color-legend"
+                  className="absolute right-0 top-full z-10 mt-2 w-max max-w-[200px] rounded-xl border border-stone-200/80 bg-white/92 p-2.5 shadow-md backdrop-blur"
+                >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
+                    Ürün Lejandı
+                  </p>
+                  <ul className="mt-1.5 space-y-1">
+                    {cropLegendItems.map((item) => (
+                      <li
+                        key={item.label}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
+                          <span
+                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
+                            style={{ backgroundColor: item.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span className="shrink-0 font-semibold text-stone-600">
+                          {item.totalDekar.toLocaleString('tr-TR')} da
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
           </div>
-        )}
-      </div>
 
       {/* Sağ Orta / Alt: Yakınlaştır, Uzaklaştır, Pusula, Türkiye Görünümü & Canlı GPS (Mavi Nokta) */}
       <div className="absolute bottom-12 right-3 z-20 flex flex-col items-end gap-2.5 sm:bottom-10">

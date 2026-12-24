@@ -2973,6 +2973,9 @@ export function findAgronomicProfile(cropName?: string): CropAgronomicProfile | 
   if (exact) return exact;
 
   // Özel / birleşik ad varyantları (en spesifikten genele)
+  if (norm.includes('karabugday')) {
+    return undefined;
+  }
   if (norm.includes('silaj') && norm.includes('misir')) {
     return CROP_PROFILE_BY_ID.get('silajlik-misir');
   }

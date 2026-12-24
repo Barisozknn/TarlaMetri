@@ -26,12 +26,111 @@ export interface CropEconomicParams {
   subsidyPerDekarTry: number;
 }
 
+import type { DrylandRainfallBand, IrrigationMode } from './agronomicStandards';
+
 export interface CropSimulatorUserOverride extends Partial<CropEconomicParams> {
   /** Kullanıcı verimi elle girdiyse model tahminini ezer */
   customYieldKgPerDekar?: number;
 }
 
-export const CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v1';
+/**
+ * Simülatör kullanıcı düzenlemeleri deposu (v2):
+ * - Satış fiyatı (TL/kg) ürün bazlı ortak piyasa fiyatı olarak saklanır.
+ * - Verim ve dekar başı girdi maliyetleri tarla + kuru/sulu mod + ürün bağlamında izole edilir;
+ *   böylece sulu tarlada girilen verim veya gübre maliyeti kuru tarlaya ya da başka bir parsele karışmaz.
+ */
+export interface CropSimulatorOverridesStore {
+  sharedPricesByCropId: Record<string, { salePriceTryPerKg?: number }>;
+  scopedByContextKey: Record<string, CropSimulatorUserOverride>;
+}
+
+export const CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v2';
+const LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v1';
+
+export function buildCropSimOverrideKey(
+  fieldId: string,
+  irrigationMode: IrrigationMode,
+  cropId: string,
+): string {
+  return `${fieldId}::${irrigationMode}::${cropId}`;
+}
+
+export function createEmptyOverridesStore(): CropSimulatorOverridesStore {
+  return {
+    sharedPricesByCropId: {},
+    scopedByContextKey: {},
+  };
+}
+
+export function resolveOverridesForContext(
+  store: CropSimulatorOverridesStore,
+  fieldId: string,
+  irrigationMode: IrrigationMode,
+  cropIds: readonly string[],
+): Record<string, CropSimulatorUserOverride> {
+  const result: Record<string, CropSimulatorUserOverride> = {};
+  for (const cropId of cropIds) {
+    const shared = store.sharedPricesByCropId[cropId];
+    const scoped =
+      store.scopedByContextKey[buildCropSimOverrideKey(fieldId, irrigationMode, cropId)];
+    if (!shared && !scoped) continue;
+    result[cropId] = {
+      ...(shared?.salePriceTryPerKg !== undefined
+        ? { salePriceTryPerKg: shared.salePriceTryPerKg }
+        : {}),
+      ...(scoped ?? {}),
+    };
+  }
+  return result;
+}
+
+export function updateOverridesStoreForContext(
+  store: CropSimulatorOverridesStore,
+  fieldId: string,
+  irrigationMode: IrrigationMode,
+  cropId: string,
+  patch: Partial<CropSimulatorUserOverride>,
+): CropSimulatorOverridesStore {
+  const { salePriceTryPerKg, ...scopedPatch } = patch;
+  const nextShared = { ...store.sharedPricesByCropId };
+  const nextScoped = { ...store.scopedByContextKey };
+
+  if (salePriceTryPerKg !== undefined) {
+    nextShared[cropId] = {
+      ...(nextShared[cropId] ?? {}),
+      salePriceTryPerKg,
+    };
+  }
+
+  if (Object.keys(scopedPatch).length > 0) {
+    const key = buildCropSimOverrideKey(fieldId, irrigationMode, cropId);
+    nextScoped[key] = {
+      ...(nextScoped[key] ?? {}),
+      ...scopedPatch,
+    };
+  }
+
+  return {
+    sharedPricesByCropId: nextShared,
+    scopedByContextKey: nextScoped,
+  };
+}
+
+export function resetOverridesStoreForContext(
+  store: CropSimulatorOverridesStore,
+  fieldId: string,
+  irrigationMode: IrrigationMode,
+  cropId: string,
+): CropSimulatorOverridesStore {
+  const nextShared = { ...store.sharedPricesByCropId };
+  const nextScoped = { ...store.scopedByContextKey };
+  delete nextShared[cropId];
+  delete nextScoped[buildCropSimOverrideKey(fieldId, irrigationMode, cropId)];
+  return {
+    sharedPricesByCropId: nextShared,
+    scopedByContextKey: nextScoped,
+  };
+}
 
 /**
  * Saf besin (N, P₂O₅, K₂O) için yaklaşık ticari gübre birim maliyet karşılıkları (TL / saf kg).
@@ -298,28 +397,447 @@ export const FALLBACK_CROP_ECONOMICS: CropEconomicParams = {
   subsidyPerDekarTry: 0,
 };
 
-export function getDefaultEconomicsForCrop(cropId: string): CropEconomicParams {
-  return CROP_ECONOMICS_DEFAULTS[cropId] ?? FALLBACK_CROP_ECONOMICS;
+/**
+ * Kuru (yarı kurak / nemli-geçiş) ve sulu tarımda değişen girdi maliyet profilleri.
+ * Sulu tarımda hedef verim arttığı için gübre, ilaç (fungisit/zararlı), tohum ve hasat/nakliye
+ * maliyetleri kuru tarıma göre yükselir; yarı kurak kıraçta ise daha düşük girdiyle çalışılır.
+ */
+const DUAL_REGIME_MODE_COST_PROFILES: Record<
+  string,
+  {
+    drySemiArid: Partial<CropEconomicParams>;
+    drySubHumid: Partial<CropEconomicParams>;
+    irrigated: Partial<CropEconomicParams>;
+  }
+> = {
+  bugday: {
+    drySemiArid: {
+      seedCostPerDekarTry: 520,
+      fertilizerCostPerDekarTry: 1100,
+      pesticideCostPerDekarTry: 360,
+      tillageAndFuelPerDekarTry: 1000,
+      harvestCostPerDekarTry: 450,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 560,
+      fertilizerCostPerDekarTry: 1450,
+      pesticideCostPerDekarTry: 480,
+      tillageAndFuelPerDekarTry: 1100,
+      harvestCostPerDekarTry: 520,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 620,
+      fertilizerCostPerDekarTry: 1950,
+      pesticideCostPerDekarTry: 620,
+      tillageAndFuelPerDekarTry: 1200,
+      harvestCostPerDekarTry: 620,
+    },
+  },
+  arpa: {
+    drySemiArid: {
+      seedCostPerDekarTry: 450,
+      fertilizerCostPerDekarTry: 950,
+      pesticideCostPerDekarTry: 300,
+      tillageAndFuelPerDekarTry: 940,
+      harvestCostPerDekarTry: 430,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 500,
+      fertilizerCostPerDekarTry: 1250,
+      pesticideCostPerDekarTry: 400,
+      tillageAndFuelPerDekarTry: 1020,
+      harvestCostPerDekarTry: 490,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 550,
+      fertilizerCostPerDekarTry: 1650,
+      pesticideCostPerDekarTry: 500,
+      tillageAndFuelPerDekarTry: 1120,
+      harvestCostPerDekarTry: 570,
+    },
+  },
+  tritikale: {
+    drySemiArid: {
+      seedCostPerDekarTry: 450,
+      fertilizerCostPerDekarTry: 880,
+      pesticideCostPerDekarTry: 270,
+      tillageAndFuelPerDekarTry: 920,
+      harvestCostPerDekarTry: 430,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 490,
+      fertilizerCostPerDekarTry: 1150,
+      pesticideCostPerDekarTry: 340,
+      tillageAndFuelPerDekarTry: 980,
+      harvestCostPerDekarTry: 480,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 540,
+      fertilizerCostPerDekarTry: 1500,
+      pesticideCostPerDekarTry: 430,
+      tillageAndFuelPerDekarTry: 1080,
+      harvestCostPerDekarTry: 550,
+    },
+  },
+  cavdar: {
+    drySemiArid: {
+      seedCostPerDekarTry: 420,
+      fertilizerCostPerDekarTry: 780,
+      pesticideCostPerDekarTry: 240,
+      tillageAndFuelPerDekarTry: 900,
+      harvestCostPerDekarTry: 420,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 460,
+      fertilizerCostPerDekarTry: 980,
+      pesticideCostPerDekarTry: 290,
+      tillageAndFuelPerDekarTry: 950,
+      harvestCostPerDekarTry: 460,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 500,
+      fertilizerCostPerDekarTry: 1250,
+      pesticideCostPerDekarTry: 350,
+      tillageAndFuelPerDekarTry: 1020,
+      harvestCostPerDekarTry: 520,
+    },
+  },
+  yulaf: {
+    drySemiArid: {
+      seedCostPerDekarTry: 440,
+      fertilizerCostPerDekarTry: 820,
+      pesticideCostPerDekarTry: 250,
+      tillageAndFuelPerDekarTry: 900,
+      harvestCostPerDekarTry: 430,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 480,
+      fertilizerCostPerDekarTry: 1080,
+      pesticideCostPerDekarTry: 320,
+      tillageAndFuelPerDekarTry: 960,
+      harvestCostPerDekarTry: 480,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 530,
+      fertilizerCostPerDekarTry: 1400,
+      pesticideCostPerDekarTry: 400,
+      tillageAndFuelPerDekarTry: 1040,
+      harvestCostPerDekarTry: 540,
+    },
+  },
+  aycicegi: {
+    drySemiArid: {
+      seedCostPerDekarTry: 820,
+      fertilizerCostPerDekarTry: 900,
+      pesticideCostPerDekarTry: 420,
+      tillageAndFuelPerDekarTry: 1100,
+      harvestCostPerDekarTry: 480,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 900,
+      fertilizerCostPerDekarTry: 1150,
+      pesticideCostPerDekarTry: 520,
+      tillageAndFuelPerDekarTry: 1180,
+      harvestCostPerDekarTry: 540,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1020,
+      fertilizerCostPerDekarTry: 1580,
+      pesticideCostPerDekarTry: 680,
+      tillageAndFuelPerDekarTry: 1300,
+      harvestCostPerDekarTry: 640,
+    },
+  },
+  kanola: {
+    drySemiArid: {
+      seedCostPerDekarTry: 750,
+      fertilizerCostPerDekarTry: 1350,
+      pesticideCostPerDekarTry: 580,
+      tillageAndFuelPerDekarTry: 1050,
+      harvestCostPerDekarTry: 520,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 800,
+      fertilizerCostPerDekarTry: 1750,
+      pesticideCostPerDekarTry: 750,
+      tillageAndFuelPerDekarTry: 1150,
+      harvestCostPerDekarTry: 580,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 860,
+      fertilizerCostPerDekarTry: 2150,
+      pesticideCostPerDekarTry: 880,
+      tillageAndFuelPerDekarTry: 1250,
+      harvestCostPerDekarTry: 650,
+    },
+  },
+  nohut: {
+    drySemiArid: {
+      seedCostPerDekarTry: 1080,
+      fertilizerCostPerDekarTry: 600,
+      pesticideCostPerDekarTry: 520,
+      tillageAndFuelPerDekarTry: 920,
+      harvestCostPerDekarTry: 500,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 1120,
+      fertilizerCostPerDekarTry: 680,
+      pesticideCostPerDekarTry: 680, // Nemli bölgede antraknoz fungisit maliyeti artar
+      tillageAndFuelPerDekarTry: 980,
+      harvestCostPerDekarTry: 540,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1180,
+      fertilizerCostPerDekarTry: 780,
+      pesticideCostPerDekarTry: 800,
+      tillageAndFuelPerDekarTry: 1050,
+      harvestCostPerDekarTry: 600,
+    },
+  },
+  mercimek: {
+    drySemiArid: {
+      seedCostPerDekarTry: 960,
+      fertilizerCostPerDekarTry: 560,
+      pesticideCostPerDekarTry: 430,
+      tillageAndFuelPerDekarTry: 880,
+      harvestCostPerDekarTry: 520,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 1000,
+      fertilizerCostPerDekarTry: 640,
+      pesticideCostPerDekarTry: 560,
+      tillageAndFuelPerDekarTry: 940,
+      harvestCostPerDekarTry: 560,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1050,
+      fertilizerCostPerDekarTry: 720,
+      pesticideCostPerDekarTry: 650,
+      tillageAndFuelPerDekarTry: 1000,
+      harvestCostPerDekarTry: 620,
+    },
+  },
+  fig: {
+    drySemiArid: {
+      seedCostPerDekarTry: 630,
+      fertilizerCostPerDekarTry: 520,
+      pesticideCostPerDekarTry: 200,
+      tillageAndFuelPerDekarTry: 820,
+      harvestCostPerDekarTry: 540,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 680,
+      fertilizerCostPerDekarTry: 600,
+      pesticideCostPerDekarTry: 240,
+      tillageAndFuelPerDekarTry: 880,
+      harvestCostPerDekarTry: 620,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 740,
+      fertilizerCostPerDekarTry: 720,
+      pesticideCostPerDekarTry: 280,
+      tillageAndFuelPerDekarTry: 950,
+      harvestCostPerDekarTry: 720,
+    },
+  },
+  'yem-bezelyesi': {
+    drySemiArid: {
+      seedCostPerDekarTry: 700,
+      fertilizerCostPerDekarTry: 540,
+      pesticideCostPerDekarTry: 220,
+      tillageAndFuelPerDekarTry: 820,
+      harvestCostPerDekarTry: 560,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 740,
+      fertilizerCostPerDekarTry: 620,
+      pesticideCostPerDekarTry: 260,
+      tillageAndFuelPerDekarTry: 880,
+      harvestCostPerDekarTry: 640,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 800,
+      fertilizerCostPerDekarTry: 740,
+      pesticideCostPerDekarTry: 300,
+      tillageAndFuelPerDekarTry: 950,
+      harvestCostPerDekarTry: 740,
+    },
+  },
+  aspir: {
+    drySemiArid: {
+      seedCostPerDekarTry: 400,
+      fertilizerCostPerDekarTry: 700,
+      pesticideCostPerDekarTry: 240,
+      tillageAndFuelPerDekarTry: 850,
+      harvestCostPerDekarTry: 440,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 440,
+      fertilizerCostPerDekarTry: 820,
+      pesticideCostPerDekarTry: 320,
+      tillageAndFuelPerDekarTry: 920,
+      harvestCostPerDekarTry: 490,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 480,
+      fertilizerCostPerDekarTry: 1020,
+      pesticideCostPerDekarTry: 380,
+      tillageAndFuelPerDekarTry: 1000,
+      harvestCostPerDekarTry: 560,
+    },
+  },
+  korunga: {
+    drySemiArid: {
+      seedCostPerDekarTry: 500,
+      fertilizerCostPerDekarTry: 520,
+      pesticideCostPerDekarTry: 170,
+      tillageAndFuelPerDekarTry: 720,
+      harvestCostPerDekarTry: 640,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 540,
+      fertilizerCostPerDekarTry: 600,
+      pesticideCostPerDekarTry: 200,
+      tillageAndFuelPerDekarTry: 780,
+      harvestCostPerDekarTry: 720,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 580,
+      fertilizerCostPerDekarTry: 740,
+      pesticideCostPerDekarTry: 240,
+      tillageAndFuelPerDekarTry: 850,
+      harvestCostPerDekarTry: 860,
+    },
+  },
+};
+
+/**
+ * T.C. Tarım ve Orman Bakanlığı 2025 Üretim Yılı Bitkisel Üretim Destekleme Modeli
+ * (Resmî Gazete 29.08.2024, Karar No: 8859) Temel Destek Katsayısı = 244 TL/da.
+ * Ürün kategorisine göre çarpılan temel destek referans tutarlarıdır (TL/da).
+ * Yalnızca kullanıcıya şeffaf öneri (tek tıkla uygulanabilir) olarak sunulur;
+ * çiftçinin kendi ÇKS kayıtları varsa öncelik daima kendi kayıtlarındadır.
+ */
+export const CKS_2025_BASE_RATE_TRY_PER_DEKAR = 244;
+
+export const CKS_2025_BASIC_SUPPORT_CATEGORY_MULTIPLIER: Record<string, number> = {
+  // 2. Kategori (×1.3 = 317 TL/da)
+  bugday: 1.3,
+  arpa: 1.3,
+  // 3. Kategori (×1.5 = 366 TL/da)
+  aycicegi: 1.5,
+  kanola: 1.5,
+  soya: 1.5,
+  fasulye: 1.5,
+  misir: 1.5,
+  'silajlik-misir': 1.5,
+  yonca: 1.5,
+  // 4. Kategori (×2.25 = 549 TL/da)
+  celtik: 2.25,
+  pamuk: 2.25,
+  // 1. Kategori (×1.0 = 244 TL/da)
+  tritikale: 1.0,
+  cavdar: 1.0,
+  yulaf: 1.0,
+  'seker-pancari': 1.0,
+  nohut: 1.0,
+  mercimek: 1.0,
+  fig: 1.0,
+  'yem-bezelyesi': 1.0,
+  aspir: 1.0,
+  patates: 1.0,
+  sogan: 1.0,
+  domates: 1.0,
+  korunga: 1.0,
+};
+
+export function getReferenceBasicSubsidyPerDekar(cropId: string): number {
+  const mult = CKS_2025_BASIC_SUPPORT_CATEGORY_MULTIPLIER[cropId] ?? 1.0;
+  return Math.round(CKS_2025_BASE_RATE_TRY_PER_DEKAR * mult);
 }
 
-export function loadCropSimulatorOverrides(): Record<
-  string,
-  CropSimulatorUserOverride
-> {
-  if (typeof window === 'undefined' || !window.localStorage) return {};
+export function getDefaultEconomicsForCrop(
+  cropId: string,
+  irrigationMode: IrrigationMode = 'dry',
+  rainfallBand: DrylandRainfallBand = 'semi_arid',
+): CropEconomicParams {
+  const base = CROP_ECONOMICS_DEFAULTS[cropId] ?? FALLBACK_CROP_ECONOMICS;
+  const modeProfiles = DUAL_REGIME_MODE_COST_PROFILES[cropId];
+  if (!modeProfiles) return base;
+
+  const modePatch =
+    irrigationMode === 'irrigated'
+      ? modeProfiles.irrigated
+      : rainfallBand === 'sub_humid'
+        ? modeProfiles.drySubHumid
+        : modeProfiles.drySemiArid;
+
+  return {
+    ...base,
+    ...modePatch,
+  };
+}
+
+export function loadCropSimulatorOverrides(): CropSimulatorOverridesStore {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return createEmptyOverridesStore();
+  }
   try {
-    const raw = window.localStorage.getItem(CROP_SIM_OVERRIDES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    return parsed as Record<string, CropSimulatorUserOverride>;
+    const rawV2 = window.localStorage.getItem(CROP_SIM_OVERRIDES_STORAGE_KEY);
+    if (rawV2) {
+      const parsed = JSON.parse(rawV2) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const record = parsed as Partial<CropSimulatorOverridesStore>;
+        return {
+          sharedPricesByCropId:
+            record.sharedPricesByCropId &&
+            typeof record.sharedPricesByCropId === 'object' &&
+            !Array.isArray(record.sharedPricesByCropId)
+              ? record.sharedPricesByCropId
+              : {},
+          scopedByContextKey:
+            record.scopedByContextKey &&
+            typeof record.scopedByContextKey === 'object' &&
+            !Array.isArray(record.scopedByContextKey)
+              ? record.scopedByContextKey
+              : {},
+        };
+      }
+    }
+
+    // Eski v1 deposundan yalnızca piyasa satış fiyatlarını güvenle taşı;
+    // tarla/kuru-sulu ayrımı olmayan eski verim ve maliyetleri taşıma
+    const rawV1 = window.localStorage.getItem(LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY);
+    if (rawV1) {
+      const parsedV1 = JSON.parse(rawV1) as unknown;
+      if (parsedV1 && typeof parsedV1 === 'object' && !Array.isArray(parsedV1)) {
+        const migrated = createEmptyOverridesStore();
+        for (const [cropId, val] of Object.entries(
+          parsedV1 as Record<string, CropSimulatorUserOverride>,
+        )) {
+          if (
+            val &&
+            typeof val.salePriceTryPerKg === 'number' &&
+            Number.isFinite(val.salePriceTryPerKg) &&
+            val.salePriceTryPerKg >= 0
+          ) {
+            migrated.sharedPricesByCropId[cropId] = {
+              salePriceTryPerKg: val.salePriceTryPerKg,
+            };
+          }
+        }
+        return migrated;
+      }
+    }
+
+    return createEmptyOverridesStore();
   } catch {
-    return {};
+    return createEmptyOverridesStore();
   }
 }
 
 export function saveCropSimulatorOverrides(
-  overrides: Record<string, CropSimulatorUserOverride>,
+  overrides: CropSimulatorOverridesStore,
 ): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
   try {

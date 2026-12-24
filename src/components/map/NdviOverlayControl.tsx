@@ -27,7 +27,7 @@ export function NdviOverlayControl({
   return (
     <div
       data-testid="ndvi-overlay-panel"
-      className="w-64 rounded-2xl border border-emerald-200 bg-white/95 p-3 shadow-lg backdrop-blur"
+      className="w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-emerald-200 bg-white/95 p-3 shadow-lg backdrop-blur"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">

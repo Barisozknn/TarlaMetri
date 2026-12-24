@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Calculator, Loader2, Sprout } from 'lucide-react';
+import { Compass, Loader2, Sprout } from 'lucide-react';
 import type { IrrigationMode } from '../../constants/agronomicStandards';
 import type {
   CropSeason,
@@ -7,6 +7,7 @@ import type {
   FieldActivity,
   FinancialRecord,
   SoilAnalysis,
+  SubsidyRecord,
 } from '../../types';
 import { FieldList } from './FieldList';
 
@@ -26,6 +27,7 @@ interface FieldsTabContainerProps {
   activities: FieldActivity[];
   soilAnalyses: SoilAnalysis[];
   financialRecords: FinancialRecord[];
+  subsidies?: SubsidyRecord[];
   simulatorPreset?: {
     fieldId?: string | null;
     cropId?: string | null;
@@ -48,6 +50,7 @@ export function FieldsTabContainer({
   activities,
   soilAnalyses,
   financialRecords,
+  subsidies = [],
   simulatorPreset,
   onOpenImport,
   onStartDrawOnMap,
@@ -99,7 +102,7 @@ export function FieldsTabContainer({
               : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900',
           ].join(' ')}
         >
-          <Calculator className="h-4 w-4" />
+          <Compass className="h-4 w-4" />
           <span>Ne Eksem? Simülatör</span>
         </button>
       </div>
@@ -131,6 +134,7 @@ export function FieldsTabContainer({
             seasons={seasons}
             soilAnalyses={soilAnalyses}
             financialRecords={financialRecords}
+            subsidies={subsidies}
             initialFieldId={simulatorPreset?.fieldId ?? null}
             initialCropId={simulatorPreset?.cropId ?? null}
             initialIrrigationMode={simulatorPreset?.irrigationMode}

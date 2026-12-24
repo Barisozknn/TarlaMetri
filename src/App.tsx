@@ -1008,6 +1008,7 @@ export function App() {
             activities={activities}
             soilAnalyses={soilAnalyses}
             financialRecords={financialRecords}
+            subsidies={subsidyRecords}
             simulatorPreset={simulatorPreset}
             onOpenImport={handleOpenImport}
             onStartDrawOnMap={handleStartDrawFromList}

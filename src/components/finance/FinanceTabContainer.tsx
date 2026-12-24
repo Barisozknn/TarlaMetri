@@ -66,16 +66,6 @@ export function FinanceTabContainer({
         >
           <Wallet className="h-4 w-4" />
           <span>Gelir &amp; Gider</span>
-          <span
-            className={[
-              'rounded-full px-2 py-0.5 text-[11px] font-extrabold',
-              activeSubTab === 'ledger'
-                ? 'bg-white/20 text-white'
-                : 'bg-stone-100 text-stone-700',
-            ].join(' ')}
-          >
-            {records.length}
-          </span>
         </button>
 
         <button
@@ -92,16 +82,6 @@ export function FinanceTabContainer({
         >
           <Landmark className="h-4 w-4" />
           <span>Tarım Destekleri (ÇKS)</span>
-          <span
-            className={[
-              'rounded-full px-2 py-0.5 text-[11px] font-extrabold',
-              activeSubTab === 'subsidies'
-                ? 'bg-white/20 text-white'
-                : 'bg-stone-100 text-stone-700',
-            ].join(' ')}
-          >
-            {subsidies.length}
-          </span>
         </button>
       </div>
 
