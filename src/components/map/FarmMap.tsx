@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import { Plus, Minus, Compass, Maximize2, Upload, PenTool, Palette, Tag } from 'lucide-react';
+import { Plus, Minus, Compass, Maximize2, Upload, PenTool, Palette, Tag, Satellite } from 'lucide-react';
 import {
   getFieldDisplayColor,
   getFieldUsageBadgeText,
@@ -14,6 +14,11 @@ import {
 } from '../../constants/mapLayers';
 import { useGeolocation } from '../../hooks/useGeolocation';
 import type { PlaceSearchResult } from '../../services/geocodingService';
+import {
+  buildNdviTileUrlTemplate,
+  searchSentinel2Scenes,
+  type NdviSceneItem,
+} from '../../services/ndviService';
 import type { CropSeason, Field, FieldActivity } from '../../types';
 import type { PolygonGeometry } from '../../types/geojson';
 import {
@@ -36,6 +41,7 @@ import {
   LocationErrorToast,
 } from './LiveLocationControl';
 import { MapPlaceSearch } from './MapPlaceSearch';
+import { NdviOverlayControl } from './NdviOverlayControl';
 import {
   MIN_MANUAL_DRAW_AREA_DEKAR,
   PolygonDrawer,
@@ -45,6 +51,9 @@ import {
 const GPS_ACCURACY_SOURCE_ID = 'tarlametri-gps-accuracy-source';
 const GPS_ACCURACY_FILL_LAYER_ID = 'tarlametri-gps-accuracy-fill';
 const GPS_ACCURACY_LINE_LAYER_ID = 'tarlametri-gps-accuracy-line';
+
+const NDVI_SOURCE_ID = 'tarlametri-ndvi-raster-source';
+const NDVI_LAYER_ID = 'tarlametri-ndvi-raster-layer';
 
 const FIELDS_SOURCE_ID = 'tarlametri-fields-source';
 const FIELDS_OWN_FILL_LAYER_ID = 'tarlametri-fields-own-fill';
@@ -358,6 +367,15 @@ export function FarmMap({
   const [activeLayer, setActiveLayer] = useState<MapLayerId>('hybrid');
   const [colorMode, setColorMode] = useState<'crop' | 'custom'>('crop');
   const [showFieldLabels, setShowFieldLabels] = useState(true);
+  const [ndviEnabled, setNdviEnabled] = useState(false);
+  const [ndviScenes, setNdviScenes] = useState<NdviSceneItem[]>([]);
+  const [selectedNdviSceneId, setSelectedNdviSceneId] = useState<string | null>(null);
+  const [ndviOpacity, setNdviOpacity] = useState(0.78);
+  const [ndviLoading, setNdviLoading] = useState(false);
+  const [ndviError, setNdviError] = useState<string | null>(null);
+  const ndviReqSeqRef = useRef(0);
+  const ndviAbortRef = useRef<AbortController | null>(null);
+
   const [followUser, setFollowUser] = useState(false);
   const [mapReadyTick, setMapReadyTick] = useState(0);
   const [viewportTick, setViewportTick] = useState(0);
@@ -514,6 +532,107 @@ export function FarmMap({
       );
     }
   }, []);
+
+  const loadNdviScenes = useCallback(
+    async (
+      forceRefresh = false,
+      preferredSceneId?: string,
+      explicitBbox?: [number, number, number, number],
+    ) => {
+      ndviAbortRef.current?.abort();
+      const seq = ++ndviReqSeqRef.current;
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      ndviAbortRef.current = controller;
+
+      let targetBbox: [number, number, number, number];
+      if (explicitBbox) {
+        targetBbox = explicitBbox;
+      } else if (selectedField) {
+        targetBbox = calculateBbox(selectedField.geometry);
+      } else if (fields.length > 0) {
+        let minLng = Infinity;
+        let minLat = Infinity;
+        let maxLng = -Infinity;
+        let maxLat = -Infinity;
+        for (const f of fields) {
+          const [w, s, e, n] = calculateBbox(f.geometry);
+          if (w < minLng) minLng = w;
+          if (s < minLat) minLat = s;
+          if (e > maxLng) maxLng = e;
+          if (n > maxLat) maxLat = n;
+        }
+        targetBbox =
+          Number.isFinite(minLng) && Number.isFinite(minLat)
+            ? [minLng, minLat, maxLng, maxLat]
+            : [lastViewRef.current.lng - 0.05, lastViewRef.current.lat - 0.05, lastViewRef.current.lng + 0.05, lastViewRef.current.lat + 0.05];
+      } else {
+        const c = mapRef.current?.getCenter?.() ?? {
+          lng: lastViewRef.current.lng,
+          lat: lastViewRef.current.lat,
+        };
+        targetBbox = [c.lng - 0.05, c.lat - 0.05, c.lng + 0.05, c.lat + 0.05];
+      }
+
+      setNdviLoading(true);
+      setNdviError(null);
+      try {
+        const { scenes } = await searchSentinel2Scenes(targetBbox, {
+          daysBack: 180,
+          maxScenes: 10,
+          forceRefresh,
+          signal: controller?.signal,
+        });
+        if (ndviReqSeqRef.current !== seq || controller?.signal.aborted) return;
+        setNdviScenes(scenes);
+        if (preferredSceneId && scenes.some((s) => s.id === preferredSceneId)) {
+          setSelectedNdviSceneId(preferredSceneId);
+        } else if (scenes.length > 0) {
+          setSelectedNdviSceneId((prev) =>
+            prev && scenes.some((s) => s.id === prev) ? prev : scenes[0].id,
+          );
+        } else {
+          setSelectedNdviSceneId(null);
+        }
+      } catch (err) {
+        if (ndviReqSeqRef.current !== seq || controller?.signal.aborted) return;
+        setNdviError(
+          err instanceof Error ? err.message : 'Uydu NDVI katmanı yüklenemedi.',
+        );
+      } finally {
+        if (ndviReqSeqRef.current === seq) {
+          setNdviLoading(false);
+        }
+      }
+    },
+    [selectedField, fields],
+  );
+
+  useEffect(() => {
+    return () => {
+      ndviAbortRef.current?.abort();
+    };
+  }, []);
+
+  const handleToggleNdvi = useCallback(() => {
+    setNdviEnabled((prev) => {
+      const next = !prev;
+      if (next) {
+        void loadNdviScenes(false);
+      }
+      return next;
+    });
+  }, [loadNdviScenes]);
+
+  const handleShowFieldNdviOnMap = useCallback(
+    (field: Field, sceneId: string) => {
+      focusOnField(field);
+      setNdviEnabled(true);
+      setSelectedNdviSceneId(sceneId);
+      void loadNdviScenes(false, sceneId, calculateBbox(field.geometry));
+    },
+    [focusOnField, loadNdviScenes],
+  );
 
   // Harita kurulumu
   useEffect(() => {
@@ -993,8 +1112,8 @@ export function FarmMap({
         map.setPaintProperty(FIELDS_OWN_FILL_LAYER_ID, 'fill-opacity', [
           'case',
           ['==', ['get', 'id'], targetId],
-          0.4,
-          0.26,
+          ndviEnabled ? 0.08 : 0.4,
+          ndviEnabled ? 0.05 : 0.26,
         ]);
       }
     }
@@ -1002,7 +1121,68 @@ export function FarmMap({
     fieldLabelMarkersMapRef.current.forEach(({ el, field }, id) => {
       el.className = getFieldLabelClassName(field, id === selectedFieldId);
     });
-  }, [selectedFieldId, mapReadyTick]);
+  }, [selectedFieldId, ndviEnabled, mapReadyTick]);
+
+  // 4) Sentinel-2 NDVI raster katmanını haritaya ekle / güncelle / kaldır
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+
+    const removeExisting = () => {
+      if (typeof map.removeLayer === 'function' && map.getLayer(NDVI_LAYER_ID)) {
+        map.removeLayer(NDVI_LAYER_ID);
+      }
+      if (typeof map.removeSource === 'function' && map.getSource(NDVI_SOURCE_ID)) {
+        map.removeSource(NDVI_SOURCE_ID);
+      }
+    };
+
+    if (!ndviEnabled || !selectedNdviSceneId) {
+      removeExisting();
+      return;
+    }
+
+    removeExisting();
+    map.addSource(NDVI_SOURCE_ID, {
+      type: 'raster',
+      tiles: [buildNdviTileUrlTemplate(selectedNdviSceneId)],
+      tileSize: 256,
+      minzoom: 5,
+      maxzoom: 16,
+      attribution: 'ESA Copernicus Sentinel-2 • Microsoft Planetary Computer',
+    });
+
+    const beforeLayer = map.getLayer(FIELDS_NEIGHBOR_FILL_LAYER_ID)
+      ? FIELDS_NEIGHBOR_FILL_LAYER_ID
+      : undefined;
+    map.addLayer(
+      {
+        id: NDVI_LAYER_ID,
+        type: 'raster',
+        source: NDVI_SOURCE_ID,
+        paint: {
+          'raster-opacity': ndviOpacity,
+          'raster-fade-duration': 200,
+        },
+      },
+      beforeLayer,
+    );
+  }, [ndviEnabled, selectedNdviSceneId, mapReadyTick]);
+
+  // NDVI şeffaflığını karoları yeniden indirmeden anlık güncelle
+  useEffect(() => {
+    const map = mapRef.current;
+    if (
+      !map ||
+      !mapLoadedRef.current ||
+      !ndviEnabled ||
+      typeof map.setPaintProperty !== 'function' ||
+      !map.getLayer(NDVI_LAYER_ID)
+    ) {
+      return;
+    }
+    map.setPaintProperty(NDVI_LAYER_ID, 'raster-opacity', ndviOpacity);
+  }, [ndviOpacity, ndviEnabled]);
 
   // Seçili tarlaya dışarıdan odaklanma isteği (yeni yükleme veya "Haritada Gör")
   useEffect(() => {
@@ -1364,11 +1544,47 @@ export function FarmMap({
             </span>
           </button>
 
+          <button
+            type="button"
+            data-testid="map-ndvi-toggle-btn"
+            onClick={handleToggleNdvi}
+            aria-label="Uydu bitki sağlığı (NDVI) katmanını aç veya kapat"
+            aria-pressed={ndviEnabled}
+            title="Sentinel-2 Uydu Bitki Sağlığı (NDVI) Haritası"
+            className={[
+              'flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98]',
+              ndviEnabled
+                ? 'border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-800'
+                : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
+            ].join(' ')}
+          >
+            <Satellite
+              className={ndviEnabled ? 'h-4 w-4 text-amber-300' : 'h-4 w-4 text-emerald-700'}
+              aria-hidden="true"
+            />
+            <span className="hidden sm:inline">NDVI</span>
+          </button>
+
           <LayerSwitcher activeLayer={activeLayer} onSelectLayer={setActiveLayer} />
         </div>
 
+        {/* Uydu NDVI Kontrol Paneli */}
+        {ndviEnabled && (
+          <NdviOverlayControl
+            scenes={ndviScenes}
+            selectedSceneId={selectedNdviSceneId}
+            opacity={ndviOpacity}
+            loading={ndviLoading}
+            error={ndviError}
+            onSelectScene={setSelectedNdviSceneId}
+            onChangeOpacity={setNdviOpacity}
+            onRefresh={() => void loadNdviScenes(true)}
+            onClose={() => setNdviEnabled(false)}
+          />
+        )}
+
         {/* Canlı Ürün Renk Lejandı */}
-        {colorMode === 'crop' && cropLegendItems.length > 0 && (
+        {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
           <div
             data-testid="crop-color-legend"
             className="max-w-[200px] rounded-xl border border-stone-200/80 bg-white/92 p-2.5 shadow-md backdrop-blur"
@@ -1470,6 +1686,7 @@ export function FarmMap({
           onDeleteSeason={onDeleteSeason}
           onAddActivity={onQuickActionForField}
           onOpenPhotos={onOpenPhotosForField}
+          onShowNdviOnMap={handleShowFieldNdviOnMap}
         />
       )}
 

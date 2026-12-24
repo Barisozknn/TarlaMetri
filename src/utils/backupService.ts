@@ -13,7 +13,10 @@ import type {
   Field,
   FieldActivity,
   FinancialRecord,
+  Machine,
+  MachineLog,
   SoilAnalysis,
+  SubsidyRecord,
 } from '../types';
 import type { Geometry, Position } from '../types/geojson';
 import {
@@ -23,12 +26,15 @@ import {
   sanitizeCropSeasonRecord,
   sanitizeFieldRecord,
   sanitizeFinancialRecord,
+  sanitizeMachineLogRecord,
+  sanitizeMachineRecord,
   sanitizeSoilAnalysisRecord,
+  sanitizeSubsidyRecord,
 } from './cloudSchemaLimits';
 import { calculateAreaDekar, calculateCenter } from './geoCalculations';
 
 export const BACKUP_FORMAT_SIGNATURE = 'tarlametri-backup';
-export const BACKUP_SCHEMA_VERSION = 2;
+export const BACKUP_SCHEMA_VERSION = 3;
 
 export interface TarlaMetriBackupFile {
   format: typeof BACKUP_FORMAT_SIGNATURE;
@@ -40,6 +46,9 @@ export interface TarlaMetriBackupFile {
     field_activities: FieldActivity[];
     soil_analyses: SoilAnalysis[];
     financial_records?: FinancialRecord[];
+    subsidy_records?: SubsidyRecord[];
+    machines?: Machine[];
+    machine_logs?: MachineLog[];
   };
 }
 
@@ -49,6 +58,9 @@ export interface RestoreSummary {
   activitiesCount: number;
   soilAnalysesCount: number;
   financialRecordsCount: number;
+  subsidyRecordsCount: number;
+  machinesCount: number;
+  machineLogsCount: number;
   mode: 'replace' | 'merge';
 }
 
@@ -64,12 +76,18 @@ export async function exportDatabaseBackup(
     field_activities,
     soil_analyses,
     financial_records,
+    subsidy_records,
+    machines,
+    machine_logs,
   ] = await Promise.all([
     targetDb.fields.toArray(),
     targetDb.crop_seasons.toArray(),
     targetDb.field_activities.toArray(),
     targetDb.soil_analyses.toArray(),
     targetDb.financial_records.toArray(),
+    targetDb.subsidy_records.toArray(),
+    targetDb.machines.toArray(),
+    targetDb.machine_logs.toArray(),
   ]);
 
   const hydratedActivities = await hydrateActivityPhotos(
@@ -87,6 +105,9 @@ export async function exportDatabaseBackup(
       field_activities: hydratedActivities,
       soil_analyses,
       financial_records,
+      subsidy_records,
+      machines,
+      machine_logs,
     },
   };
 }
@@ -313,6 +334,55 @@ export function parseAndValidateBackup(rawText: string): TarlaMetriBackupFile {
     }
   }
 
+  const validatedSubsidies: SubsidyRecord[] = [];
+  if (data.subsidy_records !== undefined) {
+    if (!Array.isArray(data.subsidy_records)) {
+      throw new Error('Yedek dosyasındaki tarım desteği (ÇKS) kayıtları geçersiz.');
+    }
+    for (const sub of data.subsidy_records) {
+      if (
+        !isRecordWithId(sub) ||
+        typeof sub.expectedAmountTry !== 'number' ||
+        !Number.isFinite(sub.expectedAmountTry) ||
+        sub.expectedAmountTry < 0
+      ) {
+        throw new Error('Yedek dosyasındaki tarım desteği (ÇKS) kayıtlarından biri geçersiz.');
+      }
+      validatedSubsidies.push(sanitizeSubsidyRecord(sub));
+    }
+  }
+
+  const validatedMachines: Machine[] = [];
+  if (data.machines !== undefined) {
+    if (!Array.isArray(data.machines)) {
+      throw new Error('Yedek dosyasındaki makine kayıtları geçersiz.');
+    }
+    for (const m of data.machines) {
+      if (!isRecordWithId(m) || typeof m.name !== 'string' || !m.name.trim()) {
+        throw new Error('Yedek dosyasındaki makine kayıtlarından biri geçersiz.');
+      }
+      validatedMachines.push(sanitizeMachineRecord(m));
+    }
+  }
+
+  const validatedMachineLogs: MachineLog[] = [];
+  if (data.machine_logs !== undefined) {
+    if (!Array.isArray(data.machine_logs)) {
+      throw new Error('Yedek dosyasındaki makine bakım/yakıt kayıtları geçersiz.');
+    }
+    for (const log of data.machine_logs) {
+      if (
+        !isRecordWithId(log) ||
+        typeof log.machineId !== 'string' ||
+        !log.machineId.trim() ||
+        !isValidIsoDateString(log.date)
+      ) {
+        throw new Error('Yedek dosyasındaki makine bakım/yakıt kayıtlarından biri geçersiz.');
+      }
+      validatedMachineLogs.push(sanitizeMachineLogRecord(log));
+    }
+  }
+
   return {
     format: BACKUP_FORMAT_SIGNATURE,
     version: candidate.version,
@@ -326,6 +396,9 @@ export function parseAndValidateBackup(rawText: string): TarlaMetriBackupFile {
       field_activities: validatedActivities,
       soil_analyses: validatedSoils,
       financial_records: validatedFinances,
+      subsidy_records: validatedSubsidies,
+      machines: validatedMachines,
+      machine_logs: validatedMachineLogs,
     },
   };
 }
@@ -349,6 +422,9 @@ export async function restoreDatabaseBackup(
     field_activities,
     soil_analyses,
     financial_records = [],
+    subsidy_records = [],
+    machines = [],
+    machine_logs = [],
   } = backup.data;
 
   // İşlemlerdeki Base64 fotoğrafları transaction başlamadan önce ayrıştır
@@ -379,6 +455,9 @@ export async function restoreDatabaseBackup(
       targetDb.activity_photos,
       targetDb.soil_analyses,
       targetDb.financial_records,
+      targetDb.subsidy_records,
+      targetDb.machines,
+      targetDb.machine_logs,
       targetDb.sync_deletions,
       targetDb.sync_meta,
     ],
@@ -394,6 +473,9 @@ export async function restoreDatabaseBackup(
           existingActIds,
           existingSoilIds,
           existingFinIds,
+          existingSubIds,
+          existingMachineIds,
+          existingMachineLogIds,
           existingMetas,
         ] = await Promise.all([
           targetDb.fields.toCollection().primaryKeys() as Promise<string[]>,
@@ -401,6 +483,9 @@ export async function restoreDatabaseBackup(
           targetDb.field_activities.toCollection().primaryKeys() as Promise<string[]>,
           targetDb.soil_analyses.toCollection().primaryKeys() as Promise<string[]>,
           targetDb.financial_records.toCollection().primaryKeys() as Promise<string[]>,
+          targetDb.subsidy_records.toCollection().primaryKeys() as Promise<string[]>,
+          targetDb.machines.toCollection().primaryKeys() as Promise<string[]>,
+          targetDb.machine_logs.toCollection().primaryKeys() as Promise<string[]>,
           targetDb.sync_meta.toArray(),
         ]);
 
@@ -410,6 +495,9 @@ export async function restoreDatabaseBackup(
           field_activities: new Set(field_activities.map((a) => a.id)),
           soil_analyses: new Set(soil_analyses.map((s) => s.id)),
           financial_records: new Set(financial_records.map((r) => r.id)),
+          subsidy_records: new Set(subsidy_records.map((r) => r.id)),
+          machines: new Set(machines.map((m) => m.id)),
+          machine_logs: new Set(machine_logs.map((l) => l.id)),
         };
 
         const knownIdsByCol: Record<SyncableCollectionName, Set<string>> = {
@@ -418,6 +506,9 @@ export async function restoreDatabaseBackup(
           field_activities: new Set(existingActIds),
           soil_analyses: new Set(existingSoilIds),
           financial_records: new Set(existingFinIds),
+          subsidy_records: new Set(existingSubIds),
+          machines: new Set(existingMachineIds),
+          machine_logs: new Set(existingMachineLogIds),
         };
 
         for (const meta of existingMetas) {
@@ -434,6 +525,9 @@ export async function restoreDatabaseBackup(
           'field_activities',
           'soil_analyses',
           'financial_records',
+          'subsidy_records',
+          'machines',
+          'machine_logs',
         ];
         replacementDeletions = [];
         for (const colName of collections) {
@@ -456,6 +550,9 @@ export async function restoreDatabaseBackup(
         await targetDb.activity_photos.clear();
         await targetDb.soil_analyses.clear();
         await targetDb.financial_records.clear();
+        await targetDb.subsidy_records.clear();
+        await targetDb.machines.clear();
+        await targetDb.machine_logs.clear();
         await targetDb.sync_deletions.clear();
       } else {
         const restoredKeys = [
@@ -464,6 +561,9 @@ export async function restoreDatabaseBackup(
           ...field_activities.map((a) => `field_activities:${a.id}`),
           ...soil_analyses.map((s) => `soil_analyses:${s.id}`),
           ...financial_records.map((r) => `financial_records:${r.id}`),
+          ...subsidy_records.map((r) => `subsidy_records:${r.id}`),
+          ...machines.map((m) => `machines:${m.id}`),
+          ...machine_logs.map((l) => `machine_logs:${l.id}`),
         ];
         if (restoredKeys.length > 0) {
           await targetDb.sync_deletions.bulkDelete(restoredKeys);
@@ -503,6 +603,15 @@ export async function restoreDatabaseBackup(
       if (financial_records.length > 0) {
         await targetDb.financial_records.bulkPut(financial_records);
       }
+      if (subsidy_records.length > 0) {
+        await targetDb.subsidy_records.bulkPut(subsidy_records);
+      }
+      if (machines.length > 0) {
+        await targetDb.machines.bulkPut(machines);
+      }
+      if (machine_logs.length > 0) {
+        await targetDb.machine_logs.bulkPut(machine_logs);
+      }
     },
   );
 
@@ -512,6 +621,9 @@ export async function restoreDatabaseBackup(
     activitiesCount: field_activities.length,
     soilAnalysesCount: soil_analyses.length,
     financialRecordsCount: financial_records.length,
+    subsidyRecordsCount: subsidy_records.length,
+    machinesCount: machines.length,
+    machineLogsCount: machine_logs.length,
     mode,
   };
 }
@@ -529,6 +641,9 @@ export async function clearAllLocalData(
       targetDb.soil_analyses,
       targetDb.weather_cache,
       targetDb.financial_records,
+      targetDb.subsidy_records,
+      targetDb.machines,
+      targetDb.machine_logs,
       targetDb.sync_deletions,
       targetDb.sync_meta,
     ],
@@ -540,6 +655,9 @@ export async function clearAllLocalData(
       await targetDb.soil_analyses.clear();
       await targetDb.weather_cache.clear();
       await targetDb.financial_records.clear();
+      await targetDb.subsidy_records.clear();
+      await targetDb.machines.clear();
+      await targetDb.machine_logs.clear();
       await targetDb.sync_deletions.clear();
       await targetDb.sync_meta.clear();
     },

@@ -149,6 +149,26 @@ const TAB_DETAILS: Record<
       },
     ],
   },
+  machinery: {
+    badge: 'Faz 5 Hazırlığı',
+    headline: 'Traktör & Makine Bakım ve Yakıt Defteri',
+    summary:
+      'Traktör ve ekipmanların çalışma saatini, yağ-filtre bakım periyotlarını, arıza/tamir masraflarını ve dekar başına ortalama mazot tüketimini takip edin.',
+    features: [
+      {
+        title: 'Bakım Hatırlatıcı',
+        detail: 'Çalışma saatine göre yaklaşan ve geciken yağ-filtre bakımlarını anında görün.',
+      },
+      {
+        title: 'Dekara Mazot (L/da)',
+        detail: 'Yakıt kayıtlarından sezonluk dekar başı ve saat başı mazot ortalamasını izleyin.',
+      },
+      {
+        title: 'Finans Entegrasyonu',
+        detail: 'Yakıt ve tamir masraflarını tek tıkla Gelir & Gider defterine yansıtın.',
+      },
+    ],
+  },
   reports: {
     badge: 'Aşama 7 Hazırlığı',
     headline: 'Verim Karşılaştırması, Gübre Özeti ve Raporlama',

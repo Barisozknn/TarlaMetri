@@ -113,6 +113,9 @@ describe('backupService — .tarlametri.json Yedekleme ve Geri Yükleme Bütünl
       activitiesCount: 2, // ekim + gübreleme
       soilAnalysesCount: 1,
       financialRecordsCount: 0,
+      subsidyRecordsCount: 0,
+      machinesCount: 0,
+      machineLogsCount: 0,
       mode: 'replace',
     });
 

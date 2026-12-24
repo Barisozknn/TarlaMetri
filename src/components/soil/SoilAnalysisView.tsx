@@ -8,6 +8,7 @@ import {
   Sprout,
   GitCompare,
 } from 'lucide-react';
+import type { IrrigationMode } from '../../constants/agronomicStandards';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import {
@@ -31,6 +32,11 @@ interface SoilAnalysisViewProps {
   onEditAnalysis?: (analysis: SoilAnalysis) => void;
   onDeleteAnalysis: (id: string) => void;
   onRecordFertilizerStep?: (prefill: FertilizerStepPrefill) => void;
+  onSimulateCropProfit?: (
+    fieldId: string,
+    cropId: string,
+    irrigationMode: IrrigationMode,
+  ) => void;
 }
 
 type SoilSubTab = 'analyses' | 'advisor' | 'comparison';
@@ -47,6 +53,7 @@ export function SoilAnalysisView({
   onEditAnalysis,
   onDeleteAnalysis,
   onRecordFertilizerStep,
+  onSimulateCropProfit,
 }: SoilAnalysisViewProps) {
   const actionableFields = useMemo(
     () => fields.filter((f) => f.ownershipType !== 'neighbor'),
@@ -448,6 +455,7 @@ export function SoilAnalysisView({
             activities={activities}
             selectedFieldFilter={selectedFieldFilter}
             onRecordFertilizerStep={onRecordFertilizerStep}
+            onSimulateCropProfit={onSimulateCropProfit}
           />
         ) : (
           <div

@@ -7,6 +7,7 @@ export type TabId =
   | 'soil'
   | 'weather'
   | 'finance'
+  | 'machinery'
   | 'reports'
   | 'settings';
 
@@ -212,6 +213,8 @@ export interface FinancialRecord {
   seasonId?: string;
   activityId?: string;
   soilAnalysisId?: string;
+  subsidyId?: string;
+  machineLogId?: string;
   recordType: FinancialRecordType;
   category: string;
   date: string;
@@ -221,6 +224,84 @@ export interface FinancialRecord {
   unitPriceTry?: number;
   counterparty?: string;
   notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type SubsidyType =
+  | 'temel_mazot_gubre'
+  | 'planli_uretim'
+  | 'fark_odemesi'
+  | 'sertifikali_tohum'
+  | 'organik_iyi_tarim'
+  | 'diger';
+
+export type SubsidyStatus = 'planned' | 'applied' | 'approved' | 'paid';
+
+export interface SubsidyRecord {
+  id: string;
+  fieldId?: string;
+  seasonLabel: string;
+  subsidyYear: number;
+  subsidyType: SubsidyType;
+  cropName?: string;
+  areaDekar?: number;
+  unitRateTryPerDekar?: number;
+  expectedAmountTry: number;
+  receivedAmountTry?: number;
+  status: SubsidyStatus;
+  applicationDate?: string;
+  paymentDate?: string;
+  linkedFinancialRecordId?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MachineType =
+  | 'tractor'
+  | 'harvester'
+  | 'sprayer'
+  | 'seeder'
+  | 'pump'
+  | 'implement'
+  | 'other';
+
+export type MachineMeterUnit = 'hours' | 'km';
+
+export interface Machine {
+  id: string;
+  name: string;
+  machineType: MachineType;
+  brandModel?: string;
+  plateOrSerial?: string;
+  year?: number;
+  meterUnit: MachineMeterUnit;
+  currentMeter: number;
+  maintenanceInterval: number;
+  lastMaintenanceMeter: number;
+  lastMaintenanceDate?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type MachineLogType = 'fuel' | 'maintenance' | 'repair';
+
+export interface MachineLog {
+  id: string;
+  machineId: string;
+  logType: MachineLogType;
+  date: string;
+  meterReading?: number;
+  fuelLitres?: number;
+  fuelPricePerLitre?: number;
+  costTry?: number;
+  fieldId?: string;
+  seasonId?: string;
+  serviceOrVendor?: string;
+  description: string;
+  linkedFinancialRecordId?: string;
   createdAt: string;
   updatedAt: string;
 }

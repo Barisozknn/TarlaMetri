@@ -248,4 +248,59 @@ describe('weatherService — Open-Meteo API & Çevrimdışı Önbellek Testleri'
     expect(fallback.offlineFallback).toBe(true);
     expect(fallback.forecast.hourly[0].temperatureC).toBe(17.5);
   });
+
+  it('Faz 1: sezonluk iklim verisinde sıcaklık (min/maks), don günleri, kurak gün serisi ve ET₀ su dengesini birleştirir', async () => {
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('archive-api.open-meteo.com')) {
+        expect(url).toContain('temperature_2m_max');
+        expect(url).toContain('temperature_2m_min');
+        expect(url).toContain('et0_fao_evapotranspiration');
+        return {
+          ok: true,
+          json: async () => ({
+            daily: {
+              time: ['2026-04-01', '2026-04-02', '2026-04-03'],
+              precipitation_sum: [15.0, 0.0, 0.0],
+              temperature_2m_max: [18.0, 36.0, 22.0],
+              temperature_2m_min: [-1.5, 14.0, 8.0],
+              et0_fao_evapotranspiration: [3.0, 6.5, 4.5],
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          daily: {
+            time: ['2026-04-08', '2026-04-09'],
+            precipitation_sum: [0.0, 0.0],
+            temperature_2m_max: [24.0, 25.0],
+            temperature_2m_min: [9.0, 10.0],
+            et0_fao_evapotranspiration: [4.0, 4.0],
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const res = await fetchSeasonalRainfall(
+      'f-climate-1',
+      37.572,
+      32.7758,
+      '2026-04-01',
+      undefined,
+      {
+        targetDb: testDb,
+        fetchImpl: mockFetch,
+        today: new Date(2026, 3, 9), // 9 Nisan 2026
+      },
+    );
+
+    expect(res.summary.totalPrecipitationMm).toBe(15);
+    expect(res.summary.frostDaysCount).toBe(1); // 2026-04-01 (-1.5°C)
+    expect(res.summary.heatStressDaysCount).toBe(1); // 2026-04-02 (36°C)
+    expect(res.summary.dryDaysSinceLastRain).toBe(8); // 2026-04-01 -> 2026-04-09
+    expect(res.summary.totalEt0Mm).toBe(22); // 3 + 6.5 + 4.5 + 4 + 4
+    expect(res.summary.waterBalanceMm).toBe(-7); // 15 - 22
+    expect(res.summary.dailyPoints).toHaveLength(5);
+  });
 });

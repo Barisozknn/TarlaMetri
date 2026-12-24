@@ -6,8 +6,15 @@ import type {
   FieldLeaseInfo,
   FieldPhoto,
   FinancialRecord,
+  Machine,
+  MachineLog,
+  MachineLogType,
+  MachineType,
   PhotoTag,
   SoilAnalysis,
+  SubsidyRecord,
+  SubsidyStatus,
+  SubsidyType,
   TkgmInfo,
 } from '../types';
 import type { Geometry, Position } from '../types/geojson';
@@ -47,11 +54,17 @@ export const CLOUD_SCHEMA_LIMITS = {
   TKGM_ADMIN_MAX: 100,
   TKGM_PLACE_MAX: 150,
   TKGM_CODE_MAX: 64,
+  MACHINE_NAME_MAX: 160,
+  MACHINE_MODEL_MAX: 160,
+  PLATE_MAX: 64,
+  MACHINE_LOG_DESC_MAX: 500,
 
   // Geometri JSON tavanı (firestore.rules: 400_000 bayt)
   GEOMETRY_JSON_MAX_BYTES: 380_000,
 
   // Sayısal sınırlar
+  MACHINE_METER_MAX: 10_000_000,
+  FUEL_LITRES_MAX: 1_000_000,
   PH_MIN: 0,
   PH_MAX: 14,
   PERCENT_MIN: 0,
@@ -907,6 +920,8 @@ export function sanitizeFinancialRecord(rec: FinancialRecord): FinancialRecord {
     seasonId: clampOptionalString(rec.seasonId, CLOUD_SCHEMA_LIMITS.ID_MAX),
     activityId: clampOptionalString(rec.activityId, CLOUD_SCHEMA_LIMITS.ID_MAX),
     soilAnalysisId: clampOptionalString(rec.soilAnalysisId, CLOUD_SCHEMA_LIMITS.ID_MAX),
+    subsidyId: clampOptionalString(rec.subsidyId, CLOUD_SCHEMA_LIMITS.ID_MAX),
+    machineLogId: clampOptionalString(rec.machineLogId, CLOUD_SCHEMA_LIMITS.ID_MAX),
     recordType: rec.recordType === 'income' ? 'income' : 'expense',
     category: clampRequiredString(
       rec.category,
@@ -927,6 +942,198 @@ export function sanitizeFinancialRecord(rec: FinancialRecord): FinancialRecord {
       CLOUD_SCHEMA_LIMITS.COUNTERPARTY_MAX,
     ),
     notes: clampOptionalString(rec.notes, CLOUD_SCHEMA_LIMITS.NOTES_MAX),
+    createdAt: normalizeIsoTimestamp(rec.createdAt),
+    updatedAt: normalizeIsoTimestamp(rec.updatedAt),
+  };
+}
+
+export const ALLOWED_SUBSIDY_TYPES: readonly SubsidyType[] = [
+  'temel_mazot_gubre',
+  'planli_uretim',
+  'fark_odemesi',
+  'sertifikali_tohum',
+  'organik_iyi_tarim',
+  'diger',
+];
+
+export const ALLOWED_SUBSIDY_STATUSES: readonly SubsidyStatus[] = [
+  'planned',
+  'applied',
+  'approved',
+  'paid',
+];
+
+export function sanitizeSubsidyRecord(rec: SubsidyRecord): SubsidyRecord {
+  const subsidyType: SubsidyType = ALLOWED_SUBSIDY_TYPES.includes(rec.subsidyType)
+    ? rec.subsidyType
+    : 'temel_mazot_gubre';
+  const status: SubsidyStatus = ALLOWED_SUBSIDY_STATUSES.includes(rec.status)
+    ? rec.status
+    : 'planned';
+
+  return {
+    id: clampRequiredString(rec.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'sub'),
+    fieldId: clampOptionalString(rec.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX),
+    seasonLabel: clampRequiredString(
+      rec.seasonLabel,
+      CLOUD_SCHEMA_LIMITS.SEASON_LABEL_MAX,
+      `${new Date().getFullYear()} Sezonu`,
+    ),
+    subsidyYear: Math.round(
+      clampRequiredNumber(
+        rec.subsidyYear,
+        CLOUD_SCHEMA_LIMITS.MIN_YEAR,
+        CLOUD_SCHEMA_LIMITS.MAX_YEAR,
+        new Date().getFullYear(),
+      ),
+    ),
+    subsidyType,
+    cropName: clampOptionalString(rec.cropName, CLOUD_SCHEMA_LIMITS.CROP_NAME_MAX),
+    areaDekar: clampOptionalNumber(rec.areaDekar, 0, CLOUD_SCHEMA_LIMITS.AREA_DEKAR_MAX),
+    unitRateTryPerDekar: clampOptionalNumber(
+      rec.unitRateTryPerDekar,
+      0,
+      CLOUD_SCHEMA_LIMITS.UNIT_PRICE_MAX,
+    ),
+    expectedAmountTry: clampRequiredNumber(
+      rec.expectedAmountTry,
+      0,
+      CLOUD_SCHEMA_LIMITS.MONEY_MAX,
+      0,
+    ),
+    receivedAmountTry: clampOptionalNumber(
+      rec.receivedAmountTry,
+      0,
+      CLOUD_SCHEMA_LIMITS.MONEY_MAX,
+    ),
+    status,
+    applicationDate: rec.applicationDate
+      ? normalizeDateOnlyString(rec.applicationDate)
+      : undefined,
+    paymentDate: rec.paymentDate ? normalizeDateOnlyString(rec.paymentDate) : undefined,
+    linkedFinancialRecordId: clampOptionalString(
+      rec.linkedFinancialRecordId,
+      CLOUD_SCHEMA_LIMITS.ID_MAX,
+    ),
+    notes: clampOptionalString(rec.notes, CLOUD_SCHEMA_LIMITS.NOTES_MAX),
+    createdAt: normalizeIsoTimestamp(rec.createdAt),
+    updatedAt: normalizeIsoTimestamp(rec.updatedAt),
+  };
+}
+
+export const ALLOWED_MACHINE_TYPES: readonly MachineType[] = [
+  'tractor',
+  'harvester',
+  'sprayer',
+  'seeder',
+  'pump',
+  'implement',
+  'other',
+];
+
+export function sanitizeMachineRecord(rec: Machine): Machine {
+  const machineType: MachineType = ALLOWED_MACHINE_TYPES.includes(rec.machineType)
+    ? rec.machineType
+    : 'tractor';
+  return {
+    id: clampRequiredString(rec.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'mch'),
+    name: clampRequiredString(
+      rec.name,
+      CLOUD_SCHEMA_LIMITS.MACHINE_NAME_MAX,
+      'Traktör / Makine',
+    ),
+    machineType,
+    brandModel: clampOptionalString(
+      rec.brandModel,
+      CLOUD_SCHEMA_LIMITS.MACHINE_MODEL_MAX,
+    ),
+    plateOrSerial: clampOptionalString(
+      rec.plateOrSerial,
+      CLOUD_SCHEMA_LIMITS.PLATE_MAX,
+    ),
+    year: clampOptionalNumber(
+      rec.year,
+      CLOUD_SCHEMA_LIMITS.MIN_YEAR,
+      CLOUD_SCHEMA_LIMITS.MAX_YEAR,
+    ),
+    meterUnit: rec.meterUnit === 'km' ? 'km' : 'hours',
+    currentMeter: clampRequiredNumber(
+      rec.currentMeter,
+      0,
+      CLOUD_SCHEMA_LIMITS.MACHINE_METER_MAX,
+      0,
+    ),
+    maintenanceInterval: clampRequiredNumber(
+      rec.maintenanceInterval,
+      1,
+      CLOUD_SCHEMA_LIMITS.MACHINE_METER_MAX,
+      250,
+    ),
+    lastMaintenanceMeter: clampRequiredNumber(
+      rec.lastMaintenanceMeter,
+      0,
+      CLOUD_SCHEMA_LIMITS.MACHINE_METER_MAX,
+      0,
+    ),
+    lastMaintenanceDate: rec.lastMaintenanceDate
+      ? normalizeDateOnlyString(rec.lastMaintenanceDate)
+      : undefined,
+    notes: clampOptionalString(rec.notes, CLOUD_SCHEMA_LIMITS.NOTES_MAX),
+    createdAt: normalizeIsoTimestamp(rec.createdAt),
+    updatedAt: normalizeIsoTimestamp(rec.updatedAt),
+  };
+}
+
+export const ALLOWED_MACHINE_LOG_TYPES: readonly MachineLogType[] = [
+  'fuel',
+  'maintenance',
+  'repair',
+];
+
+export function sanitizeMachineLogRecord(rec: MachineLog): MachineLog {
+  const logType: MachineLogType = ALLOWED_MACHINE_LOG_TYPES.includes(rec.logType)
+    ? rec.logType
+    : 'fuel';
+  return {
+    id: clampRequiredString(rec.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'mlg'),
+    machineId: clampRequiredString(rec.machineId, CLOUD_SCHEMA_LIMITS.ID_MAX, 'mch'),
+    logType,
+    date: normalizeDateOnlyString(rec.date),
+    meterReading: clampOptionalNumber(
+      rec.meterReading,
+      0,
+      CLOUD_SCHEMA_LIMITS.MACHINE_METER_MAX,
+    ),
+    fuelLitres: clampOptionalNumber(
+      rec.fuelLitres,
+      0,
+      CLOUD_SCHEMA_LIMITS.FUEL_LITRES_MAX,
+    ),
+    fuelPricePerLitre: clampOptionalNumber(
+      rec.fuelPricePerLitre,
+      0,
+      CLOUD_SCHEMA_LIMITS.UNIT_PRICE_MAX,
+    ),
+    costTry: clampOptionalNumber(rec.costTry, 0, CLOUD_SCHEMA_LIMITS.COST_MAX),
+    fieldId: clampOptionalString(rec.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX),
+    seasonId: clampOptionalString(rec.seasonId, CLOUD_SCHEMA_LIMITS.ID_MAX),
+    serviceOrVendor: clampOptionalString(
+      rec.serviceOrVendor,
+      CLOUD_SCHEMA_LIMITS.COUNTERPARTY_MAX,
+    ),
+    description: clampRequiredString(
+      rec.description,
+      CLOUD_SCHEMA_LIMITS.MACHINE_LOG_DESC_MAX,
+      logType === 'fuel'
+        ? 'Yakıt ikmali'
+        : logType === 'maintenance'
+          ? 'Periyodik bakım'
+          : 'Tamir / arıza kaydı',
+    ),
+    linkedFinancialRecordId: clampOptionalString(
+      rec.linkedFinancialRecordId,
+      CLOUD_SCHEMA_LIMITS.ID_MAX,
+    ),
     createdAt: normalizeIsoTimestamp(rec.createdAt),
     updatedAt: normalizeIsoTimestamp(rec.updatedAt),
   };

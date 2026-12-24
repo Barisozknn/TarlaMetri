@@ -7,6 +7,7 @@ export const EXPENSE_CATEGORIES: string[] = [
   'İlaç',
   'Sulama / Elektrik',
   'İşçilik / Biçerdöver',
+  'Makine Bakım / Tamir',
   'Kira (İcar)',
   'Sigorta / TARSİM',
   'Toprak Analizi',

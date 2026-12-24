@@ -15,9 +15,13 @@ import type {
 } from './components/activities/ActivityFormModal';
 import { ActivityTimeline } from './components/activities/ActivityTimeline';
 import { AppErrorBoundary } from './components/common/AppErrorBoundary';
-import { FieldList } from './components/fields/FieldList';
+import {
+  FieldsTabContainer,
+  type FieldsSubTab,
+} from './components/fields/FieldsTabContainer';
 import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
-import { FinanceDashboard } from './components/finance/FinanceDashboard';
+import type { IrrigationMode } from './constants/agronomicStandards';
+import { FinanceTabContainer } from './components/finance/FinanceTabContainer';
 import { AppShell } from './components/layout/AppShell';
 import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
 import { FarmMap } from './components/map/FarmMap';
@@ -32,6 +36,12 @@ const loadSoilAnalysisView = () =>
   }));
 
 const SoilAnalysisView = lazy(loadSoilAnalysisView);
+
+const MachineryDashboard = lazy(() =>
+  import('./components/machinery/MachineryDashboard').then((m) => ({
+    default: m.MachineryDashboard,
+  })),
+);
 
 const ActivityFormModal = lazy(() =>
   import('./components/activities/ActivityFormModal').then((m) => ({
@@ -81,12 +91,16 @@ function SoilTabLoadingFallback() {
 }
 import {
   addFields,
+  createBulkSubsidyRecords,
   db,
   deleteCropSeason,
   deleteFieldActivity,
   deleteFieldCascade,
   deleteFinancialRecord,
+  deleteMachine,
+  deleteMachineLog,
   deleteSoilAnalysis,
+  deleteSubsidyRecord,
   mergeSplitFieldsRecord,
   migrateInlineActivityPhotos,
   migrateLegacyLocalStorageFields,
@@ -94,16 +108,25 @@ import {
   recordFieldActivities,
   recordFinancialEntries,
   recordHarvestActivity,
+  saveMachine,
+  saveMachineLog,
   saveSoilAnalysis,
+  saveSubsidyRecord,
   splitFieldRecord,
   startNewCropSeason,
+  transferSubsidyToFinance,
   updateFieldActivity,
   updateFieldRecord,
   updateFinancialRecordSeason,
+  updateSubsidyStatus,
+  type BulkSubsidyInput,
   type RecordActivityInput,
   type RecordHarvestInput,
   type SaveFinancialRecordInput,
+  type SaveMachineInput,
+  type SaveMachineLogInput,
   type SaveSoilAnalysisInput,
+  type SaveSubsidyRecordInput,
   type StartCropSeasonInput,
   type UpdateActivityInput,
 } from './db/database';
@@ -123,6 +146,7 @@ import type {
   FieldActivity,
   FinancialRecordType,
   SoilAnalysis,
+  SubsidyStatus,
   TabId,
 } from './types';
 import type { PolygonGeometry } from './types/geojson';
@@ -159,6 +183,12 @@ function markFirstLaunchAuthSeen(): void {
 
 export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('map');
+  const [fieldsSubTab, setFieldsSubTab] = useState<FieldsSubTab>('list');
+  const [simulatorPreset, setSimulatorPreset] = useState<{
+    fieldId?: string | null;
+    cropId?: string | null;
+    irrigationMode?: IrrigationMode;
+  }>({});
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [startDrawSignal, setStartDrawSignal] = useState(0);
@@ -448,6 +478,15 @@ export function App() {
       () => db.financial_records.orderBy('date').reverse().toArray(),
       [],
     ) ?? [];
+  const subsidyRecords =
+    useLiveQuery(
+      () => db.subsidy_records.orderBy('updatedAt').reverse().toArray(),
+      [],
+    ) ?? [];
+  const machines =
+    useLiveQuery(() => db.machines.orderBy('name').toArray(), []) ?? [];
+  const machineLogs =
+    useLiveQuery(() => db.machine_logs.orderBy('date').reverse().toArray(), []) ?? [];
 
   const handleOpenImport = useCallback(() => {
     setManualDrawDraft(undefined);
@@ -704,6 +743,15 @@ export function App() {
     [reportMutationError, scheduleAutoSync],
   );
 
+  const handleSimulateCropFromAdvisor = useCallback(
+    (fieldId: string, cropId: string, irrigationMode: IrrigationMode) => {
+      setSimulatorPreset({ fieldId, cropId, irrigationMode });
+      setFieldsSubTab('simulator');
+      setActiveTab('fields');
+    },
+    [],
+  );
+
   const handleOpenFinanceModal = useCallback(
     (type: FinancialRecordType = 'expense', fieldId?: string) => {
       setFinanceDefaultType(type);
@@ -740,6 +788,98 @@ export function App() {
         scheduleAutoSync();
       } catch (err) {
         reportMutationError(err, 'Finans sezon eşleştirmesi güncellenemedi.');
+      }
+    },
+    [reportMutationError, scheduleAutoSync],
+  );
+
+  const handleSaveSubsidy = useCallback(
+    async (input: SaveSubsidyRecordInput) => {
+      await saveSubsidyRecord(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleCreateBulkSubsidies = useCallback(
+    async (input: BulkSubsidyInput) => {
+      await createBulkSubsidyRecords(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleUpdateSubsidyStatus = useCallback(
+    async (id: string, status: SubsidyStatus) => {
+      try {
+        await updateSubsidyStatus(id, status);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Destek durumu güncellenemedi.');
+      }
+    },
+    [reportMutationError, scheduleAutoSync],
+  );
+
+  const handleTransferSubsidyToFinance = useCallback(
+    async (subsidyId: string) => {
+      try {
+        await transferSubsidyToFinance(subsidyId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Destek gelirlere aktarılamadı.');
+      }
+    },
+    [reportMutationError, scheduleAutoSync],
+  );
+
+  const handleDeleteSubsidy = useCallback(
+    async (id: string) => {
+      try {
+        await deleteSubsidyRecord(id);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Destek kaydı silinemedi.');
+      }
+    },
+    [reportMutationError, scheduleAutoSync],
+  );
+
+  const handleSaveMachine = useCallback(
+    async (input: SaveMachineInput) => {
+      await saveMachine(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleDeleteMachine = useCallback(
+    async (machineId: string) => {
+      try {
+        await deleteMachine(machineId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Makine silinemedi.');
+      }
+    },
+    [reportMutationError, scheduleAutoSync],
+  );
+
+  const handleSaveMachineLog = useCallback(
+    async (input: SaveMachineLogInput) => {
+      await saveMachineLog(input);
+      scheduleAutoSync();
+    },
+    [scheduleAutoSync],
+  );
+
+  const handleDeleteMachineLog = useCallback(
+    async (logId: string) => {
+      try {
+        await deleteMachineLog(logId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Makine kaydı silinemedi.');
       }
     },
     [reportMutationError, scheduleAutoSync],
@@ -860,10 +1000,15 @@ export function App() {
             onReturnHome={() => setActiveTab('map')}
           >
             {activeTab === 'fields' ? (
-          <FieldList
+          <FieldsTabContainer
+            activeSubTab={fieldsSubTab}
+            onChangeSubTab={setFieldsSubTab}
             fields={fields}
             seasons={seasons}
             activities={activities}
+            soilAnalyses={soilAnalyses}
+            financialRecords={financialRecords}
+            simulatorPreset={simulatorPreset}
             onOpenImport={handleOpenImport}
             onStartDrawOnMap={handleStartDrawFromList}
             onViewOnMap={handleViewOnMap}
@@ -896,6 +1041,7 @@ export function App() {
               onEditAnalysis={handleEditSoilAnalysis}
               onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
               onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
+              onSimulateCropProfit={handleSimulateCropFromAdvisor}
             />
           </Suspense>
         ) : activeTab === 'weather' ? (
@@ -905,16 +1051,34 @@ export function App() {
             onRecordPesticideWithWeather={handleRecordPesticideWithWeather}
           />
         ) : activeTab === 'finance' ? (
-          <FinanceDashboard
+          <FinanceTabContainer
             fields={fields}
             seasons={seasons}
             records={financialRecords}
+            subsidies={subsidyRecords}
             onOpenNewRecord={handleOpenFinanceModal}
             onDeleteRecord={(id) => void handleDeleteFinance(id)}
             onUpdateRecordSeason={(id, seasonId) =>
               void handleUpdateFinanceSeason(id, seasonId)
             }
+            onSaveSubsidy={handleSaveSubsidy}
+            onCreateBulkSubsidies={handleCreateBulkSubsidies}
+            onUpdateSubsidyStatus={handleUpdateSubsidyStatus}
+            onTransferSubsidyToFinance={handleTransferSubsidyToFinance}
+            onDeleteSubsidy={handleDeleteSubsidy}
           />
+        ) : activeTab === 'machinery' ? (
+          <Suspense fallback={<SoilTabLoadingFallback />}>
+            <MachineryDashboard
+              machines={machines}
+              logs={machineLogs}
+              fields={fields}
+              onSaveMachine={handleSaveMachine}
+              onDeleteMachine={handleDeleteMachine}
+              onSaveLog={handleSaveMachineLog}
+              onDeleteLog={handleDeleteMachineLog}
+            />
+          </Suspense>
         ) : activeTab === 'reports' ? (
           <ReportsDashboard
             fields={fields}
@@ -931,6 +1095,8 @@ export function App() {
               activities: activities.length,
               soilAnalyses: soilAnalyses.length,
               financialRecords: financialRecords.length,
+              subsidies: subsidyRecords.length,
+              machines: machines.length,
             }}
             firebaseConfigured={firebaseConfigured}
             userEmail={firebaseUser?.email ?? null}

@@ -7,14 +7,23 @@ import type {
   FieldPhoto,
   FinancialRecord,
   FinancialRecordType,
+  Machine,
+  MachineLog,
+  MachineLogType,
+  MachineMeterUnit,
+  MachineType,
   SoilAnalysis,
   SoilDepthClass,
   SoilDrainageClass,
   SoilSlopeClass,
+  SubsidyRecord,
+  SubsidyStatus,
+  SubsidyType,
 } from '../types';
 import type { Geometry, PolygonGeometry } from '../types/geojson';
 import { getCropColor, getDefaultSeasonLabel } from '../constants/crops';
 import { mapActivityTypeToExpenseCategory } from '../constants/finance';
+import { SUBSIDY_TYPE_META } from '../constants/subsidies';
 import {
   CLOUD_SCHEMA_LIMITS,
   clampRequiredString,
@@ -23,7 +32,10 @@ import {
   sanitizeCropSeasonRecord,
   sanitizeFieldRecord,
   sanitizeFinancialRecord,
+  sanitizeMachineLogRecord,
+  sanitizeMachineRecord,
   sanitizeSoilAnalysisRecord,
+  sanitizeSubsidyRecord,
 } from '../utils/cloudSchemaLimits';
 import {
   calculateAmountPerDekar,
@@ -54,7 +66,10 @@ export type SyncableCollectionName =
   | 'crop_seasons'
   | 'field_activities'
   | 'soil_analyses'
-  | 'financial_records';
+  | 'financial_records'
+  | 'subsidy_records'
+  | 'machines'
+  | 'machine_logs';
 
 export interface SyncDeletionEntry {
   key: string; // `${collectionName}:${docId}`
@@ -97,6 +112,9 @@ export class TarlaMetriDatabase extends Dexie {
   sync_deletions!: EntityTable<SyncDeletionEntry, 'key'>;
   sync_meta!: EntityTable<SyncMetaEntry, 'key'>;
   activity_photos!: EntityTable<ActivityPhotoBlobEntry, 'key'>;
+  subsidy_records!: EntityTable<SubsidyRecord, 'id'>;
+  machines!: EntityTable<Machine, 'id'>;
+  machine_logs!: EntityTable<MachineLog, 'id'>;
 
   constructor(dbName = 'TarlaMetriDB') {
     super(dbName);
@@ -153,6 +171,21 @@ export class TarlaMetriDatabase extends Dexie {
       sync_deletions: 'key, collectionName, deletedAt',
       sync_meta: 'key, userId, collectionName',
       activity_photos: 'key, activityId, fieldId, photoId, takenAt',
+    });
+    this.version(7).stores({
+      fields: 'id, customName, ownershipType, currentCrop, createdAt, updatedAt',
+      crop_seasons: 'id, fieldId, seasonLabel, cropName, status, plantingDate, harvestDate',
+      field_activities: 'id, fieldId, seasonId, activityType, date',
+      soil_analyses: 'id, fieldId, analysisDate',
+      weather_cache: 'fieldId, fetchedAt',
+      financial_records:
+        'id, fieldId, seasonId, activityId, soilAnalysisId, subsidyId, machineLogId, recordType, category, date',
+      sync_deletions: 'key, collectionName, deletedAt',
+      sync_meta: 'key, userId, collectionName',
+      activity_photos: 'key, activityId, fieldId, photoId, takenAt',
+      subsidy_records: 'id, fieldId, subsidyYear, subsidyType, status, updatedAt',
+      machines: 'id, name, machineType, updatedAt',
+      machine_logs: 'id, machineId, logType, date, fieldId, updatedAt',
     });
   }
 }
@@ -2457,4 +2490,479 @@ export async function updateFinancialRecordSeason(
   };
   await targetDb.financial_records.put(updated);
   return updated;
+}
+
+// ============================================================================
+// Tarım Destekleri (ÇKS) CRUD & Gelirlere Tek Tıkla Aktarım (Faz 4)
+// ============================================================================
+
+export interface SaveSubsidyRecordInput {
+  id?: string;
+  fieldId?: string;
+  seasonLabel: string;
+  subsidyYear: number;
+  subsidyType: SubsidyType;
+  cropName?: string;
+  areaDekar?: number;
+  unitRateTryPerDekar?: number;
+  expectedAmountTry: number;
+  receivedAmountTry?: number;
+  status: SubsidyStatus;
+  applicationDate?: string;
+  paymentDate?: string;
+  notes?: string;
+}
+
+export async function saveSubsidyRecord(
+  input: SaveSubsidyRecordInput,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<SubsidyRecord> {
+  const now = new Date().toISOString();
+  const existing = input.id ? await targetDb.subsidy_records.get(input.id) : undefined;
+  const record = sanitizeSubsidyRecord({
+    id: existing?.id ?? input.id ?? createUuid(),
+    fieldId: input.fieldId?.trim() || undefined,
+    seasonLabel: input.seasonLabel,
+    subsidyYear: input.subsidyYear,
+    subsidyType: input.subsidyType,
+    cropName: input.cropName?.trim() || undefined,
+    areaDekar: input.areaDekar,
+    unitRateTryPerDekar: input.unitRateTryPerDekar,
+    expectedAmountTry: Math.round(input.expectedAmountTry * 100) / 100,
+    receivedAmountTry:
+      input.receivedAmountTry !== undefined
+        ? Math.round(input.receivedAmountTry * 100) / 100
+        : undefined,
+    status: input.status,
+    applicationDate: input.applicationDate,
+    paymentDate: input.paymentDate,
+    linkedFinancialRecordId: existing?.linkedFinancialRecordId,
+    notes: input.notes?.trim() || undefined,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  });
+
+  await targetDb.subsidy_records.put(record);
+  return record;
+}
+
+export interface BulkSubsidyInput {
+  fields: Field[];
+  seasons?: CropSeason[];
+  seasonLabel: string;
+  subsidyYear: number;
+  subsidyType: SubsidyType;
+  unitRateTryPerDekar: number;
+  status: SubsidyStatus;
+  applicationDate?: string;
+  notes?: string;
+}
+
+/**
+ * Seçilen tüm tarlalar için dekar × birim destek oranıyla toplu ÇKS destek kaydı oluşturur.
+ */
+export async function createBulkSubsidyRecords(
+  input: BulkSubsidyInput,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<SubsidyRecord[]> {
+  const rate =
+    Number.isFinite(input.unitRateTryPerDekar) && input.unitRateTryPerDekar > 0
+      ? input.unitRateTryPerDekar
+      : 0;
+  if (rate <= 0 || input.fields.length === 0) return [];
+
+  const now = new Date().toISOString();
+  const activeSeasonByField = new Map<string, CropSeason>();
+  for (const s of input.seasons ?? []) {
+    if (s.status === 'active' && !activeSeasonByField.has(s.fieldId)) {
+      activeSeasonByField.set(s.fieldId, s);
+    }
+  }
+
+  const records: SubsidyRecord[] = input.fields
+    .filter((f) => f.ownershipType !== 'neighbor' && f.calculatedAreaDekar > 0)
+    .map((field) => {
+      const area = Math.round(field.calculatedAreaDekar * 100) / 100;
+      const expected = Math.round(area * rate * 100) / 100;
+      const crop =
+        field.currentCrop?.trim() ||
+        activeSeasonByField.get(field.id)?.cropName?.trim() ||
+        undefined;
+      return sanitizeSubsidyRecord({
+        id: createUuid(),
+        fieldId: field.id,
+        seasonLabel: input.seasonLabel,
+        subsidyYear: input.subsidyYear,
+        subsidyType: input.subsidyType,
+        cropName: crop,
+        areaDekar: area,
+        unitRateTryPerDekar: Math.round(rate * 100) / 100,
+        expectedAmountTry: expected,
+        status: input.status,
+        applicationDate: input.applicationDate,
+        notes: input.notes?.trim() || undefined,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+
+  if (records.length > 0) {
+    await targetDb.subsidy_records.bulkPut(records);
+  }
+  return records;
+}
+
+export async function updateSubsidyStatus(
+  id: string,
+  status: SubsidyStatus,
+  options?: { receivedAmountTry?: number; paymentDate?: string },
+  targetDb: TarlaMetriDatabase = db,
+): Promise<SubsidyRecord | null> {
+  const existing = await targetDb.subsidy_records.get(id);
+  if (!existing) return null;
+  const now = new Date().toISOString();
+  const today = now.slice(0, 10);
+  const updated = sanitizeSubsidyRecord({
+    ...existing,
+    status,
+    receivedAmountTry:
+      options?.receivedAmountTry !== undefined
+        ? Math.round(options.receivedAmountTry * 100) / 100
+        : status === 'paid' && existing.receivedAmountTry === undefined
+          ? existing.expectedAmountTry
+          : existing.receivedAmountTry,
+    paymentDate:
+      options?.paymentDate ??
+      (status === 'paid' && !existing.paymentDate ? today : existing.paymentDate),
+    updatedAt: now,
+  });
+  await targetDb.subsidy_records.put(updated);
+  return updated;
+}
+
+/**
+ * Bir ÇKS destek kaydını tek tıkla (ve mükerrer kayıt oluşturmadan) Gelir & Gider
+ * defterine 'Devlet Desteği (Mazot/Gübre/Fark)' geliri olarak aktarır veya günceller.
+ */
+export async function transferSubsidyToFinance(
+  subsidyId: string,
+  options?: { amountTry?: number; paymentDate?: string },
+  targetDb: TarlaMetriDatabase = db,
+): Promise<{ subsidy: SubsidyRecord; financialRecord: FinancialRecord } | null> {
+  let result: { subsidy: SubsidyRecord; financialRecord: FinancialRecord } | null = null;
+
+  await targetDb.transaction(
+    'rw',
+    [targetDb.subsidy_records, targetDb.financial_records, targetDb.crop_seasons],
+    async () => {
+      const existing = await targetDb.subsidy_records.get(subsidyId);
+      if (!existing) return;
+
+      const now = new Date().toISOString();
+      const dateStr = normalizeDateOnlyString(
+        options?.paymentDate ?? existing.paymentDate ?? now.slice(0, 10),
+      );
+      const amountTry = Math.round(
+        (options?.amountTry ?? existing.receivedAmountTry ?? existing.expectedAmountTry) *
+          100,
+      ) / 100;
+
+      if (!Number.isFinite(amountTry) || amountTry <= 0) {
+        return;
+      }
+
+      const existingFin = existing.linkedFinancialRecordId
+        ? await targetDb.financial_records.get(existing.linkedFinancialRecordId)
+        : undefined;
+
+      // Tarla varsa uygun sezon eşleştirmesi
+      let matchedSeasonId = existingFin?.seasonId;
+      if (!matchedSeasonId && existing.fieldId) {
+        const fieldSeasons = await targetDb.crop_seasons
+          .where('fieldId')
+          .equals(existing.fieldId)
+          .toArray();
+        const byLabel = fieldSeasons.find(
+          (s) => s.seasonLabel === existing.seasonLabel,
+        );
+        matchedSeasonId =
+          byLabel?.id ??
+          fieldSeasons.find((s) => s.status === 'active')?.id ??
+          fieldSeasons[0]?.id;
+      }
+
+      const typeLabel = SUBSIDY_TYPE_META[existing.subsidyType]?.label ?? 'ÇKS Desteği';
+      const finNoteParts = [
+        `${existing.subsidyYear} ${typeLabel}`,
+        existing.cropName,
+        existing.notes,
+      ].filter(Boolean);
+
+      const financialRecord = sanitizeFinancialRecord({
+        id: existingFin?.id ?? createUuid(),
+        fieldId: existing.fieldId,
+        seasonId: matchedSeasonId,
+        subsidyId: existing.id,
+        recordType: 'income',
+        category: 'Devlet Desteği (Mazot/Gübre/Fark)',
+        date: dateStr,
+        amountTry,
+        quantity: existing.areaDekar,
+        unit: existing.areaDekar ? 'da' : undefined,
+        unitPriceTry: existing.unitRateTryPerDekar,
+        counterparty: 'Tarım ve Orman Bakanlığı (ÇKS)',
+        notes: finNoteParts.join(' • '),
+        createdAt: existingFin?.createdAt ?? now,
+        updatedAt: now,
+      });
+
+      const updatedSubsidy = sanitizeSubsidyRecord({
+        ...existing,
+        status: 'paid',
+        receivedAmountTry: amountTry,
+        paymentDate: dateStr,
+        linkedFinancialRecordId: financialRecord.id,
+        updatedAt: now,
+      });
+
+      await targetDb.financial_records.put(financialRecord);
+      await targetDb.subsidy_records.put(updatedSubsidy);
+      result = { subsidy: updatedSubsidy, financialRecord };
+    },
+  );
+
+  return result;
+}
+
+export async function deleteSubsidyRecord(
+  id: string,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<void> {
+  const deletedAt = new Date().toISOString();
+  await targetDb.transaction(
+    'rw',
+    [targetDb.subsidy_records, targetDb.sync_deletions],
+    async () => {
+      await targetDb.subsidy_records.delete(id);
+      await queueSyncDeletions(targetDb, 'subsidy_records', [id], deletedAt);
+    },
+  );
+}
+
+// ============================================================================
+// Traktör & Makine Bakım / Yakıt Defteri CRUD (Faz 4 şema + Faz 5 UI)
+// ============================================================================
+
+export interface SaveMachineInput {
+  id?: string;
+  name: string;
+  machineType: MachineType;
+  brandModel?: string;
+  plateOrSerial?: string;
+  year?: number;
+  meterUnit: MachineMeterUnit;
+  currentMeter: number;
+  maintenanceInterval: number;
+  lastMaintenanceMeter: number;
+  lastMaintenanceDate?: string;
+  notes?: string;
+}
+
+export async function saveMachine(
+  input: SaveMachineInput,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<Machine> {
+  const now = new Date().toISOString();
+  const existing = input.id ? await targetDb.machines.get(input.id) : undefined;
+  const record = sanitizeMachineRecord({
+    id: existing?.id ?? input.id ?? createUuid(),
+    name: input.name,
+    machineType: input.machineType,
+    brandModel: input.brandModel,
+    plateOrSerial: input.plateOrSerial,
+    year: input.year,
+    meterUnit: input.meterUnit,
+    currentMeter: input.currentMeter,
+    maintenanceInterval: input.maintenanceInterval,
+    lastMaintenanceMeter: input.lastMaintenanceMeter,
+    lastMaintenanceDate: input.lastMaintenanceDate,
+    notes: input.notes,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  });
+  await targetDb.machines.put(record);
+  return record;
+}
+
+export async function deleteMachine(
+  machineId: string,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<void> {
+  const deletedAt = new Date().toISOString();
+  await targetDb.transaction(
+    'rw',
+    [targetDb.machines, targetDb.machine_logs, targetDb.sync_deletions],
+    async () => {
+      const relatedLogIds = (await targetDb.machine_logs
+        .where('machineId')
+        .equals(machineId)
+        .primaryKeys()) as string[];
+      await targetDb.machines.delete(machineId);
+      if (relatedLogIds.length > 0) {
+        await targetDb.machine_logs.bulkDelete(relatedLogIds);
+      }
+      await queueSyncDeletions(targetDb, 'machines', [machineId], deletedAt);
+      if (relatedLogIds.length > 0) {
+        await queueSyncDeletions(targetDb, 'machine_logs', relatedLogIds, deletedAt);
+      }
+    },
+  );
+}
+
+export interface SaveMachineLogInput {
+  id?: string;
+  machineId: string;
+  logType: MachineLogType;
+  date: string;
+  meterReading?: number;
+  fuelLitres?: number;
+  fuelPricePerLitre?: number;
+  costTry?: number;
+  fieldId?: string;
+  seasonId?: string;
+  serviceOrVendor?: string;
+  description: string;
+  recordInFinance?: boolean;
+}
+
+export async function saveMachineLog(
+  input: SaveMachineLogInput,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<{ log: MachineLog; financialRecord?: FinancialRecord }> {
+  let savedLog!: MachineLog;
+  let savedFin: FinancialRecord | undefined;
+
+  await targetDb.transaction(
+    'rw',
+    [targetDb.machines, targetDb.machine_logs, targetDb.financial_records],
+    async () => {
+      const now = new Date().toISOString();
+      const existing = input.id ? await targetDb.machine_logs.get(input.id) : undefined;
+      const machine = await targetDb.machines.get(input.machineId);
+
+      const computedCost =
+        input.costTry !== undefined && Number.isFinite(input.costTry)
+          ? Math.round(input.costTry * 100) / 100
+          : input.logType === 'fuel' &&
+              input.fuelLitres &&
+              input.fuelPricePerLitre &&
+              input.fuelLitres > 0 &&
+              input.fuelPricePerLitre > 0
+            ? Math.round(input.fuelLitres * input.fuelPricePerLitre * 100) / 100
+            : undefined;
+
+      const logId = existing?.id ?? input.id ?? createUuid();
+      let linkedFinancialRecordId = existing?.linkedFinancialRecordId;
+
+      if (input.recordInFinance && computedCost && computedCost > 0) {
+        const existingFin = linkedFinancialRecordId
+          ? await targetDb.financial_records.get(linkedFinancialRecordId)
+          : undefined;
+        const finCategory =
+          input.logType === 'fuel' ? 'Mazot / Yakıt' : 'Makine Bakım / Tamir';
+        const finRec = sanitizeFinancialRecord({
+          id: existingFin?.id ?? createUuid(),
+          fieldId: input.fieldId?.trim() || undefined,
+          seasonId: input.seasonId?.trim() || undefined,
+          machineLogId: logId,
+          recordType: 'expense',
+          category: finCategory,
+          date: input.date,
+          amountTry: computedCost,
+          quantity: input.logType === 'fuel' ? input.fuelLitres : undefined,
+          unit: input.logType === 'fuel' && input.fuelLitres ? 'L' : undefined,
+          unitPriceTry: input.logType === 'fuel' ? input.fuelPricePerLitre : undefined,
+          counterparty: input.serviceOrVendor?.trim() || undefined,
+          notes: [machine?.name, input.description.trim()].filter(Boolean).join(' • '),
+          createdAt: existingFin?.createdAt ?? now,
+          updatedAt: now,
+        });
+        await targetDb.financial_records.put(finRec);
+        linkedFinancialRecordId = finRec.id;
+        savedFin = finRec;
+      }
+
+      savedLog = sanitizeMachineLogRecord({
+        id: logId,
+        machineId: input.machineId,
+        logType: input.logType,
+        date: input.date,
+        meterReading: input.meterReading,
+        fuelLitres: input.fuelLitres,
+        fuelPricePerLitre: input.fuelPricePerLitre,
+        costTry: computedCost,
+        fieldId: input.fieldId?.trim() || undefined,
+        seasonId: input.seasonId?.trim() || undefined,
+        serviceOrVendor: input.serviceOrVendor?.trim() || undefined,
+        description: input.description,
+        linkedFinancialRecordId,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+
+      await targetDb.machine_logs.put(savedLog);
+
+      // Makine güncel saat/km sayacını ve bakım saatini otomatik güncelle
+      if (machine) {
+        let nextCurrent = machine.currentMeter;
+        let nextLastMaint = machine.lastMaintenanceMeter;
+        let nextLastMaintDate = machine.lastMaintenanceDate;
+        let dirty = false;
+
+        if (
+          savedLog.meterReading !== undefined &&
+          savedLog.meterReading > nextCurrent
+        ) {
+          nextCurrent = savedLog.meterReading;
+          dirty = true;
+        }
+        if (savedLog.logType === 'maintenance') {
+          const maintMeter = savedLog.meterReading ?? nextCurrent;
+          if (maintMeter >= nextLastMaint) {
+            nextLastMaint = maintMeter;
+            nextLastMaintDate = savedLog.date;
+            dirty = true;
+          }
+        }
+        if (dirty) {
+          await targetDb.machines.put(
+            sanitizeMachineRecord({
+              ...machine,
+              currentMeter: nextCurrent,
+              lastMaintenanceMeter: nextLastMaint,
+              lastMaintenanceDate: nextLastMaintDate,
+              updatedAt: now,
+            }),
+          );
+        }
+      }
+    },
+  );
+
+  return { log: savedLog, financialRecord: savedFin };
+}
+
+export async function deleteMachineLog(
+  id: string,
+  targetDb: TarlaMetriDatabase = db,
+): Promise<void> {
+  const deletedAt = new Date().toISOString();
+  await targetDb.transaction(
+    'rw',
+    [targetDb.machine_logs, targetDb.sync_deletions],
+    async () => {
+      await targetDb.machine_logs.delete(id);
+      await queueSyncDeletions(targetDb, 'machine_logs', [id], deletedAt);
+    },
+  );
 }

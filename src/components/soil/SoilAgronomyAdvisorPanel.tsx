@@ -17,6 +17,7 @@ import {
   MapPin,
   Printer,
   PlusCircle,
+  Calculator,
 } from 'lucide-react';
 import type { CropSeason, Field, FieldActivity, SoilAnalysis } from '../../types';
 import {
@@ -68,6 +69,11 @@ interface SoilAgronomyAdvisorPanelProps {
   activities?: FieldActivity[];
   selectedFieldFilter: string;
   onRecordFertilizerStep?: (prefill: FertilizerStepPrefill) => void;
+  onSimulateCropProfit?: (
+    fieldId: string,
+    cropId: string,
+    irrigationMode: IrrigationMode,
+  ) => void;
 }
 
 type AdvisorTab = 'crops' | 'fertilizer';
@@ -168,12 +174,14 @@ function CropSuitabilityRow({
   expanded,
   onToggleExpand,
   onSelectForFertilizer,
+  onSimulateProfit,
 }: {
   item: CropSuitabilityResult;
   rank: number;
   expanded: boolean;
   onToggleExpand: () => void;
   onSelectForFertilizer: (cropName: string) => void;
+  onSimulateProfit?: (cropId: string) => void;
 }) {
   return (
     <div
@@ -324,14 +332,29 @@ function CropSuitabilityRow({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <p className="text-[11px] text-stone-600">{item.agronomyNote}</p>
-            <button
-              type="button"
-              onClick={() => onSelectForFertilizer(item.cropName)}
-              className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-800"
-            >
-              Bu Ürün İçin Gübre Programı
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {onSimulateProfit &&
+                (!item.isPerennial ||
+                  item.cropId === 'yonca' ||
+                  item.cropId === 'korunga') && (
+                  <button
+                    type="button"
+                    onClick={() => onSimulateProfit(item.cropId)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[11px] font-semibold text-emerald-900 transition hover:bg-emerald-100"
+                  >
+                    <Calculator className="h-3.5 w-3.5" />
+                    Kârlılığı Simüle Et
+                  </button>
+                )}
+              <button
+                type="button"
+                onClick={() => onSelectForFertilizer(item.cropName)}
+                className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-800"
+              >
+                Bu Ürün İçin Gübre Programı
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -542,6 +565,7 @@ export function SoilAgronomyAdvisorPanel({
   activities = [],
   selectedFieldFilter,
   onRecordFertilizerStep,
+  onSimulateCropProfit,
 }: SoilAgronomyAdvisorPanelProps) {
   const fieldById = useMemo(
     () => new Map(fields.map((f) => [f.id, f])),
@@ -1250,6 +1274,16 @@ export function SoilAgronomyAdvisorPanel({
                         setManualCropName(cropName);
                         setActiveTab('fertilizer');
                       }}
+                      onSimulateProfit={
+                        onSimulateCropProfit && targetField
+                          ? (cropId) =>
+                              onSimulateCropProfit(
+                                targetField.id,
+                                cropId,
+                                irrigationMode,
+                              )
+                          : undefined
+                      }
                     />
                   ))}
                 </div>

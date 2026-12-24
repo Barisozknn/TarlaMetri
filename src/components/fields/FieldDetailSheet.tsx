@@ -42,6 +42,7 @@ import { formatLeaseSummary } from '../../utils/leaseCalculator';
 import { calculateNpkBudget } from '../../utils/npkCalculator';
 import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
+import { FieldNdviCard } from './FieldNdviCard';
 import { LeaseConfigFields } from './LeaseConfigFields';
 
 interface FieldDetailSheetProps {
@@ -59,6 +60,7 @@ interface FieldDetailSheetProps {
   onDeleteSeason?: (seasonId: string) => void;
   onAddActivity?: (field: Field) => void;
   onOpenPhotos?: (field: Field) => void;
+  onShowNdviOnMap?: (field: Field, sceneId: string) => void;
 }
 
 export function FieldDetailSheet({
@@ -76,6 +78,7 @@ export function FieldDetailSheet({
   onDeleteSeason,
   onAddActivity,
   onOpenPhotos,
+  onShowNdviOnMap,
 }: FieldDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -453,6 +456,18 @@ export function FieldDetailSheet({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Uydu Bitki Sağlığı (NDVI) Kartı */}
+          {field.ownershipType !== 'neighbor' && (
+            <FieldNdviCard
+              field={field}
+              onShowOnMap={
+                onShowNdviOnMap
+                  ? (sceneId) => onShowNdviOnMap(field, sceneId)
+                  : undefined
+              }
+            />
           )}
 
           {/* Hızlı Aksiyon Butonları */}

@@ -23,7 +23,10 @@ import type {
   Field,
   FieldActivity,
   FinancialRecord,
+  Machine,
+  MachineLog,
   SoilAnalysis,
+  SubsidyRecord,
 } from '../types';
 import type { Geometry } from '../types/geojson';
 import { clearAllLocalData } from '../utils/backupService';
@@ -32,7 +35,10 @@ import {
   sanitizeCropSeasonRecord,
   sanitizeFieldRecord,
   sanitizeFinancialRecord,
+  sanitizeMachineLogRecord,
+  sanitizeMachineRecord,
   sanitizeSoilAnalysisRecord,
+  sanitizeSubsidyRecord,
 } from '../utils/cloudSchemaLimits';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
@@ -61,6 +67,9 @@ export const FIRESTORE_COLLECTIONS = [
   'field_activities',
   'soil_analyses',
   'financial_records',
+  'subsidy_records',
+  'machines',
+  'machine_logs',
 ] as const;
 
 export type FirestoreCollectionName = (typeof FIRESTORE_COLLECTIONS)[number];
@@ -988,6 +997,63 @@ export async function syncWithFirebase(
       },
       async (ids) => {
         await targetDb.financial_records.bulkDelete(ids);
+      },
+      options,
+    ),
+  );
+
+  await runIsolatedCollection('Tarım Destekleri (ÇKS)', async () =>
+    syncCollection<SubsidyRecord>(
+      'subsidy_records',
+      await targetDb.subsidy_records.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (s) => stripUndefined({ ...sanitizeSubsidyRecord(s) }),
+      (id, data) => ({ ...(data as unknown as SubsidyRecord), id }),
+      async (items) => {
+        await targetDb.subsidy_records.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.subsidy_records.bulkDelete(ids);
+      },
+      options,
+    ),
+  );
+
+  await runIsolatedCollection('Makineler', async () =>
+    syncCollection<Machine>(
+      'machines',
+      await targetDb.machines.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (m) => stripUndefined({ ...sanitizeMachineRecord(m) }),
+      (id, data) => ({ ...(data as unknown as Machine), id }),
+      async (items) => {
+        await targetDb.machines.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.machines.bulkDelete(ids);
+      },
+      options,
+    ),
+  );
+
+  await runIsolatedCollection('Makine Bakım & Yakıt Kayıtları', async () =>
+    syncCollection<MachineLog>(
+      'machine_logs',
+      await targetDb.machine_logs.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (l) => stripUndefined({ ...sanitizeMachineLogRecord(l) }),
+      (id, data) => ({ ...(data as unknown as MachineLog), id }),
+      async (items) => {
+        await targetDb.machine_logs.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.machine_logs.bulkDelete(ids);
       },
       options,
     ),

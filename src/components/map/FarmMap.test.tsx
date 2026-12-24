@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
+import { db } from '../../db/database';
 import type { Field } from '../../types';
 import { FarmMap, selectVisibleFieldsForLabels } from './FarmMap';
 import { PolygonDrawer } from './PolygonDrawer';
@@ -637,5 +638,99 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     expect(screen.getByTestId('draw-zero-area-warning')).toHaveTextContent(/0,05 da/i);
     fireEvent.click(completeBtn);
     expect(onComplete).not.toHaveBeenCalled();
+  });
+
+  it('Faz 3: Haritada NDVI katman panelini açar ve seçili tarlada NDVI skoru ile trend grafiğini gösterir', async () => {
+    await db.weather_cache.clear();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              {
+                id: 'S2A_TEST_NEW',
+                properties: { datetime: '2026-05-18T09:00:00Z', 'eo:cloud_cover': 2.0 },
+              },
+              {
+                id: 'S2A_TEST_OLD',
+                properties: { datetime: '2026-05-03T09:00:00Z', 'eo:cloud_cover': 4.0 },
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              '(B08-B04)/(B08+B04)': {
+                mean: url.includes('NEW') ? 0.66 : 0.48,
+                min: 0.35,
+                max: 0.81,
+                std: 0.06,
+                median: 0.65,
+                count: 500,
+              },
+            },
+          },
+        }),
+      } as Response;
+    });
+
+    const testField: Field = {
+      id: 'f-ndvi-map-1',
+      customName: 'Dere Boyu Tarla',
+      ownershipType: 'own',
+      currentCrop: 'Buğday',
+      color: '#eab308',
+      calculatedAreaDekar: 40,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [26.55, 41.67],
+            [26.555, 41.67],
+            [26.555, 41.675],
+            [26.55, 41.675],
+            [26.55, 41.67],
+          ],
+        ],
+      },
+      center: [26.5525, 41.6725],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    render(
+      <FarmMap
+        fields={[testField]}
+        selectedFieldId={testField.id}
+        onUpdateField={vi.fn()}
+        onDeleteField={vi.fn()}
+      />,
+    );
+    act(() => {
+      loadCallback?.();
+    });
+
+    // Tarla detayındaki NDVI Analiz Et butonuna tıkla
+    fireEvent.click(screen.getByTestId('field-ndvi-analyze-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('field-ndvi-score')).toHaveTextContent('0,66');
+    });
+    expect(screen.getByTestId('field-ndvi-badge')).toHaveTextContent('Sağlıklı Bitki Örtüsü');
+    expect(screen.getByTestId('field-ndvi-trend-svg')).toBeInTheDocument();
+
+    // "Bu Tarihi Haritada NDVI Katmanında Göster" butonu harita NDVI panelini açmalı
+    fireEvent.click(screen.getByTestId('field-ndvi-show-on-map-btn'));
+    expect(await screen.findByTestId('ndvi-overlay-panel')).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText('NDVI uydu geçiş tarihi'),
+    ).toHaveValue('S2A_TEST_NEW');
+
+    fetchSpy.mockRestore();
   });
 });

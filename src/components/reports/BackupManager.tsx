@@ -40,6 +40,8 @@ interface BackupManagerProps {
     activities: number;
     soilAnalyses: number;
     financialRecords?: number;
+    subsidies?: number;
+    machines?: number;
   };
   firebaseConfigured?: boolean;
   userEmail?: string | null;
@@ -315,7 +317,7 @@ export function BackupManager({
               {counts.soilAnalyses}
             </p>
           </div>
-          <div className="col-span-2 rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70 sm:col-span-1">
+          <div className="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70">
             <span className="text-[11px] font-semibold uppercase text-stone-500">
               Gelir/Gider
             </span>
@@ -326,6 +328,32 @@ export function BackupManager({
               {counts.financialRecords ?? 0}
             </p>
           </div>
+          {counts.subsidies !== undefined && (
+            <div className="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70">
+              <span className="text-[11px] font-semibold uppercase text-stone-500">
+                ÇKS Desteği
+              </span>
+              <p
+                data-testid="backup-count-subsidies"
+                className="mt-0.5 text-xl font-extrabold text-stone-900"
+              >
+                {counts.subsidies}
+              </p>
+            </div>
+          )}
+          {counts.machines !== undefined && (
+            <div className="rounded-xl bg-stone-50 p-3 ring-1 ring-stone-200/70">
+              <span className="text-[11px] font-semibold uppercase text-stone-500">
+                Makine
+              </span>
+              <p
+                data-testid="backup-count-machines"
+                className="mt-0.5 text-xl font-extrabold text-stone-900"
+              >
+                {counts.machines}
+              </p>
+            </div>
+          )}
         </div>
 
         {storageInfo?.supported && (

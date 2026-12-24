@@ -17,9 +17,9 @@ rules_version = '2';
 //   - Deletes write a Tombstone document (overwrite active doc or create new doc)
 //     so other devices delete locally; tombstones older than 90 days are deleted
 //     with `batch.delete(docRef)`. `deleteAllUserData` reads and deletes all docs
-//     across the 5 collections.
+//     across the 8 collections.
 //
-// Tombstone (allowed in all 5 collections):
+// Tombstone (allowed in all 8 collections):
 //   - id: string (required, == docId, 1..128)
 //   - _deleted: bool (required, == true)
 //   - deletedAt: string (required, ISO-8601 timestamp, 19..40)
@@ -113,6 +113,8 @@ rules_version = '2';
 //   - seasonId: string (optional, 0..128)
 //   - activityId: string (optional, 0..128)
 //   - soilAnalysisId: string (optional, 0..128)
+//   - subsidyId: string (optional, 0..128)
+//   - machineLogId: string (optional, 0..128)
 //   - recordType: string (required, 'expense' | 'income')
 //   - category: string (required, 1..120)
 //   - date: string (required, YYYY-MM-DD or ISO-8601)
@@ -122,6 +124,58 @@ rules_version = '2';
 //   - unitPriceTry: number (optional, 0..1000000000)
 //   - counterparty: string (optional, 0..160)
 //   - notes: string (optional, 0..5000)
+//   - createdAt: string (required, ISO-8601 timestamp, immutable on active->active update)
+//   - updatedAt: string (required, ISO-8601 timestamp)
+//
+// Collection: /users/{userId}/subsidy_records/{docId}
+//   - id: string (required, == docId, 1..128, immutable)
+//   - fieldId: string (optional, 0..128)
+//   - seasonLabel: string (required, 1..80)
+//   - subsidyYear: number (required, 1900..2100)
+//   - subsidyType: string (required, 'temel_mazot_gubre'|'planli_uretim'|'fark_odemesi'|'sertifikali_tohum'|'organik_iyi_tarim'|'diger')
+//   - cropName: string (optional, 0..120)
+//   - areaDekar: number (optional, 0..100000000)
+//   - unitRateTryPerDekar: number (optional, 0..1000000000)
+//   - expectedAmountTry: number (required, 0..100000000000)
+//   - receivedAmountTry: number (optional, 0..100000000000)
+//   - status: string (required, 'planned'|'applied'|'approved'|'paid')
+//   - applicationDate: string (optional, YYYY-MM-DD or ISO-8601)
+//   - paymentDate: string (optional, YYYY-MM-DD or ISO-8601)
+//   - linkedFinancialRecordId: string (optional, 0..128)
+//   - notes: string (optional, 0..5000)
+//   - createdAt: string (required, ISO-8601 timestamp, immutable on active->active update)
+//   - updatedAt: string (required, ISO-8601 timestamp)
+//
+// Collection: /users/{userId}/machines/{docId}
+//   - id: string (required, == docId, 1..128, immutable)
+//   - name: string (required, 1..160)
+//   - machineType: string (required, 'tractor'|'harvester'|'sprayer'|'seeder'|'pump'|'implement'|'other')
+//   - brandModel: string (optional, 0..160)
+//   - plateOrSerial: string (optional, 0..64)
+//   - year: number (optional, 1900..2100)
+//   - meterUnit: string (required, 'hours'|'km')
+//   - currentMeter: number (required, 0..10000000)
+//   - maintenanceInterval: number (required, 1..10000000)
+//   - lastMaintenanceMeter: number (required, 0..10000000)
+//   - lastMaintenanceDate: string (optional, YYYY-MM-DD or ISO-8601)
+//   - notes: string (optional, 0..5000)
+//   - createdAt: string (required, ISO-8601 timestamp, immutable on active->active update)
+//   - updatedAt: string (required, ISO-8601 timestamp)
+//
+// Collection: /users/{userId}/machine_logs/{docId}
+//   - id: string (required, == docId, 1..128, immutable)
+//   - machineId: string (required, 1..128)
+//   - logType: string (required, 'fuel'|'maintenance'|'repair')
+//   - date: string (required, YYYY-MM-DD or ISO-8601)
+//   - meterReading: number (optional, 0..10000000)
+//   - fuelLitres: number (optional, 0..1000000)
+//   - fuelPricePerLitre: number (optional, 0..1000000000)
+//   - costTry: number (optional, 0..1000000000)
+//   - fieldId: string (optional, 0..128)
+//   - seasonId: string (optional, 0..128)
+//   - serviceOrVendor: string (optional, 0..160)
+//   - description: string (required, 1..500)
+//   - linkedFinancialRecordId: string (optional, 0..128)
 //   - createdAt: string (required, ISO-8601 timestamp, immutable on active->active update)
 //   - updatedAt: string (required, ISO-8601 timestamp)
 // ============================================================================
@@ -683,6 +737,8 @@ service cloud.firestore {
           'seasonId',
           'activityId',
           'soilAnalysisId',
+          'subsidyId',
+          'machineLogId',
           'recordType',
           'category',
           'date',
@@ -708,6 +764,8 @@ service cloud.firestore {
         && isOptionalString(d, 'seasonId', 128)
         && isOptionalString(d, 'activityId', 128)
         && isOptionalString(d, 'soilAnalysisId', 128)
+        && isOptionalString(d, 'subsidyId', 128)
+        && isOptionalString(d, 'machineLogId', 128)
         && d.recordType in ['expense', 'income']
         && isNonEmptyString(d.category, 120)
         && isValidDateString(d.date)
@@ -717,6 +775,155 @@ service cloud.firestore {
         && isOptionalNumberInRange(d, 'unitPriceTry', 0, 1000000000)
         && isOptionalString(d, 'counterparty', 160)
         && isOptionalString(d, 'notes', 5000);
+    }
+
+    function isValidSubsidyDoc(docId) {
+      let d = request.resource.data;
+      return hasValidActiveBaseDoc(docId)
+        && hasOnlyAllowedFields(d, [
+          'id',
+          'fieldId',
+          'seasonLabel',
+          'subsidyYear',
+          'subsidyType',
+          'cropName',
+          'areaDekar',
+          'unitRateTryPerDekar',
+          'expectedAmountTry',
+          'receivedAmountTry',
+          'status',
+          'applicationDate',
+          'paymentDate',
+          'linkedFinancialRecordId',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasRequiredFields(d, [
+          'id',
+          'seasonLabel',
+          'subsidyYear',
+          'subsidyType',
+          'expectedAmountTry',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isOptionalString(d, 'fieldId', 128)
+        && isNonEmptyString(d.seasonLabel, 80)
+        && isNumberInRange(d.subsidyYear, 1900, 2100)
+        && d.subsidyType in [
+          'temel_mazot_gubre',
+          'planli_uretim',
+          'fark_odemesi',
+          'sertifikali_tohum',
+          'organik_iyi_tarim',
+          'diger'
+        ]
+        && isOptionalString(d, 'cropName', 120)
+        && isOptionalNumberInRange(d, 'areaDekar', 0, 100000000)
+        && isOptionalNumberInRange(d, 'unitRateTryPerDekar', 0, 1000000000)
+        && isNumberInRange(d.expectedAmountTry, 0, 100000000000)
+        && isOptionalNumberInRange(d, 'receivedAmountTry', 0, 100000000000)
+        && d.status in ['planned', 'applied', 'approved', 'paid']
+        && (!('applicationDate' in d) || isValidDateString(d.applicationDate))
+        && (!('paymentDate' in d) || isValidDateString(d.paymentDate))
+        && isOptionalString(d, 'linkedFinancialRecordId', 128)
+        && isOptionalString(d, 'notes', 5000);
+    }
+
+    function isValidMachineDoc(docId) {
+      let d = request.resource.data;
+      return hasValidActiveBaseDoc(docId)
+        && hasOnlyAllowedFields(d, [
+          'id',
+          'name',
+          'machineType',
+          'brandModel',
+          'plateOrSerial',
+          'year',
+          'meterUnit',
+          'currentMeter',
+          'maintenanceInterval',
+          'lastMaintenanceMeter',
+          'lastMaintenanceDate',
+          'notes',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasRequiredFields(d, [
+          'id',
+          'name',
+          'machineType',
+          'meterUnit',
+          'currentMeter',
+          'maintenanceInterval',
+          'lastMaintenanceMeter',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isNonEmptyString(d.name, 160)
+        && d.machineType in [
+          'tractor',
+          'harvester',
+          'sprayer',
+          'seeder',
+          'pump',
+          'implement',
+          'other'
+        ]
+        && isOptionalString(d, 'brandModel', 160)
+        && isOptionalString(d, 'plateOrSerial', 64)
+        && isOptionalNumberInRange(d, 'year', 1900, 2100)
+        && d.meterUnit in ['hours', 'km']
+        && isNumberInRange(d.currentMeter, 0, 10000000)
+        && isNumberInRange(d.maintenanceInterval, 1, 10000000)
+        && isNumberInRange(d.lastMaintenanceMeter, 0, 10000000)
+        && (!('lastMaintenanceDate' in d) || isValidDateString(d.lastMaintenanceDate))
+        && isOptionalString(d, 'notes', 5000);
+    }
+
+    function isValidMachineLogDoc(docId) {
+      let d = request.resource.data;
+      return hasValidActiveBaseDoc(docId)
+        && hasOnlyAllowedFields(d, [
+          'id',
+          'machineId',
+          'logType',
+          'date',
+          'meterReading',
+          'fuelLitres',
+          'fuelPricePerLitre',
+          'costTry',
+          'fieldId',
+          'seasonId',
+          'serviceOrVendor',
+          'description',
+          'linkedFinancialRecordId',
+          'createdAt',
+          'updatedAt'
+        ])
+        && hasRequiredFields(d, [
+          'id',
+          'machineId',
+          'logType',
+          'date',
+          'description',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isNonEmptyString(d.machineId, 128)
+        && d.logType in ['fuel', 'maintenance', 'repair']
+        && isValidDateString(d.date)
+        && isOptionalNumberInRange(d, 'meterReading', 0, 10000000)
+        && isOptionalNumberInRange(d, 'fuelLitres', 0, 1000000)
+        && isOptionalNumberInRange(d, 'fuelPricePerLitre', 0, 1000000000)
+        && isOptionalNumberInRange(d, 'costTry', 0, 1000000000)
+        && isOptionalString(d, 'fieldId', 128)
+        && isOptionalString(d, 'seasonId', 128)
+        && isOptionalString(d, 'serviceOrVendor', 160)
+        && isNonEmptyString(d.description, 500)
+        && isOptionalString(d, 'linkedFinancialRecordId', 128);
     }
 
     // ========================================================================
@@ -770,6 +977,33 @@ service cloud.firestore {
         allow update: if isOwner(userId)
           && isImmutableMetaPreserved(docId)
           && (isValidTombstone(docId) || isValidFinanceDoc(docId));
+      }
+
+      match /subsidy_records/{docId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && (isValidTombstone(docId) || isValidSubsidyDoc(docId));
+        allow update: if isOwner(userId)
+          && isImmutableMetaPreserved(docId)
+          && (isValidTombstone(docId) || isValidSubsidyDoc(docId));
+      }
+
+      match /machines/{docId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && (isValidTombstone(docId) || isValidMachineDoc(docId));
+        allow update: if isOwner(userId)
+          && isImmutableMetaPreserved(docId)
+          && (isValidTombstone(docId) || isValidMachineDoc(docId));
+      }
+
+      match /machine_logs/{docId} {
+        allow read, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && (isValidTombstone(docId) || isValidMachineLogDoc(docId));
+        allow update: if isOwner(userId)
+          && isImmutableMetaPreserved(docId)
+          && (isValidTombstone(docId) || isValidMachineLogDoc(docId));
       }
     }
 

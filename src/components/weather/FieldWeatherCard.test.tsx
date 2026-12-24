@@ -249,4 +249,86 @@ describe('FieldWeatherCard — Tarla Hava Durumu & İlaçlama Uyarısı Ekranı'
 
     fetchSpy.mockRestore();
   });
+
+  it('Faz 1: ekim sezonu olan tarlada GDD sıcaklık toplamı, fenolojik gelişim evresi, don/ET₀ özetini ve SVG grafiği gösterir', async () => {
+    const nowIso = new Date().toISOString().slice(0, 13) + ':00';
+    const seasons: CropSeason[] = [
+      {
+        id: 'season-gdd-1',
+        fieldId: 'f-weather-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+        harvestDate: '2026-01-15',
+        status: 'harvested',
+        createdAt: '2025-10-15T00:00:00Z',
+        updatedAt: '2026-01-15T00:00:00Z',
+      },
+    ];
+
+    // 25 gün boyunca Tmax=16, Tmin=4 -> gün başına 10 GDD = 250 GDD (Buğday: Kardeşlenme evresi)
+    const dates = Array.from({ length: 25 }, (_, i) => {
+      const dt = new Date(Date.UTC(2025, 9, 16 + i));
+      return dt.toISOString().slice(0, 10);
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('archive-api.open-meteo.com')) {
+        return {
+          ok: true,
+          json: async () => ({
+            daily: {
+              time: dates,
+              precipitation_sum: dates.map((_, i) => (i % 5 === 0 ? 10 : 0)),
+              temperature_2m_max: dates.map(() => 16),
+              temperature_2m_min: dates.map((_, i) => (i === 0 ? -2 : 4)),
+              et0_fao_evapotranspiration: dates.map(() => 2.5),
+            },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          latitude: 37.572,
+          longitude: 32.7758,
+          hourly: {
+            time: [nowIso],
+            temperature_2m: [18],
+            relative_humidity_2m: [55],
+            precipitation_probability: [5],
+            precipitation: [0],
+            wind_speed_10m: [7],
+            wind_direction_10m: [45],
+            soil_temperature_0cm: [15],
+            weather_code: [0],
+          },
+          daily: {
+            time: ['2026-04-02'],
+            weather_code: [0],
+            temperature_2m_max: [20],
+            temperature_2m_min: [8],
+            precipitation_sum: [0],
+            precipitation_probability_max: [10],
+            wind_speed_10m_max: [12],
+          },
+        }),
+      } as Response;
+    });
+
+    render(<FieldWeatherCard fields={sampleFields} seasons={seasons} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('seasonal-gdd-total')).toHaveTextContent('248');
+    });
+    expect(screen.getByTestId('seasonal-gdd-stage')).toHaveTextContent('Kardeşlenme');
+    expect(screen.getByTestId('seasonal-gdd-phenology')).toHaveTextContent(
+      'Buğday Fenolojik Gelişim Takibi',
+    );
+    expect(screen.getByTestId('seasonal-climate-extras')).toHaveTextContent('1 gün'); // 1 don günü
+    expect(screen.getByTestId('seasonal-climate-svg-chart')).toBeInTheDocument();
+
+    fetchSpy.mockRestore();
+  });
 });

@@ -1,5 +1,6 @@
 import { db, type TarlaMetriDatabase } from '../db/database';
 import { isValidIsoDateString } from '../utils/cloudSchemaLimits';
+import type { DailyClimatePoint } from '../utils/gddCalculator';
 import type {
   DailyWeatherPoint,
   FieldWeatherForecast,
@@ -317,6 +318,8 @@ export interface MonthlyRainfallRow {
   label: string;
   precipitationMm: number;
   rainyDays: number;
+  avgTempC?: number | null;
+  et0Mm?: number | null;
 }
 
 export interface SeasonalRainfallSummary {
@@ -328,6 +331,22 @@ export interface SeasonalRainfallSummary {
   last30DaysMm: number;
   daysTracked: number;
   monthlyBreakdown: MonthlyRainfallRow[];
+  /** Faz 1: Günlük yağış + sıcaklık (min/maks) + ET₀ ham iklim serisi (GDD hesabı için) */
+  dailyPoints?: DailyClimatePoint[];
+  /** Son >= 1 mm yağıştan bu yana geçen kurak gün sayısı */
+  dryDaysSinceLastRain?: number | null;
+  /** Minimum sıcaklığın 0°C ve altına düştüğü don günleri */
+  frostDaysCount?: number;
+  /** Maksimum sıcaklığın 35°C ve üzerine çıktığı sıcak stresi günleri */
+  heatStressDaysCount?: number;
+  /** Sezon toplam referans evapotranspirasyon (ET₀, mm) */
+  totalEt0Mm?: number | null;
+  /** Sezon su dengesi (Toplam Yağış − Toplam ET₀, mm) */
+  waterBalanceMm?: number | null;
+  /** Sezon ortalaması / en düşük / en yüksek gözlenen sıcaklıklar */
+  avgTempC?: number | null;
+  minObservedTempC?: number | null;
+  maxObservedTempC?: number | null;
   fetchedAt: string;
 }
 
@@ -337,10 +356,13 @@ export interface SeasonalRainfallFetchResult {
   offlineFallback: boolean;
 }
 
-interface OpenMeteoDailyPrecipResponse {
+interface OpenMeteoDailyClimateResponse {
   daily?: {
     time?: string[];
     precipitation_sum?: (number | null)[];
+    temperature_2m_max?: (number | null)[];
+    temperature_2m_min?: (number | null)[];
+    et0_fao_evapotranspiration?: (number | null)[];
   };
 }
 
@@ -365,6 +387,9 @@ function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+const SEASONAL_DAILY_FIELDS =
+  'precipitation_sum,temperature_2m_max,temperature_2m_min,et0_fao_evapotranspiration';
+
 export function buildOpenMeteoArchiveUrl(
   latitude: number,
   longitude: number,
@@ -376,7 +401,7 @@ export function buildOpenMeteoArchiveUrl(
     longitude: longitude.toFixed(5),
     start_date: startDate.slice(0, 10),
     end_date: endDate.slice(0, 10),
-    daily: 'precipitation_sum',
+    daily: SEASONAL_DAILY_FIELDS,
     timezone: 'auto',
   });
   return `https://archive-api.open-meteo.com/v1/archive?${params.toString()}`;
@@ -390,7 +415,7 @@ export function buildOpenMeteoRecentRainfallUrl(
   const params = new URLSearchParams({
     latitude: latitude.toFixed(5),
     longitude: longitude.toFixed(5),
-    daily: 'precipitation_sum',
+    daily: SEASONAL_DAILY_FIELDS,
     past_days: String(pastDays),
     forecast_days: '1',
     timezone: 'auto',
@@ -468,24 +493,211 @@ export function summarizeDailyRainfall(
   };
 }
 
-function collectDailyPrecipIntoMap(
-  raw: OpenMeteoDailyPrecipResponse,
-  target: Map<string, number>,
+function collectDailyClimateIntoMap(
+  raw: OpenMeteoDailyClimateResponse,
+  target: Map<string, DailyClimatePoint>,
 ): void {
   const times = raw.daily?.time;
+  if (!Array.isArray(times)) return;
   const sums = raw.daily?.precipitation_sum;
-  if (!Array.isArray(times) || !Array.isArray(sums)) return;
+  const tMaxArr = raw.daily?.temperature_2m_max;
+  const tMinArr = raw.daily?.temperature_2m_min;
+  const et0Arr = raw.daily?.et0_fao_evapotranspiration;
+
   for (let i = 0; i < times.length; i++) {
-    const val = sums[i];
-    if (typeof val === 'number' && Number.isFinite(val)) {
-      target.set(times[i].slice(0, 10), val);
-    }
+    const rawDate = times[i];
+    if (typeof rawDate !== 'string' || rawDate.length < 10) continue;
+    const dateKey = rawDate.slice(0, 10);
+    const precip = finiteOrNull(sums?.[i]);
+    const tMax = finiteOrNull(tMaxArr?.[i]);
+    const tMin = finiteOrNull(tMinArr?.[i]);
+    const et0 = finiteOrNull(et0Arr?.[i]);
+
+    // Hiçbir geçerli sayısal alan yoksa günü atla
+    if (precip === null && tMax === null && tMin === null && et0 === null) continue;
+
+    const prev = target.get(dateKey);
+    target.set(dateKey, {
+      date: dateKey,
+      precipitationMm: precip !== null ? Math.max(0, precip) : (prev?.precipitationMm ?? 0),
+      tempMaxC: tMax !== null ? tMax : prev?.tempMaxC,
+      tempMinC: tMin !== null ? tMin : prev?.tempMinC,
+      et0Mm: et0 !== null ? Math.max(0, et0) : prev?.et0Mm,
+    });
   }
 }
 
 /**
+ * Günlük iklim haritasından (yağış + min/maks sıcaklık + ET₀) kapsamlı sezonluk
+ * yağış, kuraklık serisi, don günleri, su dengesi ve aylık kırılım özetini hesaplar.
+ */
+export function summarizeDailyClimate(
+  fieldId: string,
+  startDate: string,
+  endDate: string,
+  dailyClimateByDate: Map<string, DailyClimatePoint>,
+  fetchedAt: string = new Date().toISOString(),
+): SeasonalRainfallSummary {
+  const cleanStart = startDate.slice(0, 10);
+  const cleanEnd = endDate.slice(0, 10);
+  const last30Start = addDaysIso(cleanEnd, -29);
+
+  let totalMm = 0;
+  let rainyDaysCount = 0;
+  let last30DaysMm = 0;
+  let daysTracked = 0;
+  let frostDaysCount = 0;
+  let heatStressDaysCount = 0;
+  let totalEt0 = 0;
+  let et0DaysCount = 0;
+  let tempSum = 0;
+  let tempDaysCount = 0;
+  let minObservedTempC: number | null = null;
+  let maxObservedTempC: number | null = null;
+  let lastRainyDate: string | null = null;
+
+  const monthMap = new Map<
+    string,
+    {
+      mm: number;
+      rainyDays: number;
+      tempSum: number;
+      tempDays: number;
+      et0: number;
+      et0Days: number;
+    }
+  >();
+
+  const sortedPoints = Array.from(dailyClimateByDate.values())
+    .filter((pt) => pt.date >= cleanStart && pt.date <= cleanEnd)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  for (const pt of sortedPoints) {
+    const mm =
+      Number.isFinite(pt.precipitationMm) && pt.precipitationMm > 0
+        ? pt.precipitationMm
+        : 0;
+
+    daysTracked += 1;
+    totalMm += mm;
+    const isRainy = mm >= 1;
+    if (isRainy) {
+      rainyDaysCount += 1;
+      lastRainyDate = pt.date;
+    }
+    if (pt.date >= last30Start) last30DaysMm += mm;
+
+    const hasTemp =
+      typeof pt.tempMaxC === 'number' &&
+      Number.isFinite(pt.tempMaxC) &&
+      typeof pt.tempMinC === 'number' &&
+      Number.isFinite(pt.tempMinC);
+
+    if (hasTemp) {
+      const tMin = pt.tempMinC!;
+      const tMax = pt.tempMaxC!;
+      if (tMin <= 0) frostDaysCount += 1;
+      if (tMax >= 35) heatStressDaysCount += 1;
+      tempSum += (tMin + tMax) / 2;
+      tempDaysCount += 1;
+      minObservedTempC =
+        minObservedTempC === null ? tMin : Math.min(minObservedTempC, tMin);
+      maxObservedTempC =
+        maxObservedTempC === null ? tMax : Math.max(maxObservedTempC, tMax);
+    }
+
+    const hasEt0 = typeof pt.et0Mm === 'number' && Number.isFinite(pt.et0Mm);
+    if (hasEt0) {
+      totalEt0 += Math.max(0, pt.et0Mm!);
+      et0DaysCount += 1;
+    }
+
+    const monthKey = pt.date.slice(0, 7);
+    const prev = monthMap.get(monthKey) ?? {
+      mm: 0,
+      rainyDays: 0,
+      tempSum: 0,
+      tempDays: 0,
+      et0: 0,
+      et0Days: 0,
+    };
+    prev.mm += mm;
+    if (isRainy) prev.rainyDays += 1;
+    if (hasTemp) {
+      prev.tempSum += (pt.tempMinC! + pt.tempMaxC!) / 2;
+      prev.tempDays += 1;
+    }
+    if (hasEt0) {
+      prev.et0 += Math.max(0, pt.et0Mm!);
+      prev.et0Days += 1;
+    }
+    monthMap.set(monthKey, prev);
+  }
+
+  // Son >= 1 mm yağıştan dönem sonuna kadar geçen kurak gün sayısı
+  let dryDaysSinceLastRain: number | null = null;
+  if (sortedPoints.length > 0) {
+    if (lastRainyDate) {
+      const endMs = new Date(`${cleanEnd}T00:00:00Z`).getTime();
+      const lastRainMs = new Date(`${lastRainyDate}T00:00:00Z`).getTime();
+      if (Number.isFinite(endMs) && Number.isFinite(lastRainMs)) {
+        dryDaysSinceLastRain = Math.max(
+          0,
+          Math.round((endMs - lastRainMs) / (24 * 60 * 60 * 1000)),
+        );
+      }
+    } else {
+      dryDaysSinceLastRain = daysTracked;
+    }
+  }
+
+  const totalPrecipitationMm = round1(totalMm);
+  const totalEt0Mm = et0DaysCount > 0 ? round1(totalEt0) : null;
+  const waterBalanceMm =
+    totalEt0Mm !== null ? round1(totalPrecipitationMm - totalEt0Mm) : null;
+
+  const monthlyBreakdown: MonthlyRainfallRow[] = Array.from(monthMap.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([monthKey, val]) => {
+      const [yearStr, monthStr] = monthKey.split('-');
+      const monthIdx = Math.max(0, Math.min(11, Number(monthStr) - 1));
+      const shortYear = yearStr ? yearStr.slice(-2) : '';
+      return {
+        monthKey,
+        label: `${TR_MONTHS_SHORT[monthIdx]} ${shortYear}`.trim(),
+        precipitationMm: round1(val.mm),
+        rainyDays: val.rainyDays,
+        avgTempC: val.tempDays > 0 ? round1(val.tempSum / val.tempDays) : null,
+        et0Mm: val.et0Days > 0 ? round1(val.et0) : null,
+      };
+    });
+
+  return {
+    fieldId,
+    startDate: cleanStart,
+    endDate: cleanEnd,
+    totalPrecipitationMm,
+    rainyDaysCount,
+    last30DaysMm: round1(last30DaysMm),
+    daysTracked,
+    monthlyBreakdown,
+    dailyPoints: sortedPoints,
+    dryDaysSinceLastRain,
+    frostDaysCount,
+    heatStressDaysCount,
+    totalEt0Mm,
+    waterBalanceMm,
+    avgTempC: tempDaysCount > 0 ? round1(tempSum / tempDaysCount) : null,
+    minObservedTempC: minObservedTempC !== null ? round1(minObservedTempC) : null,
+    maxObservedTempC: maxObservedTempC !== null ? round1(maxObservedTempC) : null,
+    fetchedAt,
+  };
+}
+
+/**
  * Open-Meteo Archive + Forecast (son 7 gün) API'lerini birleştirerek
- * tarlanın ekim tarihinden bugüne (veya hasat tarihine) aldığı toplam yağışı hesaplar.
+ * tarlanın ekim tarihinden bugüne (veya hasat tarihine) aldığı toplam yağış,
+ * sıcaklık serisi (GDD için), don günleri ve ET₀ verilerini hesaplar.
  */
 export async function fetchSeasonalRainfall(
   fieldId: string,
@@ -527,6 +739,15 @@ export async function fetchSeasonalRainfall(
         last30DaysMm: 0,
         daysTracked: 0,
         monthlyBreakdown: [],
+        dailyPoints: [],
+        dryDaysSinceLastRain: null,
+        frostDaysCount: 0,
+        heatStressDaysCount: 0,
+        totalEt0Mm: null,
+        waterBalanceMm: null,
+        avgTempC: null,
+        minObservedTempC: null,
+        maxObservedTempC: null,
         fetchedAt: new Date().toISOString(),
       },
       fromCache: false,
@@ -534,7 +755,7 @@ export async function fetchSeasonalRainfall(
     };
   }
 
-  const cacheKey = `rain:${fieldId}:${cleanStart}:${effectiveEnd}`;
+  const cacheKey = `climate_v2:${fieldId}:${cleanStart}:${effectiveEnd}`;
   const isHistoricalArchiveOnly = effectiveEnd < addDaysIso(todayIso, -7);
   const ttlMs = isHistoricalArchiveOnly
     ? ARCHIVED_RAINFALL_CACHE_TTL_MS
@@ -555,7 +776,7 @@ export async function fetchSeasonalRainfall(
   }
 
   try {
-    const dailyMap = new Map<string, number>();
+    const dailyMap = new Map<string, DailyClimatePoint>();
     const archiveCutoff = addDaysIso(todayIso, -5);
     const archiveEnd = effectiveEnd < archiveCutoff ? effectiveEnd : archiveCutoff;
     const timeoutMs = options?.timeoutMs ?? WEATHER_FETCH_TIMEOUT_MS;
@@ -576,8 +797,8 @@ export async function fetchSeasonalRainfall(
       if (!res.ok) {
         throw new Error(`Open-Meteo Archive HTTP ${res.status}`);
       }
-      const raw = (await res.json()) as OpenMeteoDailyPrecipResponse;
-      collectDailyPrecipIntoMap(raw, dailyMap);
+      const raw = (await res.json()) as OpenMeteoDailyClimateResponse;
+      collectDailyClimateIntoMap(raw, dailyMap);
     }
 
     if (effectiveEnd > archiveCutoff) {
@@ -591,12 +812,12 @@ export async function fetchSeasonalRainfall(
       if (!res.ok) {
         throw new Error(`Open-Meteo Recent HTTP ${res.status}`);
       }
-      const raw = (await res.json()) as OpenMeteoDailyPrecipResponse;
-      collectDailyPrecipIntoMap(raw, dailyMap);
+      const raw = (await res.json()) as OpenMeteoDailyClimateResponse;
+      collectDailyClimateIntoMap(raw, dailyMap);
     }
 
     const fetchedAt = new Date().toISOString();
-    const summary = summarizeDailyRainfall(
+    const summary = summarizeDailyClimate(
       fieldId,
       cleanStart,
       effectiveEnd,
@@ -628,8 +849,8 @@ export async function fetchSeasonalRainfall(
     }
     throw new Error(
       err instanceof Error
-        ? `Sezonluk yağış verisi alınamadı (${err.message}).`
-        : 'Sezonluk yağış verisi alınamadı.',
+        ? `Sezonluk iklim verisi alınamadı (${err.message}).`
+        : 'Sezonluk iklim verisi alınamadı.',
     );
   }
 }
