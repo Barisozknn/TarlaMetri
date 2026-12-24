@@ -1,11 +1,18 @@
 /**
- * "Ne Eksem?" Kârlılık Simülatörü için düzenlenebilir Türkiye tarla ürünleri
+ * "Ne Eksem?" Kârlılık Simülatörü için düzenlenebilir Türkiye tarla ve bahçe ürünleri
  * başlangıç referans fiyat ve dekar başı maliyet değerleri.
  *
- * NOT: Piyasa fiyatları ve girdi maliyetleri il, sezon, kurak/sulu koşul ve
- * bayi fiyatlarına göre önemli ölçüde değişir. Tüm alanlar kullanıcı tarafından
- * anlık düzenlenebilir ve tarayıcıda hatırlanır.
+ * Satış fiyatları Aralık 2026 itibarıyla TMO 2026 alım fiyatları, Trakya Birlik,
+ * TÜRKŞEKER, Marmarabirlik, TZOB üretici raporları ve TÜRİB / Polatlı / Konya /
+ * Edirne / Uzunköprü / Adana / Gaziantep / Şanlıurfa / Malatya Ticaret Borsaları
+ * bülten verilerinden derlenmiştir.
+ *
+ * NOT: Piyasa fiyatları ve girdi maliyetleri il, kalite/randıman, sezon ve bayi
+ * fiyatlarına göre değişir. Tüm alanlar kullanıcı tarafından anlık düzenlenebilir.
  */
+
+export const CROP_PRICE_REFERENCE_LABEL =
+  'Aralık 2026 TMO, Birlik ve Ticaret Borsaları referansı';
 
 export interface CropEconomicParams {
   /** Tahmini ürün satış fiyatı (TL/kg) */
@@ -144,8 +151,9 @@ export const PURE_NUTRIENT_UNIT_COST_TRY_PER_KG = {
 } as const;
 
 export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
+  // TMO 2026 taban 16,50 TL/kg; Polatlı/Edirne/Konya Ticaret Borsaları 2.-3. sınıf ort. 17,50–18,50 TL/kg
   bugday: {
-    salePriceTryPerKg: 13.0,
+    salePriceTryPerKg: 17.5,
     seedCostPerDekarTry: 550,
     fertilizerCostPerDekarTry: 1250,
     pesticideCostPerDekarTry: 420,
@@ -154,8 +162,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 480,
     subsidyPerDekarTry: 0,
   },
+  // TMO 2026 12,75 TL/kg; Edirne 13 TL, Polatlı 15 TL, Konya 15,70 TL ort.
   arpa: {
-    salePriceTryPerKg: 10.8,
+    salePriceTryPerKg: 14.5,
     seedCostPerDekarTry: 480,
     fertilizerCostPerDekarTry: 1050,
     pesticideCostPerDekarTry: 350,
@@ -164,8 +173,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 460,
     subsidyPerDekarTry: 0,
   },
+  // Konya/Polatlı borsaları 2026 tritikale bandı (13,00–16,50 TL/kg)
   tritikale: {
-    salePriceTryPerKg: 10.5,
+    salePriceTryPerKg: 14.5,
     seedCostPerDekarTry: 480,
     fertilizerCostPerDekarTry: 950,
     pesticideCostPerDekarTry: 300,
@@ -174,8 +184,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 450,
     subsidyPerDekarTry: 0,
   },
+  // Konya/Polatlı borsaları 2026 çavdar bandı (13,00–16,50 TL/kg)
   cavdar: {
-    salePriceTryPerKg: 10.2,
+    salePriceTryPerKg: 14.5,
     seedCostPerDekarTry: 440,
     fertilizerCostPerDekarTry: 850,
     pesticideCostPerDekarTry: 260,
@@ -184,8 +195,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 440,
     subsidyPerDekarTry: 0,
   },
+  // Konya TB ~15,50 TL, Polatlı TB 16,50–17,30 TL/kg
   yulaf: {
-    salePriceTryPerKg: 10.5,
+    salePriceTryPerKg: 15.5,
     seedCostPerDekarTry: 460,
     fertilizerCostPerDekarTry: 900,
     pesticideCostPerDekarTry: 280,
@@ -194,8 +206,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 450,
     subsidyPerDekarTry: 0,
   },
+  // Trakya Birlik 2026/2027 (%44 yağ) ön alım 37,00 TL/kg (borsa 32–40 TL)
   aycicegi: {
-    salePriceTryPerKg: 26.5,
+    salePriceTryPerKg: 37.0,
     seedCostPerDekarTry: 880,
     fertilizerCostPerDekarTry: 1050,
     pesticideCostPerDekarTry: 480,
@@ -204,8 +217,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 520,
     subsidyPerDekarTry: 0,
   },
+  // Uzunköprü TB 32,66 TL/kg; Trakya/TOBB 2026 genel 26,00–32,70 TL/kg
   kanola: {
-    salePriceTryPerKg: 25.0,
+    salePriceTryPerKg: 31.5,
     seedCostPerDekarTry: 780,
     fertilizerCostPerDekarTry: 1450,
     pesticideCostPerDekarTry: 650,
@@ -214,8 +228,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 550,
     subsidyPerDekarTry: 0,
   },
+  // Konya TB ort. 13,40 TL; Adana TB / TÜRİB 1. sınıf 15,00–15,35 TL, 2. ürün 13,60 TL
   misir: {
-    salePriceTryPerKg: 11.5,
+    salePriceTryPerKg: 14.0,
     seedCostPerDekarTry: 1250,
     fertilizerCostPerDekarTry: 2400,
     pesticideCostPerDekarTry: 750,
@@ -224,8 +239,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 850,
     subsidyPerDekarTry: 0,
   },
+  // 2026 tarladan dökme silajlık mısır üretici piyasası (1,20–2,50 TL/kg)
   'silajlik-misir': {
-    salePriceTryPerKg: 2.8,
+    salePriceTryPerKg: 2.2,
     seedCostPerDekarTry: 1200,
     fertilizerCostPerDekarTry: 2200,
     pesticideCostPerDekarTry: 650,
@@ -234,8 +250,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 1400,
     subsidyPerDekarTry: 0,
   },
+  // TMO 2026: Osmancık 38 TL, Japon 41 TL, Cammeo 43 TL, Baldo 45–46 TL/kg
   celtik: {
-    salePriceTryPerKg: 34.0,
+    salePriceTryPerKg: 42.0,
     seedCostPerDekarTry: 1450,
     fertilizerCostPerDekarTry: 2350,
     pesticideCostPerDekarTry: 1650,
@@ -244,8 +261,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 1600,
     subsidyPerDekarTry: 0,
   },
+  // TÜRKŞEKER 2026/2027 (%16 polar, kota tamamlama primi dahil) 3.720 TL/ton
   'seker-pancari': {
-    salePriceTryPerKg: 2.95,
+    salePriceTryPerKg: 3.72,
     seedCostPerDekarTry: 1350,
     fertilizerCostPerDekarTry: 2600,
     pesticideCostPerDekarTry: 1400,
@@ -254,8 +272,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 2400,
     subsidyPerDekarTry: 0,
   },
+  // Adana Ticaret Borsası 2026 kütlü pamuk müstahsil 38,00–39,50 TL/kg
   pamuk: {
-    salePriceTryPerKg: 31.0,
+    salePriceTryPerKg: 39.0,
     seedCostPerDekarTry: 950,
     fertilizerCostPerDekarTry: 2200,
     pesticideCostPerDekarTry: 1900,
@@ -264,8 +283,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 1750,
     subsidyPerDekarTry: 0,
   },
+  // Adana Ticaret Borsası 2026 standart soya müstahsil/tacir 27,00–29,00 TL (tavan 32,50 TL)
   soya: {
-    salePriceTryPerKg: 23.0,
+    salePriceTryPerKg: 28.5,
     seedCostPerDekarTry: 850,
     fertilizerCostPerDekarTry: 950,
     pesticideCostPerDekarTry: 700,
@@ -274,8 +294,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 650,
     subsidyPerDekarTry: 0,
   },
+  // Konya TB 30–32 TL, Gaziantep TB 39 TL/kg (2026 ortalama)
   nohut: {
-    salePriceTryPerKg: 38.0,
+    salePriceTryPerKg: 36.0,
     seedCostPerDekarTry: 1100,
     fertilizerCostPerDekarTry: 650,
     pesticideCostPerDekarTry: 550,
@@ -284,8 +305,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 520,
     subsidyPerDekarTry: 0,
   },
+  // Şanlıurfa TB 36–40 TL, Gaziantep TB kabuklu 41 TL/kg
   mercimek: {
-    salePriceTryPerKg: 35.0,
+    salePriceTryPerKg: 39.0,
     seedCostPerDekarTry: 980,
     fertilizerCostPerDekarTry: 600,
     pesticideCostPerDekarTry: 450,
@@ -294,8 +316,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 540,
     subsidyPerDekarTry: 0,
   },
+  // Konya TB 55–68,30 TL, Gaziantep TB Dermason 68–73 TL/kg
   fasulye: {
-    salePriceTryPerKg: 48.0,
+    salePriceTryPerKg: 62.0,
     seedCostPerDekarTry: 1550,
     fertilizerCostPerDekarTry: 1200,
     pesticideCostPerDekarTry: 950,
@@ -304,8 +327,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 1100,
     subsidyPerDekarTry: 0,
   },
+  // 2026 kaba yem üretici piyasası kuru fiğ balyası (9,00–13,00 TL/kg)
   fig: {
-    salePriceTryPerKg: 8.5,
+    salePriceTryPerKg: 11.0,
     seedCostPerDekarTry: 650,
     fertilizerCostPerDekarTry: 550,
     pesticideCostPerDekarTry: 220,
@@ -314,8 +338,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 580,
     subsidyPerDekarTry: 0,
   },
+  // 2026 kaba yem üretici piyasası yem bezelyesi kuru ot (10,00–14,00 TL/kg)
   'yem-bezelyesi': {
-    salePriceTryPerKg: 8.8,
+    salePriceTryPerKg: 11.5,
     seedCostPerDekarTry: 720,
     fertilizerCostPerDekarTry: 580,
     pesticideCostPerDekarTry: 240,
@@ -324,8 +349,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 600,
     subsidyPerDekarTry: 0,
   },
+  // Bölgesel ticaret borsaları 2026 aspir müstahsil (15,00–25,00 TL/kg)
   aspir: {
-    salePriceTryPerKg: 21.0,
+    salePriceTryPerKg: 22.0,
     seedCostPerDekarTry: 420,
     fertilizerCostPerDekarTry: 750,
     pesticideCostPerDekarTry: 260,
@@ -334,8 +360,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 460,
     subsidyPerDekarTry: 0,
   },
+  // 2026 tarla hasat çıkışı (8–15 TL) ve yıl sonu TZOB depolu üretici ort. (20,30 TL) dengesi
   patates: {
-    salePriceTryPerKg: 11.0,
+    salePriceTryPerKg: 15.0,
     seedCostPerDekarTry: 6500,
     fertilizerCostPerDekarTry: 3600,
     pesticideCostPerDekarTry: 2600,
@@ -344,8 +371,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 3200,
     subsidyPerDekarTry: 0,
   },
+  // 2026 tarla hasat çıkışı (7–12 TL) ve yıl sonu TZOB depolu üretici ort. (21,50 TL) dengesi
   sogan: {
-    salePriceTryPerKg: 9.5,
+    salePriceTryPerKg: 14.0,
     seedCostPerDekarTry: 3200,
     fertilizerCostPerDekarTry: 2900,
     pesticideCostPerDekarTry: 2200,
@@ -354,8 +382,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 3400,
     subsidyPerDekarTry: 0,
   },
+  // Güney Marmara 2026 sözleşmeli alım 5,10–5,30 TL/kg (serbest 4,50 TL/kg)
   domates: {
-    salePriceTryPerKg: 4.5,
+    salePriceTryPerKg: 5.1,
     seedCostPerDekarTry: 5200,
     fertilizerCostPerDekarTry: 4200,
     pesticideCostPerDekarTry: 3100,
@@ -364,8 +393,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 4500,
     subsidyPerDekarTry: 0,
   },
+  // 2026 yonca kuru ot balyası üretici/borsa piyasası (9,50–18,00 TL, kaliteli ort. 13–15 TL/kg)
   yonca: {
-    salePriceTryPerKg: 8.5,
+    salePriceTryPerKg: 13.0,
     seedCostPerDekarTry: 650,
     fertilizerCostPerDekarTry: 1200,
     pesticideCostPerDekarTry: 450,
@@ -374,8 +404,9 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 1650,
     subsidyPerDekarTry: 0,
   },
+  // 2026 korunga kuru ot balyası üretici piyasası (10,00–14,00 TL/kg)
   korunga: {
-    salePriceTryPerKg: 7.5,
+    salePriceTryPerKg: 11.5,
     seedCostPerDekarTry: 520,
     fertilizerCostPerDekarTry: 550,
     pesticideCostPerDekarTry: 180,
@@ -384,10 +415,88 @@ export const CROP_ECONOMICS_DEFAULTS: Record<string, CropEconomicParams> = {
     harvestCostPerDekarTry: 680,
     subsidyPerDekarTry: 0,
   },
+  // ==================== BAHÇE & ÇOK YILLIK (OLGUN BAHÇE YILLIK BAKIM) ====================
+  // Marmarabirlik 2026/2027: yağlık 40 TL, sofralık taban 50–55 TL, iri tavan 160 TL (karma ort.)
+  zeytin: {
+    salePriceTryPerKg: 65.0,
+    seedCostPerDekarTry: 850,
+    fertilizerCostPerDekarTry: 1600,
+    pesticideCostPerDekarTry: 1400,
+    tillageAndFuelPerDekarTry: 1500,
+    irrigationCostPerDekarTry: 1600,
+    harvestCostPerDekarTry: 4200,
+    subsidyPerDekarTry: 0,
+  },
+  // TMO 2026/2027: Giresun 255 TL, Levant 250 TL, Sivri 245 TL; yıl sonu serbest 165–190 TL ort.
+  findik: {
+    salePriceTryPerKg: 225.0,
+    seedCostPerDekarTry: 900,
+    fertilizerCostPerDekarTry: 1500,
+    pesticideCostPerDekarTry: 1800,
+    tillageAndFuelPerDekarTry: 1400,
+    irrigationCostPerDekarTry: 1100,
+    harvestCostPerDekarTry: 5200,
+    subsidyPerDekarTry: 0,
+  },
+  // 2026 üretici/toptan kabuklu ceviz aralığı (180–320 TL/kg)
+  ceviz: {
+    salePriceTryPerKg: 230.0,
+    seedCostPerDekarTry: 1100,
+    fertilizerCostPerDekarTry: 2200,
+    pesticideCostPerDekarTry: 2400,
+    tillageAndFuelPerDekarTry: 1600,
+    irrigationCostPerDekarTry: 2200,
+    harvestCostPerDekarTry: 3600,
+    subsidyPerDekarTry: 0,
+  },
+  // Gaziantep Ticaret Borsası 2026 kabuklu Antep fıstığı (575–645 TL/kg)
+  'antep-fistigi': {
+    salePriceTryPerKg: 610.0,
+    seedCostPerDekarTry: 1000,
+    fertilizerCostPerDekarTry: 1400,
+    pesticideCostPerDekarTry: 1900,
+    tillageAndFuelPerDekarTry: 1600,
+    irrigationCostPerDekarTry: 1900,
+    harvestCostPerDekarTry: 4200,
+    subsidyPerDekarTry: 0,
+  },
+  // Manisa/Alaşehir 2026 yaş üzüm üretici piyasası (25+ TL/kg)
+  bag: {
+    salePriceTryPerKg: 28.0,
+    seedCostPerDekarTry: 2200,
+    fertilizerCostPerDekarTry: 2100,
+    pesticideCostPerDekarTry: 2800,
+    tillageAndFuelPerDekarTry: 1800,
+    irrigationCostPerDekarTry: 1900,
+    harvestCostPerDekarTry: 4600,
+    subsidyPerDekarTry: 0,
+  },
+  // TZOB / Isparta 2026 üretici elma ortalaması (18,75–21,66 TL/kg)
+  elma: {
+    salePriceTryPerKg: 20.0,
+    seedCostPerDekarTry: 2800,
+    fertilizerCostPerDekarTry: 3200,
+    pesticideCostPerDekarTry: 5800,
+    tillageAndFuelPerDekarTry: 2200,
+    irrigationCostPerDekarTry: 2600,
+    harvestCostPerDekarTry: 7800,
+    subsidyPerDekarTry: 0,
+  },
+  // Malatya 2026 yaş kayısı bahçe/hal bandı (40–80 TL/kg; kuru kayısı borsa 270–285 TL/kg)
+  kayisi: {
+    salePriceTryPerKg: 55.0,
+    seedCostPerDekarTry: 1800,
+    fertilizerCostPerDekarTry: 2200,
+    pesticideCostPerDekarTry: 2900,
+    tillageAndFuelPerDekarTry: 1700,
+    irrigationCostPerDekarTry: 2100,
+    harvestCostPerDekarTry: 5400,
+    subsidyPerDekarTry: 0,
+  },
 };
 
 export const FALLBACK_CROP_ECONOMICS: CropEconomicParams = {
-  salePriceTryPerKg: 14.0,
+  salePriceTryPerKg: 17.5,
   seedCostPerDekarTry: 750,
   fertilizerCostPerDekarTry: 1200,
   pesticideCostPerDekarTry: 500,
@@ -709,6 +818,98 @@ const DUAL_REGIME_MODE_COST_PROFILES: Record<
       harvestCostPerDekarTry: 860,
     },
   },
+  zeytin: {
+    drySemiArid: {
+      seedCostPerDekarTry: 750,
+      fertilizerCostPerDekarTry: 1200,
+      pesticideCostPerDekarTry: 1150,
+      tillageAndFuelPerDekarTry: 1350,
+      harvestCostPerDekarTry: 3500,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 850,
+      fertilizerCostPerDekarTry: 1500,
+      pesticideCostPerDekarTry: 1400,
+      tillageAndFuelPerDekarTry: 1500,
+      harvestCostPerDekarTry: 4200,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1050,
+      fertilizerCostPerDekarTry: 2200,
+      pesticideCostPerDekarTry: 1850,
+      tillageAndFuelPerDekarTry: 1700,
+      harvestCostPerDekarTry: 6200,
+    },
+  },
+  findik: {
+    drySemiArid: {
+      seedCostPerDekarTry: 800,
+      fertilizerCostPerDekarTry: 1200,
+      pesticideCostPerDekarTry: 1500,
+      tillageAndFuelPerDekarTry: 1250,
+      harvestCostPerDekarTry: 4200,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 900,
+      fertilizerCostPerDekarTry: 1500,
+      pesticideCostPerDekarTry: 1800,
+      tillageAndFuelPerDekarTry: 1400,
+      harvestCostPerDekarTry: 5200,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1000,
+      fertilizerCostPerDekarTry: 1850,
+      pesticideCostPerDekarTry: 2100,
+      tillageAndFuelPerDekarTry: 1550,
+      harvestCostPerDekarTry: 6400,
+    },
+  },
+  'antep-fistigi': {
+    drySemiArid: {
+      seedCostPerDekarTry: 900,
+      fertilizerCostPerDekarTry: 1150,
+      pesticideCostPerDekarTry: 1650,
+      tillageAndFuelPerDekarTry: 1450,
+      harvestCostPerDekarTry: 3600,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 1000,
+      fertilizerCostPerDekarTry: 1400,
+      pesticideCostPerDekarTry: 1900,
+      tillageAndFuelPerDekarTry: 1600,
+      harvestCostPerDekarTry: 4200,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 1200,
+      fertilizerCostPerDekarTry: 2000,
+      pesticideCostPerDekarTry: 2400,
+      tillageAndFuelPerDekarTry: 1800,
+      harvestCostPerDekarTry: 6200,
+    },
+  },
+  bag: {
+    drySemiArid: {
+      seedCostPerDekarTry: 1800,
+      fertilizerCostPerDekarTry: 1500,
+      pesticideCostPerDekarTry: 2100,
+      tillageAndFuelPerDekarTry: 1500,
+      harvestCostPerDekarTry: 3400,
+    },
+    drySubHumid: {
+      seedCostPerDekarTry: 2100,
+      fertilizerCostPerDekarTry: 1850,
+      pesticideCostPerDekarTry: 2600,
+      tillageAndFuelPerDekarTry: 1700,
+      harvestCostPerDekarTry: 4200,
+    },
+    irrigated: {
+      seedCostPerDekarTry: 2500,
+      fertilizerCostPerDekarTry: 2500,
+      pesticideCostPerDekarTry: 3400,
+      tillageAndFuelPerDekarTry: 2000,
+      harvestCostPerDekarTry: 6200,
+    },
+  },
 };
 
 /**
@@ -749,6 +950,14 @@ export const CKS_2025_BASIC_SUPPORT_CATEGORY_MULTIPLIER: Record<string, number> 
   sogan: 1.0,
   domates: 1.0,
   korunga: 1.0,
+  // Bahçe & Çok Yıllık (1. Kategori temel destek referansı)
+  zeytin: 1.0,
+  findik: 1.0,
+  ceviz: 1.0,
+  'antep-fistigi': 1.0,
+  bag: 1.0,
+  elma: 1.0,
+  kayisi: 1.0,
 };
 
 export function getReferenceBasicSubsidyPerDekar(cropId: string): number {

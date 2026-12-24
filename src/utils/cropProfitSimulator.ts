@@ -506,12 +506,11 @@ export function extractSubsidyHintForCrop(
 }
 
 /**
- * Simülatör için varsayılan kıyaslanabilir tarla bitkilerini (tek yıllık + yem bitkileri) döndürür.
+ * Simülatör için kıyaslanabilir tüm ürünleri (ekim listesindeki 31 ürün:
+ * Tahıllar, Endüstri & Yağlı Tohum, Baklagil & Yem, Bahçe & Çok Yıllık) döndürür.
  */
 export function getSimulatableCropProfiles(): CropAgronomicProfile[] {
-  return CROP_AGRONOMIC_PROFILES.filter(
-    (p) => !p.isPerennial || p.id === 'yonca' || p.id === 'korunga',
-  );
+  return [...CROP_AGRONOMIC_PROFILES];
 }
 
 /**
@@ -915,7 +914,9 @@ export function simulateCropProfitability(
         : undefined;
 
     const perennialNote = profile.isPerennial
-      ? 'Çok yıllık yem bitkisi (4–5 yıl): Tohum ve tesis maliyeti yıllara yayılmış ortalama olarak hesaplanır; 1. tesis yılında nakit çıkış daha yüksek, ilk yıl biçim verimi daha düşük olur.'
+      ? profile.category === 'Bahçe & Çok Yıllık'
+        ? 'Çok yıllık bahçe ürünü: Hesaplama verime yatmış (olgun) bahçenin yıllık bakım/hasat gelir-giderine göredir; ilk 4–7 yıl fidan ve tesis yatırım dönemi ayrıca değerlendirilmelidir.'
+        : 'Çok yıllık yem bitkisi (4–5 yıl): Tohum ve tesis maliyeti yıllara yayılmış ortalama olarak hesaplanır; 1. tesis yılında nakit çıkış daha yüksek, ilk yıl biçim verimi daha düşük olur.'
       : undefined;
 
     return {

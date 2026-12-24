@@ -23,6 +23,7 @@ import {
   type IrrigationMode,
 } from '../../constants/agronomicStandards';
 import {
+  CROP_PRICE_REFERENCE_LABEL,
   loadCropSimulatorOverrides,
   resetOverridesStoreForContext,
   resolveOverridesForContext,
@@ -62,22 +63,11 @@ interface CropProfitSimulatorPanelProps {
   initialIrrigationMode?: IrrigationMode;
 }
 
-const FEATURED_CROP_IDS = [
-  'bugday',
-  'arpa',
-  'aycicegi',
-  'kanola',
-  'misir',
-  'silajlik-misir',
-  'celtik',
-  'seker-pancari',
-  'nohut',
-  'mercimek',
-  'pamuk',
-  'soya',
-  'fig',
-  'patates',
-  'yonca',
+const SIMULATOR_CROP_CATEGORY_ORDER: SimulatedCropScenario['category'][] = [
+  'Tahıllar',
+  'Endüstri & Yağlı Tohum',
+  'Baklagil & Yem',
+  'Bahçe & Çok Yıllık',
 ];
 
 function escapeHtml(value: string): string {
@@ -462,9 +452,10 @@ export function CropProfitSimulatorPanel({
     100,
   );
 
-  const otherProfiles = allCropProfiles.filter(
-    (p) => !FEATURED_CROP_IDS.includes(p.id),
-  );
+  const groupedCropProfiles = SIMULATOR_CROP_CATEGORY_ORDER.map((category) => ({
+    category,
+    profiles: allCropProfiles.filter((p) => p.category === category),
+  })).filter((g) => g.profiles.length > 0);
 
   const dataModeLabel =
     simulation.dataMode === 'soil_and_climate'
@@ -743,54 +734,47 @@ export function CropProfitSimulatorPanel({
           </div>
         )}
 
-        {/* Kıyaslanacak Ürün Seçimi (1–4 ürün) */}
+        {/* Kıyaslanacak Ürün Seçimi (Tüm 31 ürün — kategorili yuvarlak kutucuklar, en fazla 4 seçim) */}
         <div className="mt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase text-stone-500">
-              Kıyaslanacak Ürünler ({selectedCropIds.length}/4 seçili)
+              Kıyaslanacak Ürünler ({selectedCropIds.length}/4 seçili • {allCropProfiles.length} ürün)
             </span>
-            {otherProfiles.length > 0 && (
-              <select
-                aria-label="Diğer ürün ekle"
-                value=""
-                onChange={(e) => {
-                  if (e.target.value) toggleCropSelection(e.target.value);
-                }}
-                className="h-7 rounded-lg border border-stone-200 bg-white px-2 text-[11px] font-semibold text-stone-600"
-              >
-                <option value="">+ Diğer ürün ekle...</option>
-                {otherProfiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.emoji} {p.name}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
 
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {FEATURED_CROP_IDS.map((id) => {
-              const prof = allCropProfiles.find((p) => p.id === id);
-              if (!prof) return null;
-              const isSelected = selectedCropIds.includes(id);
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => toggleCropSelection(id)}
-                  className={[
-                    'inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition',
-                    isSelected
-                      ? 'border-emerald-700 bg-emerald-700 text-white shadow-2xs'
-                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100',
-                  ].join(' ')}
-                >
-                  <span>{prof.emoji}</span>
-                  <span>{prof.name}</span>
-                </button>
-              );
-            })}
+          <div
+            data-testid="simulator-crop-pills"
+            className="mt-2.5 space-y-2.5"
+          >
+            {groupedCropProfiles.map((group) => (
+              <div key={group.category}>
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-stone-400">
+                  {group.category}
+                </span>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {group.profiles.map((prof) => {
+                    const isSelected = selectedCropIds.includes(prof.id);
+                    return (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => toggleCropSelection(prof.id)}
+                        className={[
+                          'inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold transition',
+                          isSelected
+                            ? 'border-emerald-700 bg-emerald-700 text-white shadow-2xs'
+                            : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100',
+                        ].join(' ')}
+                      >
+                        <span>{prof.emoji}</span>
+                        <span>{prof.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       </section>
@@ -1028,7 +1012,13 @@ export function CropProfitSimulatorPanel({
             hint?: string;
             hidden?: boolean;
           }[] = [
-            { key: 'seedCostPerDekarTry', label: 'Tohum / Fide (TL/da)' },
+            {
+              key: 'seedCostPerDekarTry',
+              label:
+                sc.category === 'Bahçe & Çok Yıllık'
+                  ? 'Budama / Bakım (TL/da)'
+                  : 'Tohum / Fide (TL/da)',
+            },
             {
               key: 'fertilizerCostPerDekarTry',
               label: 'Gübre (TL/da)',
@@ -1536,9 +1526,9 @@ export function CropProfitSimulatorPanel({
       <p className="flex items-start gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3.5 py-2.5 text-[11px] text-stone-500">
         <Sprout className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
         <span>
-          Başlangıç fiyat ve girdi maliyetleri genel Türkiye referans değerleridir; kendi
-          bölgenizdeki tohum, gübre, mazot ve alım fiyatlarını girdiğinizde cihazınızda
-          otomatik hatırlanır.
+          Başlangıç satış fiyatları <strong>{CROP_PRICE_REFERENCE_LABEL}</strong>{' '}
+          temel alınarak hazırlanmıştır; kendi bölgenizdeki alım ve girdi fiyatlarını
+          girdiğinizde cihazınızda otomatik hatırlanır.
         </span>
       </p>
     </div>

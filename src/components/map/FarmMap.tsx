@@ -1451,7 +1451,7 @@ export function FarmMap({
       {isVisible && (
         <>
           {/* Üst Orta Bildirim Alanı: Hangi Tarladayım & GPS Hata Uyarısı */}
-          <div className="pointer-events-none absolute inset-x-3 top-[6.75rem] z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-16 xl:top-3">
+          <div className="pointer-events-none absolute left-3 right-14 top-14 z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-16 xl:top-3">
             <FieldDetectionBanner
               detectedField={detectedField}
               onQuickAction={onQuickActionForField}
@@ -1459,18 +1459,20 @@ export function FarmMap({
             <LocationErrorToast error={error} onDismiss={clearError} />
           </div>
 
-          {/* Üst Harita Araç Çubuğu: Tek esnek konteyner sayesinde dar mobil ekranlarda çakışma oluşmaz */}
+          {/* Üst Harita Araç Çubuğu:
+              - Mobilde (< sm): Sol üstte Parsel Yükle + Elle Çiz + Ara; sağ en üst köşede Ürün Lejandı ve onun hemen altında sağa yaslı alt alta 4 kontrol butonu
+              - Tablet/Masaüstünde (>= sm): Sol/sağ tek esnek satır, sağda 4 buton yatay ve lejand/NDVI altta */}
           <div
             data-testid="map-top-controls"
-            className="pointer-events-none absolute inset-x-3 top-3 z-20 flex flex-wrap items-start justify-between gap-2"
+            className="pointer-events-none absolute inset-x-3 top-3 z-20 flex items-start justify-between gap-2 sm:flex-wrap"
           >
             {/* Sol Grup: TKGM / Parsel Yükle + Elle Çiz + Köy/İlçe Arama */}
-            <div className="pointer-events-auto relative z-30 flex min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:gap-2">
+            <div className="pointer-events-auto relative z-30 flex min-w-0 items-center gap-1.5 sm:max-w-full sm:flex-wrap sm:gap-2">
               {onOpenImport && (
                 <button
                   type="button"
                   onClick={onOpenImport}
-                  className="inline-flex h-10 shrink-0 items-center gap-2 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-3 text-xs font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98] sm:px-3.5"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-2.5 text-[11px] font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98] sm:h-10 sm:gap-2 sm:px-3.5 sm:text-xs"
                 >
                   <Upload className="h-4 w-4 text-amber-300" aria-hidden="true" />
                   <span className="hidden sm:inline">TKGM / Parsel Yükle</span>
@@ -1484,7 +1486,7 @@ export function FarmMap({
                 aria-label="Haritada elle tarla çiz"
                 title="Haritada Elle Sınır Çiz"
                 className={[
-                  'inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] md:w-auto md:px-3',
+                  'inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:h-10 sm:w-10 md:w-auto md:px-3',
                   interactionMode === 'draw'
                     ? 'border-amber-400 bg-amber-400 text-emerald-950'
                     : 'border-stone-200/90 bg-white/95 text-stone-800 hover:bg-white',
@@ -1497,9 +1499,45 @@ export function FarmMap({
               <MapPlaceSearch onSelectPlace={handleSelectSearchPlace} />
             </div>
 
-            {/* Sağ Grup: Tarla Etiketleri, Ürüne Göre Renklendir, NDVI & Harita Katman Seçici + Lejand */}
-            <div className="pointer-events-auto relative z-20 ml-auto flex max-w-full flex-col items-end">
-              <div className="flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+            {/* Sağ Grup: Mobilde en üstte Ürün Lejandı + hemen altında sağa yaslı alt alta 4 buton; masaüstünde 4 buton yatay + altta lejand */}
+            <div className="pointer-events-auto relative z-20 ml-auto flex shrink-0 flex-col items-end gap-1.5 sm:gap-2">
+              {/* Canlı Ürün Renk Lejandı: Mobilde sağ en üst köşede (order-1), masaüstünde 4 butonun altında (sm:order-2) */}
+              {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
+                <div
+                  data-testid="crop-color-legend"
+                  className="order-1 w-max max-w-[min(150px,calc(100vw-12.5rem))] rounded-xl border border-stone-200/80 bg-white/92 p-2 shadow-md backdrop-blur sm:order-2 sm:absolute sm:right-0 sm:top-full sm:z-10 sm:mt-2 sm:max-w-[200px] sm:p-2.5"
+                >
+                  <p className="text-[9.5px] font-bold uppercase tracking-wider text-stone-500 sm:text-[10px]">
+                    Ürün Lejandı
+                  </p>
+                  <ul className="mt-1 max-h-28 space-y-0.5 overflow-y-auto sm:mt-1.5 sm:max-h-60 sm:space-y-1">
+                    {cropLegendItems.map((item) => (
+                      <li
+                        key={item.label}
+                        className="flex items-center justify-between gap-1.5 text-[10px] sm:gap-2 sm:text-[11px]"
+                      >
+                        <span className="flex min-w-0 items-center gap-1 font-medium text-stone-800 sm:gap-1.5">
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full ring-1 ring-black/15 sm:h-2.5 sm:w-2.5"
+                            style={{ backgroundColor: item.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{item.label}</span>
+                        </span>
+                        <span className="shrink-0 font-semibold text-stone-600">
+                          {item.totalDekar.toLocaleString('tr-TR')} da
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* 4 Kontrol Butonu: Mobilde sağa yaslı alt alta (flex-col, order-2), masaüstünde yatay (sm:flex-row, sm:order-1) */}
+              <div
+                data-testid="map-right-toolbar"
+                className="order-2 flex flex-col items-end gap-1.5 sm:order-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-2"
+              >
                 <button
                   type="button"
                   onClick={() => setShowFieldLabels((prev) => !prev)}
@@ -1511,7 +1549,7 @@ export function FarmMap({
                       : 'Tarla isim ve dekar etiketlerini göster'
                   }
                   className={[
-                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] lg:w-auto lg:px-3',
+                    'flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:h-10 sm:w-10 lg:w-auto lg:px-3',
                     showFieldLabels
                       ? 'border-emerald-300 bg-emerald-50/95 text-emerald-950 hover:bg-emerald-100'
                       : 'border-stone-200/90 bg-white/95 text-stone-600 hover:bg-white',
@@ -1537,7 +1575,7 @@ export function FarmMap({
                       : 'Aktif: Özel Tarla Rengi (Ürüne göre renklendirmek için tıklayın)'
                   }
                   className={[
-                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:w-auto sm:px-3',
+                    'flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:h-10 sm:w-auto sm:px-3',
                     colorMode === 'crop'
                       ? 'border-amber-300 bg-amber-50/95 text-amber-950 hover:bg-amber-100'
                       : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
@@ -1557,7 +1595,7 @@ export function FarmMap({
                   aria-pressed={ndviEnabled}
                   title="Sentinel-2 Uydu Bitki Sağlığı (NDVI) Haritası"
                   className={[
-                    'flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:w-auto sm:px-3',
+                    'flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold shadow-md backdrop-blur transition active:scale-[0.98] sm:h-10 sm:w-auto sm:px-3',
                     ndviEnabled
                       ? 'border-emerald-600 bg-emerald-700 text-white hover:bg-emerald-800'
                       : 'border-stone-200/90 bg-white/95 text-stone-700 hover:bg-white',
@@ -1573,9 +1611,9 @@ export function FarmMap({
                 <LayerSwitcher activeLayer={activeLayer} onSelectLayer={setActiveLayer} />
               </div>
 
-              {/* Uydu NDVI Kontrol Paneli (buton satırının genişliğini etkilemeden altta açılır) */}
+              {/* Uydu NDVI Kontrol Paneli: Mobilde 4 dikey butonun solunda ve üst satırın altında, masaüstünde 4 yatay butonun altında */}
               {ndviEnabled && (
-                <div className="absolute right-0 top-full z-10 mt-2">
+                <div className="absolute right-11 top-11 z-20 sm:right-0 sm:top-full sm:z-10 sm:mt-2">
                   <NdviOverlayControl
                     scenes={ndviScenes}
                     selectedSceneId={selectedNdviSceneId}
@@ -1587,38 +1625,6 @@ export function FarmMap({
                     onRefresh={() => void loadNdviScenes(true)}
                     onClose={() => setNdviEnabled(false)}
                   />
-                </div>
-              )}
-
-              {/* Canlı Ürün Renk Lejandı (buton satırının genişliğini etkilemeden altta görünür) */}
-              {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
-                <div
-                  data-testid="crop-color-legend"
-                  className="absolute right-0 top-full z-10 mt-2 w-max max-w-[200px] rounded-xl border border-stone-200/80 bg-white/92 p-2.5 shadow-md backdrop-blur"
-                >
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-stone-500">
-                    Ürün Lejandı
-                  </p>
-                  <ul className="mt-1.5 space-y-1">
-                    {cropLegendItems.map((item) => (
-                      <li
-                        key={item.label}
-                        className="flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5 font-medium text-stone-800">
-                          <span
-                            className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
-                            style={{ backgroundColor: item.color }}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate">{item.label}</span>
-                        </span>
-                        <span className="shrink-0 font-semibold text-stone-600">
-                          {item.totalDekar.toLocaleString('tr-TR')} da
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
                 </div>
               )}
             </div>

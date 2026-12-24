@@ -371,5 +371,19 @@ describe('FieldsTabContainer & CropProfitSimulatorPanel — Faz 2 "Ne Eksem?" Ar
     // Geçmiş gider (1.600 TL/da gübre) "Ortalamamı Uygula" ile gübre input'una yansımalı
     fireEvent.click(screen.getByRole('button', { name: 'Ortalamamı Uygula' }));
     expect(screen.getByLabelText('Buğday Gübre (TL/da)')).toHaveValue(1600);
+
+    // "Diğer ürün ekle" dropdown'ı kaldırılmış olmalı, tüm 31 ürün doğrudan yuvarlak butonlarla seçilebilmeli
+    expect(screen.queryByLabelText('Diğer ürün ekle')).not.toBeInTheDocument();
+    const pillContainer = screen.getByTestId('simulator-crop-pills');
+    expect(pillContainer.querySelectorAll('button')).toHaveLength(31);
+
+    // Bahçe ürünü (Zeytin) doğrudan kutucuktan seçilip olgun bahçe notu ile hesaplanabilmeli
+    fireEvent.click(screen.getByRole('button', { name: /Zeytin/i }));
+    expect(screen.getByTestId('simulator-crop-card-zeytin')).toHaveTextContent(
+      /Çok yıllık bahçe ürünü/i,
+    );
+    expect(
+      screen.getByLabelText('Zeytin Budama / Bakım (TL/da)'),
+    ).toBeInTheDocument();
   });
 });

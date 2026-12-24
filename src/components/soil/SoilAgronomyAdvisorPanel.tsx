@@ -333,10 +333,7 @@ function CropSuitabilityRow({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <p className="text-[11px] text-stone-600">{item.agronomyNote}</p>
             <div className="flex flex-wrap items-center gap-2">
-              {onSimulateProfit &&
-                (!item.isPerennial ||
-                  item.cropId === 'yonca' ||
-                  item.cropId === 'korunga') && (
+              {onSimulateProfit && (
                   <button
                     type="button"
                     onClick={() => onSimulateProfit(item.cropId)}

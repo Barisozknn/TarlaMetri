@@ -114,7 +114,7 @@ export function MapPlaceSearch({
         aria-label="Köy veya ilçe ara"
         title="Haritada Köy, Mahalle veya İlçe Ara"
         data-testid="map-place-search-trigger"
-        className="inline-flex h-10 w-10 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-200/90 bg-white/95 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98] sm:w-auto sm:px-3"
+        className="inline-flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-200/90 bg-white/95 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98] sm:h-10 sm:w-auto sm:px-3"
       >
         <Search className="h-4 w-4 text-emerald-700" aria-hidden="true" />
         <span className="hidden sm:inline">Köy / İlçe Ara</span>
@@ -126,7 +126,7 @@ export function MapPlaceSearch({
     <div
       ref={containerRef}
       data-testid="map-place-search-panel"
-      className="relative z-40 w-[min(22rem,calc(100vw-1.5rem))] sm:w-72"
+      className="absolute left-0 top-0 z-40 w-[calc(100vw-1.5rem)] sm:relative sm:left-auto sm:top-auto sm:w-72"
     >
       <form
         onSubmit={(e) => {

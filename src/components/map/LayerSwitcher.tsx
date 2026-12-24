@@ -49,7 +49,7 @@ export function LayerSwitcher({ activeLayer, onSelectLayer }: LayerSwitcherProps
         aria-label="Harita katmanını değiştir"
         aria-expanded={open}
         aria-haspopup="menu"
-        className="flex h-10 w-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-white/95 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98] sm:w-auto sm:px-3"
+        className="flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-xl border border-stone-200/90 bg-white/95 text-xs font-semibold text-stone-800 shadow-md backdrop-blur transition hover:bg-white active:scale-[0.98] sm:h-10 sm:w-auto sm:px-3"
       >
         <Layers className="h-4 w-4 text-emerald-700" aria-hidden="true" />
         <span className="hidden sm:inline">{currentOption.shortLabel}</span>
@@ -59,7 +59,7 @@ export function LayerSwitcher({ activeLayer, onSelectLayer }: LayerSwitcherProps
         <div
           role="menu"
           aria-label="Harita katman seçenekleri"
-          className="absolute right-0 top-12 z-30 w-64 rounded-2xl border border-stone-200 bg-white/98 p-2 shadow-xl backdrop-blur"
+          className="absolute right-11 top-0 z-30 w-60 max-w-[calc(100vw-4.5rem)] rounded-2xl border border-stone-200 bg-white/98 p-2 shadow-xl backdrop-blur sm:right-0 sm:top-12 sm:w-64 sm:max-w-none"
         >
           <p className="px-2.5 py-1.5 text-[11px] font-semibold uppercase tracking-wider text-stone-500">
             Harita Altlığı
