@@ -4,12 +4,78 @@
 
 const GOOGLE_JWKS_URL =
   'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const JWKS_REFRESH_COOLDOWN_URL = 'https://tarlametri.internal/jwks-force-cooldown';
 const MAX_REQUEST_BYTES = 1_200_000;
 const MAX_IMAGE_BINARY_BYTES = 800_000;
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
 const VERCEL_PREVIEW_ORIGIN_RE =
   /^https:\/\/tarla-metri(?:-[a-z0-9-]+)?-obaris2222-sketchs-projects\.vercel\.app$/;
+
+function safeDecodeObjectKey(rawSuffix) {
+  try {
+    return decodeURIComponent(rawSuffix);
+  } catch {
+    return null;
+  }
+}
+
+async function readJsonBodyWithLimit(request, maxBytes) {
+  const contentLengthHeader = request.headers.get('Content-Length');
+  if (contentLengthHeader !== null) {
+    const declared = Number(contentLengthHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return { ok: false, status: 413, error: 'Fotoğraf yükleme isteği boyut sınırını aşıyor.' };
+    }
+  }
+
+  let rawText = '';
+  if (request.body && typeof request.body.getReader === 'function') {
+    const reader = request.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            return {
+              ok: false,
+              status: 413,
+              error: 'Fotoğraf yükleme isteği boyut sınırını aşıyor.',
+            };
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    rawText = new TextDecoder('utf-8').decode(merged);
+  } else {
+    rawText = await request.text();
+    const byteLen = new TextEncoder().encode(rawText).byteLength;
+    if (byteLen > maxBytes) {
+      return { ok: false, status: 413, error: 'Fotoğraf yükleme isteği boyut sınırını aşıyor.' };
+    }
+  }
+
+  try {
+    return { ok: true, body: JSON.parse(rawText) };
+  } catch {
+    return { ok: false, status: 400, error: 'Geçersiz JSON isteği.' };
+  }
+}
 
 function resolveAllowedOrigin(request, env) {
   const origin = request.headers.get('Origin');
@@ -71,21 +137,46 @@ function decodeJwtPart(segment) {
   return JSON.parse(text);
 }
 
-async function fetchGoogleJwks() {
-  const cache = caches.default;
+async function fetchGoogleJwks({ bypassCache = false } = {}) {
+  const cache = typeof caches !== 'undefined' ? caches.default : null;
   const cacheReq = new Request(GOOGLE_JWKS_URL, { method: 'GET' });
-  try {
-    const cached = await cache.match(cacheReq);
-    if (cached) {
-      const data = await cached.json();
-      if (data && Array.isArray(data.keys)) return data.keys;
+  const cooldownReq = new Request(JWKS_REFRESH_COOLDOWN_URL, { method: 'GET' });
+
+  if (bypassCache && cache) {
+    // Rastgele kid ile Google JWKS'e DoS yapılmasını engellemek için 60 sn yenileme soğuma süresi
+    try {
+      const recentRefresh = await cache.match(cooldownReq);
+      if (recentRefresh) {
+        return null;
+      }
+      await cache.put(
+        cooldownReq,
+        new Response('1', {
+          status: 200,
+          headers: { 'Cache-Control': 'public, max-age=60' },
+        }),
+      );
+    } catch {
+      // Önbellek erişilemiyorsa tazelemeye devam et
     }
-  } catch {
-    // Önbellek okuma hatasında doğrudan Google JWKS ucuna git
+  }
+
+  if (!bypassCache && cache) {
+    try {
+      const cached = await cache.match(cacheReq);
+      if (cached) {
+        const data = await cached.json();
+        if (data && Array.isArray(data.keys)) return data.keys;
+      }
+    } catch {
+      // Önbellek okuma hatasında doğrudan Google JWKS ucuna git
+    }
   }
 
   const fresh = await fetch(GOOGLE_JWKS_URL, {
-    cf: { cacheTtl: 3600, cacheEverything: true },
+    cf: bypassCache
+      ? { cacheTtl: 0, cacheEverything: false }
+      : { cacheTtl: 3600, cacheEverything: true },
   });
   if (!fresh.ok) {
     throw new Error(`Google JWKS fetch failed (HTTP ${fresh.status})`);
@@ -96,19 +187,21 @@ async function fetchGoogleJwks() {
     throw new Error('Google JWKS yanıtı geçersiz.');
   }
 
-  try {
-    await cache.put(
-      cacheReq,
-      new Response(bodyText, {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'public, max-age=3600',
-        },
-      }),
-    );
-  } catch {
-    // Önbellek yazma hatası token doğrulamayı engellememeli
+  if (cache) {
+    try {
+      await cache.put(
+        cacheReq,
+        new Response(bodyText, {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+          },
+        }),
+      );
+    } catch {
+      // Önbellek yazma hatası token doğrulamayı engellememeli
+    }
   }
 
   return data.keys;
@@ -148,8 +241,16 @@ async function verifyFirebaseIdToken(authHeader, projectId) {
     throw new Error('Geçersiz oturum zaman damgası.');
   }
 
-  const jwks = await fetchGoogleJwks();
-  const jwk = jwks.find((k) => k.kid === header.kid);
+  let jwks = await fetchGoogleJwks({ bypassCache: false });
+  let jwk = Array.isArray(jwks) ? jwks.find((k) => k.kid === header.kid) : undefined;
+  // Google anahtar rotasyonu sırasında yeni kid önbellekte yoksa 1 kez taze JWKS çek
+  if (!jwk) {
+    const refreshedJwks = await fetchGoogleJwks({ bypassCache: true });
+    if (Array.isArray(refreshedJwks)) {
+      jwks = refreshedJwks;
+      jwk = jwks.find((k) => k.kid === header.kid);
+    }
+  }
   if (!jwk) {
     throw new Error('İmza doğrulama anahtarı bulunamadı.');
   }
@@ -203,8 +304,9 @@ export default {
 
     // 1) Fotoğraf okuma (GET /photos/users/{uid}/{activityId}/{fileName})
     if (request.method === 'GET' && url.pathname.startsWith('/photos/')) {
-      const objectKey = decodeURIComponent(url.pathname.slice('/photos/'.length));
+      const objectKey = safeDecodeObjectKey(url.pathname.slice('/photos/'.length));
       if (
+        !objectKey ||
         !objectKey.startsWith('users/') ||
         objectKey.includes('..') ||
         objectKey.length > 360
@@ -234,16 +336,16 @@ export default {
       return new Response(object.body, { status: 200, headers });
     }
 
-    // 2) Fotoğraf yükleme (POST /upload)
-    if (request.method === 'POST' && url.pathname === '/upload') {
-      const contentLength = Number(request.headers.get('Content-Length') || '0');
-      if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
-        return jsonResponse(
-          { error: 'Fotoğraf yükleme isteği boyut sınırını aşıyor.' },
-          413,
-          request,
-          env,
-        );
+    // 1b) Tekil fotoğraf silme (DELETE /photos/users/{uid}/{activityId}/{fileName})
+    if (request.method === 'DELETE' && url.pathname.startsWith('/photos/')) {
+      const objectKey = safeDecodeObjectKey(url.pathname.slice('/photos/'.length));
+      if (
+        !objectKey ||
+        !objectKey.startsWith('users/') ||
+        objectKey.includes('..') ||
+        objectKey.length > 360
+      ) {
+        return jsonResponse({ error: 'Geçersiz fotoğraf yolu.' }, 400, request, env);
       }
 
       let verifiedUid;
@@ -261,12 +363,48 @@ export default {
         );
       }
 
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ error: 'Geçersiz JSON isteği.' }, 400, request, env);
+      if (!objectKey.startsWith(`users/${verifiedUid}/`)) {
+        return jsonResponse(
+          { error: 'Yalnızca kendi hesabınıza ait fotoğrafları silebilirsiniz.' },
+          403,
+          request,
+          env,
+        );
       }
+
+      await env.PHOTOS_BUCKET.delete(objectKey);
+      console.log(
+        JSON.stringify({
+          event: 'photo_deleted',
+          uid: verifiedUid,
+          key: objectKey,
+        }),
+      );
+      return jsonResponse({ ok: true, deletedKey: objectKey }, 200, request, env);
+    }
+
+    // 2) Fotoğraf yükleme (POST /upload)
+    if (request.method === 'POST' && url.pathname === '/upload') {
+      let verifiedUid;
+      try {
+        verifiedUid = await verifyFirebaseIdToken(
+          request.headers.get('Authorization'),
+          env.FIREBASE_PROJECT_ID,
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Yetkisiz istek.' },
+          401,
+          request,
+          env,
+        );
+      }
+
+      const parsedBody = await readJsonBodyWithLimit(request, MAX_REQUEST_BYTES);
+      if (!parsedBody.ok) {
+        return jsonResponse({ error: parsedBody.error }, parsedBody.status, request, env);
+      }
+      const body = parsedBody.body;
 
       const { userId, activityId, photoId, dataUrl } = body || {};
       if (typeof userId !== 'string' || userId !== verifiedUid) {
@@ -313,8 +451,9 @@ export default {
       }
 
       if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BINARY_BYTES) {
+        const maxKb = Math.round(MAX_IMAGE_BINARY_BYTES / 1000);
         return jsonResponse(
-          { error: 'Fotoğraf boyutu izin verilen sınırı (300 KB) aşıyor.' },
+          { error: `Fotoğraf boyutu izin verilen sınırı (${maxKb} KB) aşıyor.` },
           413,
           request,
           env,

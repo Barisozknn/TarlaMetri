@@ -14,6 +14,7 @@ import type {
   FormActivityKind,
 } from './components/activities/ActivityFormModal';
 import { ActivityTimeline } from './components/activities/ActivityTimeline';
+import { AppErrorBoundary } from './components/common/AppErrorBoundary';
 import { FieldList } from './components/fields/FieldList';
 import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
 import { FinanceDashboard } from './components/finance/FinanceDashboard';
@@ -110,6 +111,7 @@ import {
   getFirebaseServices,
   isFirebaseConfigured,
 } from './lib/firebaseClient';
+import { clearGeocodeCache } from './services/geocodingService';
 import {
   deleteCloudAccount,
   deleteCloudAccountData,
@@ -124,7 +126,11 @@ import type {
   TabId,
 } from './types';
 import type { PolygonGeometry } from './types/geojson';
-import { requestPersistentStorage } from './utils/storageHealth';
+import { clearAllLocalData } from './utils/backupService';
+import {
+  formatStorageErrorTR,
+  requestPersistentStorage,
+} from './utils/storageHealth';
 import type { ParsedParcel } from './utils/tkgmParser';
 
 const FIRST_LAUNCH_AUTH_SEEN_KEY = 'tarlametri_first_launch_auth_seen_v1';
@@ -192,23 +198,32 @@ export function App() {
   const [syncState, setSyncState] = useState<SyncState>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [appErrorToast, setAppErrorToast] = useState<string | null>(null);
+
+  const reportMutationError = useCallback((err: unknown, fallback: string) => {
+    setAppErrorToast(formatStorageErrorTR(err, fallback));
+  }, []);
 
   const firebaseUserRef = useRef<User | null>(null);
   firebaseUserRef.current = firebaseUser;
   const syncInFlightRef = useRef(false);
   const syncQueuedRef = useRef(false);
+  const syncPromiseRef = useRef<Promise<void> | null>(null);
+  const syncEpochRef = useRef(0);
+  const startupMigrationPromiseRef = useRef<Promise<void> | null>(null);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const firebaseConfigured = isFirebaseConfigured();
 
   // İlk açılışta eski localStorage kayıtlarını aktar, gömülü fotoğrafları ayır, bütünlüğü onar ve kalıcı depolama iste
   useEffect(() => {
-    void (async () => {
+    const runStartup = async () => {
       await migrateLegacyLocalStorageFields();
       await migrateInlineActivityPhotos();
       await reconcileFieldSeasonsIntegrity();
       await requestPersistentStorage();
-    })();
+    };
+    startupMigrationPromiseRef.current = runStartup();
   }, []);
 
   // İlk çizim sonrası ağır Toprak Analizi & Agronomi modülünü arka planda sessizce ön-yükle (sekme geçişi 0 ms olsun)
@@ -234,44 +249,87 @@ export function App() {
 
   const lastSyncAttemptMsRef = useRef<number>(0);
 
-  const runCloudSync = useCallback(async (uid?: string) => {
-    const services = getFirebaseServices();
-    const targetUserId = uid ?? firebaseUserRef.current?.uid;
-    if (!services || !targetUserId) return;
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setSyncState('offline');
-      return;
-    }
-
-    if (syncInFlightRef.current) {
-      syncQueuedRef.current = true;
-      return;
-    }
-
-    syncInFlightRef.current = true;
-    lastSyncAttemptMsRef.current = Date.now();
-    setSyncState('syncing');
-    setSyncError(null);
-    try {
-      const result = await syncWithFirebase(targetUserId, services.firestore);
-      if (result.downloadedCount > 0 || (result.deletedCount ?? 0) > 0) {
-        await reconcileFieldSeasonsIntegrity();
-      }
-      setSyncState('synced');
-      setLastSyncedAt(result.syncedAt);
-    } catch (err) {
-      setSyncState('error');
-      setSyncError(
-        err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız oldu.',
-      );
-    } finally {
-      syncInFlightRef.current = false;
-      if (syncQueuedRef.current) {
-        syncQueuedRef.current = false;
-        void runCloudSync();
+  const waitForInFlightSync = useCallback(async () => {
+    if (syncPromiseRef.current) {
+      try {
+        await syncPromiseRef.current;
+      } catch {
+        // Çıkış veya silme öncesinde tamamlanan senkronizasyon hatası akışı kesmemeli
       }
     }
   }, []);
+
+  const syncQueuedForceFullRef = useRef(false);
+
+  const runCloudSync = useCallback(
+    async (uid?: string, syncOpts?: { forceFullSync?: boolean }) => {
+      const services = getFirebaseServices();
+      const targetUserId = uid ?? firebaseUserRef.current?.uid;
+      if (!services || !targetUserId) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncState('offline');
+        return;
+      }
+
+      if (syncInFlightRef.current) {
+        syncQueuedRef.current = true;
+        if (syncOpts?.forceFullSync) {
+          syncQueuedForceFullRef.current = true;
+        }
+        return;
+      }
+
+      const runEpoch = syncEpochRef.current;
+      syncInFlightRef.current = true;
+      lastSyncAttemptMsRef.current = Date.now();
+      setSyncState('syncing');
+      setSyncError(null);
+
+      const exec = (async () => {
+        try {
+          if (startupMigrationPromiseRef.current) {
+            await startupMigrationPromiseRef.current;
+          }
+          if (syncEpochRef.current !== runEpoch) return;
+
+          const result = await syncWithFirebase(
+            targetUserId,
+            services.firestore,
+            undefined,
+            syncOpts?.forceFullSync ? { forceFullSync: true } : undefined,
+          );
+          if (syncEpochRef.current !== runEpoch) return;
+
+          if (result.downloadedCount > 0 || (result.deletedCount ?? 0) > 0) {
+            await reconcileFieldSeasonsIntegrity();
+          }
+          if (syncEpochRef.current !== runEpoch) return;
+
+          setSyncState('synced');
+          setLastSyncedAt(result.syncedAt);
+        } catch (err) {
+          if (syncEpochRef.current !== runEpoch) return;
+          setSyncState('error');
+          setSyncError(
+            err instanceof Error ? err.message : 'Bulut senkronizasyonu başarısız oldu.',
+          );
+        } finally {
+          syncInFlightRef.current = false;
+          syncPromiseRef.current = null;
+          if (syncQueuedRef.current && syncEpochRef.current === runEpoch) {
+            const nextForceFull = syncQueuedForceFullRef.current;
+            syncQueuedRef.current = false;
+            syncQueuedForceFullRef.current = false;
+            void runCloudSync(undefined, nextForceFull ? { forceFullSync: true } : undefined);
+          }
+        }
+      })();
+
+      syncPromiseRef.current = exec;
+      await exec;
+    },
+    [],
+  );
 
   const scheduleAutoSync = useCallback(() => {
     if (!firebaseUserRef.current?.uid) return;
@@ -399,30 +457,42 @@ export function App() {
   const handleSaveFields = useCallback(
     async (newFields: Field[]) => {
       if (newFields.length === 0) return;
-      setActiveTab('map');
-      setSelectedFieldId(newFields[0].id);
-      await addFields(newFields);
-      setFocusNonce((n) => n + 1);
-      scheduleAutoSync();
+      try {
+        setActiveTab('map');
+        setSelectedFieldId(newFields[0].id);
+        await addFields(newFields);
+        setFocusNonce((n) => n + 1);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Tarla kayıtları cihaza kaydedilemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleUpdateField = useCallback(
     async (updated: Field) => {
-      await updateFieldRecord(updated);
-      scheduleAutoSync();
+      try {
+        await updateFieldRecord(updated);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Tarla bilgileri güncellenemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleDeleteField = useCallback(
     async (fieldId: string) => {
-      await deleteFieldCascade(fieldId);
-      setSelectedFieldId((prev) => (prev === fieldId ? null : prev));
-      scheduleAutoSync();
+      try {
+        await deleteFieldCascade(fieldId);
+        setSelectedFieldId((prev) => (prev === fieldId ? null : prev));
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Tarla kaydı silinemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleSplitField = useCallback(
@@ -431,25 +501,33 @@ export function App() {
       partA: PolygonGeometry,
       partB: PolygonGeometry,
     ) => {
-      const splitResult = await splitFieldRecord(originalField.id, partA, partB);
-      if (!splitResult) return;
-      const [fieldA] = splitResult;
-      setSelectedFieldId(fieldA.id);
-      setFocusNonce((n) => n + 1);
-      scheduleAutoSync();
+      try {
+        const splitResult = await splitFieldRecord(originalField.id, partA, partB);
+        if (!splitResult) return;
+        const [fieldA] = splitResult;
+        setSelectedFieldId(fieldA.id);
+        setFocusNonce((n) => n + 1);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Tarla 2 parçaya bölünemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleMergeFields = useCallback(
     async (fieldA: Field, fieldB: Field) => {
-      const merged = await mergeSplitFieldsRecord(fieldA.id, fieldB.id);
-      if (!merged) return;
-      setSelectedFieldId(merged.id);
-      setFocusNonce((n) => n + 1);
-      scheduleAutoSync();
+      try {
+        const merged = await mergeSplitFieldsRecord(fieldA.id, fieldB.id);
+        if (!merged) return;
+        setSelectedFieldId(merged.id);
+        setFocusNonce((n) => n + 1);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Bölünmüş tarlalar birleştirilemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleFinishManualDraw = useCallback((parcel: ParsedParcel) => {
@@ -488,10 +566,14 @@ export function App() {
 
   const handleDeleteSeason = useCallback(
     async (seasonId: string) => {
-      await deleteCropSeason(seasonId);
-      scheduleAutoSync();
+      try {
+        await deleteCropSeason(seasonId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Ekim dönemi silinemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleOpenActivityModal = useCallback(
@@ -580,10 +662,14 @@ export function App() {
 
   const handleDeleteActivity = useCallback(
     async (activityId: string) => {
-      await deleteFieldActivity(activityId);
-      scheduleAutoSync();
+      try {
+        await deleteFieldActivity(activityId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'İşlem kaydı silinemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleOpenSoilForm = useCallback((fieldId?: string) => {
@@ -608,10 +694,14 @@ export function App() {
 
   const handleDeleteSoilAnalysis = useCallback(
     async (id: string) => {
-      await deleteSoilAnalysis(id);
-      scheduleAutoSync();
+      try {
+        await deleteSoilAnalysis(id);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Toprak analizi silinemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleOpenFinanceModal = useCallback(
@@ -633,48 +723,92 @@ export function App() {
 
   const handleDeleteFinance = useCallback(
     async (id: string) => {
-      await deleteFinancialRecord(id);
-      scheduleAutoSync();
+      try {
+        await deleteFinancialRecord(id);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Finans kaydı silinemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleUpdateFinanceSeason = useCallback(
     async (recordId: string, seasonId?: string) => {
-      await updateFinancialRecordSeason(recordId, seasonId);
-      scheduleAutoSync();
+      try {
+        await updateFinancialRecordSeason(recordId, seasonId);
+        scheduleAutoSync();
+      } catch (err) {
+        reportMutationError(err, 'Finans sezon eşleştirmesi güncellenemedi.');
+      }
     },
-    [scheduleAutoSync],
+    [reportMutationError, scheduleAutoSync],
   );
 
   const handleSignOut = useCallback(async () => {
     const services = getFirebaseServices();
     if (!services) return;
+    // P0-1 & P0-5: Çıkış yaparken devam eden senkronizasyonu bekle, ardından başka hesapla veri karışmaması için yerel önbelleği otomatik temizle
+    syncEpochRef.current += 1;
+    syncQueuedRef.current = false;
+    syncQueuedForceFullRef.current = false;
     clearAutoSyncTimer();
+    await waitForInFlightSync();
     await signOut(services.auth);
-    setFirebaseUser(null);
-    firebaseUserRef.current = null;
-    setSyncState('idle');
-  }, [clearAutoSyncTimer]);
-
-  const handleDeleteAccountData = useCallback(async () => {
-    const services = getFirebaseServices();
-    if (!services || !firebaseUser) return;
-    clearAutoSyncTimer();
-    await deleteCloudAccountData(firebaseUser.uid, services.firestore);
-    setLastSyncedAt(new Date().toISOString());
-  }, [clearAutoSyncTimer, firebaseUser]);
-
-  const handleDeleteAccount = useCallback(async () => {
-    const services = getFirebaseServices();
-    if (!services || !firebaseUser) return;
-    clearAutoSyncTimer();
-    await deleteCloudAccount(firebaseUser, services.firestore);
+    await clearAllLocalData();
+    setSelectedFieldId(null);
     setFirebaseUser(null);
     firebaseUserRef.current = null;
     setSyncState('idle');
     setLastSyncedAt(null);
-  }, [clearAutoSyncTimer, firebaseUser]);
+    setSyncError(null);
+  }, [clearAutoSyncTimer, waitForInFlightSync]);
+
+  const handleClearLocalCache = useCallback(async () => {
+    // Buluttaki hesap verilerine dokunmadan yalnızca bu cihazdaki yerel veritabanı ve önbelleği temizle
+    syncEpochRef.current += 1;
+    syncQueuedRef.current = false;
+    syncQueuedForceFullRef.current = false;
+    clearAutoSyncTimer();
+    await waitForInFlightSync();
+    await clearAllLocalData();
+    clearGeocodeCache();
+    setSelectedFieldId(null);
+    lastSyncAttemptMsRef.current = Date.now();
+    setSyncState('idle');
+    setLastSyncedAt(null);
+    setSyncError(null);
+  }, [clearAutoSyncTimer, waitForInFlightSync]);
+
+  const handleDeleteAccountData = useCallback(async () => {
+    const services = getFirebaseServices();
+    if (!services || !firebaseUser) return;
+    syncEpochRef.current += 1;
+    syncQueuedRef.current = false;
+    syncQueuedForceFullRef.current = false;
+    clearAutoSyncTimer();
+    await waitForInFlightSync();
+    await deleteCloudAccountData(firebaseUser.uid, services.firestore);
+    setSelectedFieldId(null);
+    setLastSyncedAt(new Date().toISOString());
+  }, [clearAutoSyncTimer, firebaseUser, waitForInFlightSync]);
+
+  const handleDeleteAccount = useCallback(async () => {
+    const services = getFirebaseServices();
+    if (!services || !firebaseUser) return;
+    syncEpochRef.current += 1;
+    syncQueuedRef.current = false;
+    syncQueuedForceFullRef.current = false;
+    clearAutoSyncTimer();
+    await waitForInFlightSync();
+    await deleteCloudAccount(firebaseUser, services.firestore);
+    setSelectedFieldId(null);
+    setFirebaseUser(null);
+    firebaseUserRef.current = null;
+    setSyncState('idle');
+    setLastSyncedAt(null);
+    setSyncError(null);
+  }, [clearAutoSyncTimer, firebaseUser, waitForInFlightSync]);
 
   const activeSeasonForModal = seasonModalField
     ? seasons.find(
@@ -690,27 +824,42 @@ export function App() {
         syncState={syncState}
         userEmail={firebaseUser?.email ?? null}
       >
-        {activeTab === 'map' ? (
-          <FarmMap
-            fields={fields}
-            seasons={seasons}
-            activities={activities}
-            selectedFieldId={selectedFieldId}
-            focusNonce={focusNonce}
-            startDrawSignal={startDrawSignal}
-            onSelectField={setSelectedFieldId}
-            onUpdateField={(u) => void handleUpdateField(u)}
-            onDeleteField={(id) => void handleDeleteField(id)}
-            onSplitField={(orig, a, b) => void handleSplitField(orig, a, b)}
-            onMergeFields={(a, b) => void handleMergeFields(a, b)}
-            onFinishManualDraw={handleFinishManualDraw}
-            onStartNewSeason={handleOpenSeasonModal}
-            onDeleteSeason={(seasonId) => void handleDeleteSeason(seasonId)}
-            onOpenImport={handleOpenImport}
-            onQuickActionForField={handleQuickActionForField}
-            onOpenPhotosForField={handleOpenPhotosForField}
-          />
-        ) : activeTab === 'fields' ? (
+        {/* Harita WebGL bağlamını ve kamera konumunu korumak için canlı tutulur; diğer sekmelerde gizlenir */}
+        <div
+          className={activeTab === 'map' ? 'h-full w-full' : 'hidden'}
+          aria-hidden={activeTab !== 'map'}
+        >
+          <AppErrorBoundary resetKey="map-canvas" scopeLabel="Harita">
+            <FarmMap
+              fields={fields}
+              seasons={seasons}
+              activities={activities}
+              selectedFieldId={selectedFieldId}
+              focusNonce={focusNonce}
+              startDrawSignal={startDrawSignal}
+              isVisible={activeTab === 'map'}
+              onSelectField={setSelectedFieldId}
+              onUpdateField={(u) => void handleUpdateField(u)}
+              onDeleteField={(id) => void handleDeleteField(id)}
+              onSplitField={(orig, a, b) => void handleSplitField(orig, a, b)}
+              onMergeFields={(a, b) => void handleMergeFields(a, b)}
+              onFinishManualDraw={handleFinishManualDraw}
+              onStartNewSeason={handleOpenSeasonModal}
+              onDeleteSeason={(seasonId) => void handleDeleteSeason(seasonId)}
+              onOpenImport={handleOpenImport}
+              onQuickActionForField={handleQuickActionForField}
+              onOpenPhotosForField={handleOpenPhotosForField}
+            />
+          </AppErrorBoundary>
+        </div>
+
+        {activeTab !== 'map' && (
+          <AppErrorBoundary
+            resetKey={activeTab}
+            scopeLabel="Bu sekme"
+            onReturnHome={() => setActiveTab('map')}
+          >
+            {activeTab === 'fields' ? (
           <FieldList
             fields={fields}
             seasons={seasons}
@@ -792,15 +941,37 @@ export function App() {
               setAuthIsFirstLaunch(false);
               setAuthModalOpen(true);
             }}
-            onSyncNow={() => void runCloudSync()}
+            onSyncNow={() => void runCloudSync(undefined, { forceFullSync: true })}
             onDataRestored={scheduleAutoSync}
             onSignOut={handleSignOut}
+            onClearLocalCache={handleClearLocalCache}
             onDeleteAccountData={handleDeleteAccountData}
             onDeleteAccount={handleDeleteAccount}
           />
+            )}
+          </AppErrorBoundary>
         )}
       </AppShell>
 
+      {/* Küresel Depolama / İşlem Hata Bildirimi (P2-7) */}
+      {appErrorToast && (
+        <div
+          role="alert"
+          data-testid="app-error-toast"
+          className="fixed bottom-4 left-1/2 z-[60] flex w-[min(92vw,32rem)] -translate-x-1/2 items-start justify-between gap-3 rounded-2xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-900 shadow-2xl"
+        >
+          <span className="leading-relaxed">{appErrorToast}</span>
+          <button
+            type="button"
+            onClick={() => setAppErrorToast(null)}
+            className="shrink-0 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-800 hover:bg-red-100"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
+
+      <AppErrorBoundary>
       <GeoJsonImportModal
         open={importModalOpen}
         onClose={() => {
@@ -922,6 +1093,7 @@ export function App() {
           />
         </Suspense>
       )}
+      </AppErrorBoundary>
 
       <PwaUpdatePrompt />
     </>

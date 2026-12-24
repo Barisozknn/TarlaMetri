@@ -27,6 +27,39 @@ interface NominatimResponse {
 }
 
 const memoryCache = new Map<string, ResolvedPlaceTR>();
+const MAX_GEOCODE_CACHE_ENTRIES = 300;
+export const GEOCODE_TIMEOUT_MS = 8_000;
+
+function putGeocodeCache(key: string, value: ResolvedPlaceTR): void {
+  if (memoryCache.size >= MAX_GEOCODE_CACHE_ENTRIES) {
+    const oldest = memoryCache.keys().next().value;
+    if (oldest !== undefined) memoryCache.delete(oldest);
+  }
+  memoryCache.set(key, value);
+}
+
+async function fetchGeocodeWithTimeout(
+  fetchImpl: typeof fetch,
+  url: string,
+  init?: RequestInit,
+  timeoutMs: number = GEOCODE_TIMEOUT_MS,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+    return fetchImpl(url, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchImpl(url, { ...init, signal: controller.signal });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Konum servisi zaman aşımına uğradı.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function cleanPart(val?: string): string | undefined {
   if (!val) return undefined;
@@ -89,6 +122,7 @@ export async function reverseGeocodeTR(
   latitude: number,
   longitude: number,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = GEOCODE_TIMEOUT_MS,
 ): Promise<ResolvedPlaceTR | null> {
   const cacheKey = `${latitude.toFixed(4)},${longitude.toFixed(4)}`;
   const cached = memoryCache.get(cacheKey);
@@ -99,14 +133,17 @@ export async function reverseGeocodeTR(
     const nominatimUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${latitude.toFixed(
       5,
     )}&lon=${longitude.toFixed(5)}&zoom=18&addressdetails=1&accept-language=tr`;
-    const res = await fetchImpl(nominatimUrl, {
-      headers: { Accept: 'application/json' },
-    });
+    const res = await fetchGeocodeWithTimeout(
+      fetchImpl,
+      nominatimUrl,
+      { headers: { Accept: 'application/json' } },
+      timeoutMs,
+    );
     if (res.ok) {
       const json = (await res.json()) as NominatimResponse;
       const parsed = formatTurkishPlaceFromNominatim(json.address);
       if (parsed) {
-        memoryCache.set(cacheKey, parsed);
+        putGeocodeCache(cacheKey, parsed);
         return parsed;
       }
     }
@@ -119,7 +156,7 @@ export async function reverseGeocodeTR(
     const fallbackUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude.toFixed(
       5,
     )}&longitude=${longitude.toFixed(5)}&localityLanguage=tr`;
-    const res = await fetchImpl(fallbackUrl);
+    const res = await fetchGeocodeWithTimeout(fetchImpl, fallbackUrl, undefined, timeoutMs);
     if (res.ok) {
       const data = (await res.json()) as {
         principalSubdivision?: string;
@@ -140,7 +177,7 @@ export async function reverseGeocodeTR(
           mahalleOrKoy: parts[2],
           formattedLabel: parts.join(' / '),
         };
-        memoryCache.set(cacheKey, result);
+        putGeocodeCache(cacheKey, result);
         return result;
       }
     }
@@ -176,6 +213,7 @@ interface NominatimSearchItem {
 export async function searchTurkishPlaces(
   query: string,
   fetchImpl: typeof fetch = fetch,
+  timeoutMs: number = GEOCODE_TIMEOUT_MS,
 ): Promise<PlaceSearchResult[]> {
   const q = query.trim();
   if (q.length < 2) return [];
@@ -190,9 +228,12 @@ export async function searchTurkishPlaces(
   });
 
   const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
-  const res = await fetchImpl(url, {
-    headers: { Accept: 'application/json' },
-  });
+  const res = await fetchGeocodeWithTimeout(
+    fetchImpl,
+    url,
+    { headers: { Accept: 'application/json' } },
+    timeoutMs,
+  );
   if (!res.ok) {
     throw new Error(`Konum araması başarısız (HTTP ${res.status})`);
   }

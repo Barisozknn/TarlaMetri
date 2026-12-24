@@ -129,10 +129,24 @@ export function ActivityTimeline({
     [allEntries, effectiveCriteria],
   );
 
-  const filteredAnalytics = useMemo(
-    () => computeReportAnalytics(filteredEntries, fields, seasons, effectiveCriteria),
-    [filteredEntries, fields, seasons, effectiveCriteria],
-  );
+  const [printBlockedWarning, setPrintBlockedWarning] = useState(false);
+
+  const handlePrintPdf = () => {
+    // Analitik özetini yalnızca PDF düğmesine basıldığında tembel olarak hesapla (P3-2)
+    const analytics = computeReportAnalytics(
+      filteredEntries,
+      fields,
+      seasons,
+      effectiveCriteria,
+    );
+    const opened = openPrintableReport(
+      filteredEntries,
+      analytics,
+      effectiveCriteria,
+      fields,
+    );
+    setPrintBlockedWarning(!opened);
+  };
 
   const visibleEntries = useMemo(
     () => filteredEntries.slice(0, visibleCount),
@@ -246,14 +260,7 @@ export function ActivityTimeline({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    openPrintableReport(
-                      filteredEntries,
-                      filteredAnalytics,
-                      effectiveCriteria,
-                      fields,
-                    )
-                  }
+                  onClick={handlePrintPdf}
                   className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
                 >
                   <Printer className="h-3.5 w-3.5 text-emerald-700" />
@@ -264,6 +271,26 @@ export function ActivityTimeline({
           </div>
         </div>
       </div>
+
+      {printBlockedWarning && (
+        <div
+          role="alert"
+          data-testid="pdf-popup-blocked-alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
+        >
+          <span>
+            Tarayıcınız PDF yazdırma penceresini (pop-up) engelledi. Lütfen bu site
+            için açılır pencerelere izin verip tekrar deneyin.
+          </span>
+          <button
+            type="button"
+            onClick={() => setPrintBlockedWarning(false)}
+            className="shrink-0 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+          >
+            Kapat
+          </button>
+        </div>
+      )}
 
       {/* Aktif PHI (Hasat Bekleme) Uyarıları */}
       {activePhiWarnings.length > 0 && (

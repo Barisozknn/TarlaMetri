@@ -23,6 +23,7 @@ import {
   calculateTotalFromPerDekar,
 } from '../../utils/activityCalculations';
 import { evaluateCropRotation } from '../../utils/rotationAdvisor';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import {
   COMPACT_FIELD_PICKER_THRESHOLD,
   SearchableFieldSingleSelect,
@@ -448,6 +449,7 @@ export function CropSeasonModal({
                   />
                   <input
                     type="text"
+                    maxLength={CLOUD_SCHEMA_LIMITS.CROP_NAME_MAX}
                     aria-label="Özel ürün adı"
                     value={customCropName}
                     onChange={(e) => setCustomCropName(e.target.value)}
@@ -511,6 +513,8 @@ export function CropSeasonModal({
                 </label>
                 <input
                   type="date"
+                  min="1900-01-01"
+                  max="2100-12-31"
                   aria-label="Ekim Tarihi"
                   value={plantingDate}
                   onChange={(e) => handlePlantingDateChange(e.target.value)}
@@ -525,6 +529,7 @@ export function CropSeasonModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.SEASON_LABEL_MAX}
                   aria-label="Sezon Etiketi"
                   value={seasonLabel}
                   onChange={(e) => setSeasonLabel(e.target.value)}
@@ -542,6 +547,7 @@ export function CropSeasonModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.VARIETY_MAX}
                   aria-label="Tohum veya fidan çeşidi"
                   value={variety}
                   onChange={(e) => setVariety(e.target.value)}
@@ -558,6 +564,7 @@ export function CropSeasonModal({
                   type="number"
                   step="0.1"
                   min="0"
+                  max={CLOUD_SCHEMA_LIMITS.SEED_PER_DEKAR_MAX}
                   aria-label="Dekara tohum miktarı"
                   value={seedPerDekar}
                   onChange={(e) => setSeedPerDekar(e.target.value)}
@@ -599,6 +606,7 @@ export function CropSeasonModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.NOTES_MAX}
                   aria-label="Ekim notu"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
@@ -654,6 +662,7 @@ export function CropSeasonModal({
                     ) : (
                       <input
                         type="text"
+                        maxLength={CLOUD_SCHEMA_LIMITS.FERTILIZER_TYPE_MAX}
                         aria-label="Özel taban gübresi adı"
                         value={customFertName}
                         onChange={(e) => setCustomFertName(e.target.value)}

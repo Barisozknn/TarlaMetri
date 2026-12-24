@@ -27,6 +27,13 @@ import type {
 } from '../types';
 import type { Geometry } from '../types/geojson';
 import { clearAllLocalData } from '../utils/backupService';
+import {
+  sanitizeActivityRecord,
+  sanitizeCropSeasonRecord,
+  sanitizeFieldRecord,
+  sanitizeFinancialRecord,
+  sanitizeSoilAnalysisRecord,
+} from '../utils/cloudSchemaLimits';
 
 export type SyncState = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
 
@@ -147,7 +154,8 @@ function stripUndefined<T extends Record<string, unknown>>(obj: T): Record<strin
  * string olarak yazılır ve okunurken tekrar GeoJSON nesnesine çevrilir.
  */
 export function fieldToFirestoreDoc(field: Field): Record<string, unknown> {
-  const { geometry, ...rest } = field;
+  const safeField = sanitizeFieldRecord(field);
+  const { geometry, ...rest } = safeField;
   return stripUndefined({
     ...rest,
     geometryJson: JSON.stringify(geometry),
@@ -157,13 +165,44 @@ export function fieldToFirestoreDoc(field: Field): Record<string, unknown> {
 export function firestoreDocToField(
   id: string,
   raw: Record<string, unknown>,
-): Field {
-  let geometry: Geometry;
+): Field | null {
+  let geometry: Geometry | null = null;
   if (typeof raw.geometryJson === 'string') {
-    geometry = JSON.parse(raw.geometryJson) as Geometry;
-  } else {
+    try {
+      const parsed = JSON.parse(raw.geometryJson) as Geometry;
+      if (
+        parsed &&
+        (parsed.type === 'Polygon' || parsed.type === 'MultiPolygon') &&
+        Array.isArray(parsed.coordinates) &&
+        parsed.coordinates.length > 0
+      ) {
+        geometry = parsed;
+      }
+    } catch {
+      return null;
+    }
+  } else if (
+    raw.geometry &&
+    typeof raw.geometry === 'object' &&
+    ((raw.geometry as Geometry).type === 'Polygon' ||
+      (raw.geometry as Geometry).type === 'MultiPolygon') &&
+    Array.isArray((raw.geometry as Geometry).coordinates)
+  ) {
     geometry = raw.geometry as Geometry;
   }
+
+  if (!geometry) return null;
+
+  const rawCenter = Array.isArray(raw.center) ? raw.center : null;
+  const center: [number, number] =
+    rawCenter &&
+    rawCenter.length >= 2 &&
+    typeof rawCenter[0] === 'number' &&
+    typeof rawCenter[1] === 'number' &&
+    Number.isFinite(rawCenter[0]) &&
+    Number.isFinite(rawCenter[1])
+      ? [rawCenter[0], rawCenter[1]]
+      : [35.2433, 38.9637];
 
   return {
     id: typeof raw.id === 'string' ? raw.id : id,
@@ -174,9 +213,11 @@ export function firestoreDocToField(
     currentCrop: typeof raw.currentCrop === 'string' ? raw.currentCrop : undefined,
     color: String(raw.color ?? '#f59e0b'),
     tkgmInfo: (raw.tkgmInfo as Field['tkgmInfo'] | undefined) ?? undefined,
-    calculatedAreaDekar: Number(raw.calculatedAreaDekar ?? 0),
+    calculatedAreaDekar: Number.isFinite(Number(raw.calculatedAreaDekar))
+      ? Number(raw.calculatedAreaDekar)
+      : 0,
     geometry,
-    center: raw.center as [number, number],
+    center,
     splitMeta: (raw.splitMeta as Field['splitMeta'] | undefined) ?? undefined,
     notes: typeof raw.notes === 'string' ? raw.notes : undefined,
     createdAt: String(raw.createdAt ?? new Date().toISOString()),
@@ -211,12 +252,16 @@ export const FIRESTORE_BATCH_LIMIT = 450;
 export const FIRESTORE_BATCH_MAX_BYTES = 4 * 1024 * 1024;
 /** Firestore tek belge sınırı 1 MiB (1.048.576 bayt); alan adı/indeks marjıyla 950 KB güvenli tavan */
 export const FIRESTORE_DOC_MAX_BYTES = 950_000;
-/** Cihazlar arası saat sapmasını (clock skew) kapsamak için delta sorgusu geriye dönük 2 dk örtüşme */
-export const DELTA_SYNC_OVERLAP_MS = 2 * 60 * 1000;
+/** Cihazlar arası saat sapmasını (clock skew) kapsamak için delta sorgusu geriye dönük 30 dk örtüşme */
+export const DELTA_SYNC_OVERLAP_MS = 30 * 60 * 1000;
+/** R2 fotoğraf yüklemelerinde ağ/bellek tıkanmasını önleyen maksimum eşzamanlı işlem sayısı */
+export const PHOTO_SYNC_CONCURRENCY = 3;
 /** Çok uzun süre çevrimdışı kalmış cihazların uzlaştırılması için 7 günde bir otomatik tam eşitleme */
 export const FULL_SYNC_RECONCILE_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
 /** 90 günden eski bulut silme izleri (tombstone) tam eşitleme sırasında temizlenir */
 export const TOMBSTONE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000;
+/** Firebase Auth hesap silmede `auth/requires-recent-login` fırlatmadan önce kontrol edilen taze oturum eşiği (4 dk) */
+export const RECENT_LOGIN_MAX_AGE_MS = 4 * 60 * 1000;
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
@@ -342,54 +387,122 @@ function getTombstoneTimestamp(data: Record<string, unknown>): string {
   return new Date(0).toISOString();
 }
 
+async function runWithConcurrencyLimit<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<PromiseSettledResult<R>[]> {
+  if (items.length === 0) return [];
+  const results = new Array<PromiseSettledResult<R>>(items.length);
+  const safeLimit = Math.max(1, Math.min(limit, items.length));
+  let nextIndex = 0;
+
+  const runner = async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex;
+      nextIndex += 1;
+      try {
+        const value = await worker(items[current], current);
+        results[current] = { status: 'fulfilled', value };
+      } catch (reason) {
+        results[current] = { status: 'rejected', reason };
+      }
+    }
+  };
+
+  await Promise.all(Array.from({ length: safeLimit }, () => runner()));
+  return results;
+}
+
 async function prepareActivityForCloudUpload(
   activity: FieldActivity,
   userId: string,
   targetDb: TarlaMetriDatabase,
   photoUploader: PhotoCloudUploader | null,
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   const [hydrated] = await hydrateActivityPhotos([activity], targetDb);
-  if (!hydrated.photos || hydrated.photos.length === 0) {
-    return stripUndefined({ ...hydrated });
+  const safeHydrated = sanitizeActivityRecord(hydrated);
+  if (!safeHydrated.photos || safeHydrated.photos.length === 0) {
+    return stripUndefined({ ...safeHydrated });
   }
 
   if (!photoUploader) {
-    return stripUndefined({ ...hydrated });
+    return stripUndefined({ ...safeHydrated });
   }
 
   let metadataUpdated = false;
-  const offloadedPhotos = await Promise.all(
-    hydrated.photos.map(async (photo) => {
-      if (photo.storageUrl) {
-        return { ...photo, dataUrl: '' };
-      }
-      if (!photo.dataUrl) {
-        return photo;
-      }
-      const storageUrl = await photoUploader.uploadPhoto({
-        userId,
-        activityId: hydrated.id,
-        photoId: photo.id,
-        dataUrl: photo.dataUrl,
-      });
-      metadataUpdated = true;
-      return {
-        ...photo,
-        storageUrl,
-        dataUrl: '',
-      };
-    }),
-  );
-
-  if (metadataUpdated) {
-    await targetDb.field_activities.put({
-      ...activity,
-      photos: offloadedPhotos,
+  const offloadedPhotos: typeof safeHydrated.photos = [];
+  // Tek işlem içindeki fotoğrafları sırayla yükle (dışta PHOTO_SYNC_CONCURRENCY=3 havuzu ile birleşince <=3 eşzamanlı istek)
+  for (const photo of safeHydrated.photos) {
+    if (photo.storageUrl) {
+      offloadedPhotos.push({ ...photo, dataUrl: '' });
+      continue;
+    }
+    if (!photo.dataUrl) {
+      offloadedPhotos.push(photo);
+      continue;
+    }
+    const storageUrl = await photoUploader.uploadPhoto({
+      userId,
+      activityId: safeHydrated.id,
+      photoId: photo.id,
+      dataUrl: photo.dataUrl,
+    });
+    metadataUpdated = true;
+    offloadedPhotos.push({
+      ...photo,
+      storageUrl,
+      dataUrl: '',
     });
   }
 
+  // R2 yüklemesi sırasında kullanıcı kaydı sildiyse veya güncellediyse asla silinen kaydı diriltme / güncel düzenlemeyi ezme
+  const liveState = await targetDb.transaction(
+    'rw',
+    [targetDb.field_activities],
+    async () => {
+      const latestLocal = await targetDb.field_activities.get(activity.id);
+      if (!latestLocal) {
+        return 'deleted' as const;
+      }
+      if (latestLocal.updatedAt !== activity.updatedAt) {
+        if (metadataUpdated && latestLocal.photos && latestLocal.photos.length > 0) {
+          const urlByPhotoId = new Map(
+            offloadedPhotos
+              .filter((p) => p.storageUrl)
+              .map((p) => [p.id, p.storageUrl!]),
+          );
+          if (urlByPhotoId.size > 0) {
+            const mergedPhotos = latestLocal.photos.map((p) => {
+              const uploadedUrl = urlByPhotoId.get(p.id);
+              return uploadedUrl && !p.storageUrl
+                ? { ...p, storageUrl: uploadedUrl, dataUrl: '' }
+                : p;
+            });
+            await targetDb.field_activities.put({
+              ...latestLocal,
+              photos: mergedPhotos,
+            });
+          }
+        }
+        return 'modified' as const;
+      }
+      if (metadataUpdated) {
+        await targetDb.field_activities.put({
+          ...latestLocal,
+          photos: offloadedPhotos,
+        });
+      }
+      return 'current' as const;
+    },
+  );
+
+  if (liveState !== 'current') {
+    return null;
+  }
+
   return stripUndefined({
-    ...hydrated,
+    ...safeHydrated,
     photos: offloadedPhotos,
   });
 }
@@ -400,17 +513,21 @@ async function syncCollection<T extends TimestampedRecord>(
   userId: string,
   adapter: CloudSyncAdapter,
   targetDb: TarlaMetriDatabase,
-  toDoc: (item: T) => Record<string, unknown> | Promise<Record<string, unknown>>,
-  fromDoc: (id: string, data: Record<string, unknown>) => T,
+  toDoc: (
+    item: T,
+  ) => Record<string, unknown> | null | Promise<Record<string, unknown> | null>,
+  fromDoc: (id: string, data: Record<string, unknown>) => T | null,
   putLocal: (items: T[]) => Promise<void>,
   deleteLocal: (ids: string[]) => Promise<void>,
   syncOptions?: SyncOptions,
+  prepareConcurrency = 10,
 ): Promise<{
   uploaded: number;
   downloaded: number;
   deleted: number;
   prunedTombstones: number;
   mode: 'full' | 'delta';
+  partialErrors: string[];
 }> {
   const metaKey = `${userId}:${collectionName}`;
   const existingMeta = await targetDb.sync_meta.get(metaKey);
@@ -447,7 +564,10 @@ async function syncCollection<T extends TimestampedRecord>(
     if (isRemoteTombstone(r.data)) {
       remoteTombstones.set(r.id, getTombstoneTimestamp(r.data));
     } else {
-      remoteActiveRecords.push(fromDoc(r.id, r.data));
+      const parsed = fromDoc(r.id, r.data);
+      if (parsed) {
+        remoteActiveRecords.push(parsed);
+      }
     }
   }
 
@@ -621,14 +741,42 @@ async function syncCollection<T extends TimestampedRecord>(
     }
   }
 
+  let actualUploadedCount = 0;
+  const uploadedIds = new Set<string>();
+  const partialErrors: string[] = [];
   if (toUpload.length > 0) {
-    const preparedDocs = await Promise.all(
-      toUpload.map(async (item) => ({
+    const settled = await runWithConcurrencyLimit(
+      toUpload,
+      prepareConcurrency,
+      async (item) => ({
         id: item.id,
         data: await toDoc(item),
-      })),
+      }),
     );
-    await adapter.upsertDocuments(userId, collectionName, preparedDocs);
+    const preparedDocs: { id: string; data: Record<string, unknown> }[] = [];
+    for (let i = 0; i < settled.length; i += 1) {
+      const outcome = settled[i];
+      const itemId = toUpload[i].id;
+      if (outcome.status === 'rejected') {
+        // Başarısız kaydı (ör. tek bir fotoğraf yükleme hatası) atla ve bir sonraki eşitlemede tekrar denenmek üzere açık bırak
+        delete nextSyncedVersions[itemId];
+        const msg =
+          outcome.reason instanceof Error
+            ? outcome.reason.message
+            : 'Kayıt buluta hazırlanamadı.';
+        partialErrors.push(msg);
+      } else if (outcome.value.data === null) {
+        // Uçuş sırasında silinen veya değişen kayıt bir sonraki eşitlemede işlensin
+        delete nextSyncedVersions[itemId];
+      } else {
+        preparedDocs.push({ id: itemId, data: outcome.value.data });
+        uploadedIds.add(itemId);
+      }
+    }
+    if (preparedDocs.length > 0) {
+      await adapter.upsertDocuments(userId, collectionName, preparedDocs);
+      actualUploadedCount = preparedDocs.length;
+    }
   }
 
   if (toDownload.length > 0) {
@@ -638,7 +786,6 @@ async function syncCollection<T extends TimestampedRecord>(
   // Tam uzlaştırma sırasında 90 günden eski silme izlerini (tombstone) buluttan temizle
   let prunedTombstones = 0;
   if (!isDeltaSync && adapter.deleteDocuments && remoteTombstones.size > 0) {
-    const uploadedIds = new Set(toUpload.map((item) => item.id));
     const newlyUploadedTombstones = new Set(tombstonesToUpload.map((t) => t.id));
     const expiredTombstoneIds: string[] = [];
 
@@ -667,11 +814,12 @@ async function syncCollection<T extends TimestampedRecord>(
   });
 
   return {
-    uploaded: toUpload.length,
+    uploaded: actualUploadedCount,
     downloaded: toDownload.length,
     deleted: deletedCount,
     prunedTombstones,
     mode: isDeltaSync ? 'delta' : 'full',
+    partialErrors,
   };
 }
 
@@ -695,126 +843,165 @@ export async function syncWithFirebase(
       ? options.photoUploader
       : getConfiguredPhotoUploader();
 
+  // P0-1: Cihazda başka bir hesaba (farklı uid) ait kalıntı yerel veri varsa yeni hesaba karışmadan temizle
+  const existingMetas = await targetDb.sync_meta.toArray();
+  const hasForeignAccountData = existingMetas.some(
+    (m) => Boolean(m.userId) && m.userId !== userId,
+  );
+  if (hasForeignAccountData) {
+    await clearAllLocalData(targetDb);
+  }
+
   let uploadedCount = 0;
   let downloadedCount = 0;
   let deletedCount = 0;
   let prunedTombstonesCount = 0;
+  const collectionModes: ('full' | 'delta')[] = [];
+  const syncErrors: string[] = [];
 
-  const r1 = await syncCollection<Field>(
-    'fields',
-    await targetDb.fields.toArray(),
-    userId,
-    adapter,
-    targetDb,
-    fieldToFirestoreDoc,
-    firestoreDocToField,
-    async (items) => {
-      await targetDb.fields.bulkPut(items);
-    },
-    async (ids) => {
-      await targetDb.fields.bulkDelete(ids);
-    },
-    options,
+  const runIsolatedCollection = async (
+    label: string,
+    task: () => Promise<{
+      uploaded: number;
+      downloaded: number;
+      deleted: number;
+      prunedTombstones: number;
+      mode: 'full' | 'delta';
+      partialErrors: string[];
+    }>,
+  ) => {
+    try {
+      const res = await task();
+      uploadedCount += res.uploaded;
+      downloadedCount += res.downloaded;
+      deletedCount += res.deleted;
+      prunedTombstonesCount += res.prunedTombstones;
+      collectionModes.push(res.mode);
+      if (res.partialErrors.length > 0) {
+        syncErrors.push(
+          `${label}: ${res.partialErrors.length} kayıt yüklenemedi (${res.partialErrors[0]})`,
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Bilinmeyen senkronizasyon hatası';
+      syncErrors.push(`${label}: ${msg}`);
+    }
+  };
+
+  await runIsolatedCollection('Tarlalar', async () =>
+    syncCollection<Field>(
+      'fields',
+      await targetDb.fields.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      fieldToFirestoreDoc,
+      firestoreDocToField,
+      async (items) => {
+        await targetDb.fields.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.fields.bulkDelete(ids);
+      },
+      options,
+    ),
   );
-  uploadedCount += r1.uploaded;
-  downloadedCount += r1.downloaded;
-  deletedCount += r1.deleted;
-  prunedTombstonesCount += r1.prunedTombstones;
 
-  const r2 = await syncCollection<CropSeason>(
-    'crop_seasons',
-    await targetDb.crop_seasons.toArray(),
-    userId,
-    adapter,
-    targetDb,
-    (s) => stripUndefined({ ...s }),
-    (id, data) => ({ ...(data as unknown as CropSeason), id }),
-    async (items) => {
-      await targetDb.crop_seasons.bulkPut(items);
-    },
-    async (ids) => {
-      await targetDb.crop_seasons.bulkDelete(ids);
-    },
-    options,
+  await runIsolatedCollection('Ekim Dönemleri', async () =>
+    syncCollection<CropSeason>(
+      'crop_seasons',
+      await targetDb.crop_seasons.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (s) => stripUndefined({ ...sanitizeCropSeasonRecord(s) }),
+      (id, data) => ({ ...(data as unknown as CropSeason), id }),
+      async (items) => {
+        await targetDb.crop_seasons.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.crop_seasons.bulkDelete(ids);
+      },
+      options,
+    ),
   );
-  uploadedCount += r2.uploaded;
-  downloadedCount += r2.downloaded;
-  deletedCount += r2.deleted;
-  prunedTombstonesCount += r2.prunedTombstones;
 
-  const r3 = await syncCollection<FieldActivity>(
-    'field_activities',
-    await targetDb.field_activities.toArray(),
-    userId,
-    adapter,
-    targetDb,
-    (a) => prepareActivityForCloudUpload(a, userId, targetDb, photoUploader),
-    (id, data) => ({ ...(data as unknown as FieldActivity), id }),
-    async (items) => {
-      await putActivitiesWithSeparatedPhotos(items, targetDb);
-    },
-    async (ids) => {
-      await targetDb.transaction(
-        'rw',
-        [targetDb.field_activities, targetDb.activity_photos],
-        async () => {
-          await targetDb.field_activities.bulkDelete(ids);
-          if (ids.length > 0) {
-            await targetDb.activity_photos.where('activityId').anyOf(ids).delete();
-          }
-        },
-      );
-    },
-    options,
+  await runIsolatedCollection('İşlemler', async () =>
+    syncCollection<FieldActivity>(
+      'field_activities',
+      await targetDb.field_activities.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (a) => prepareActivityForCloudUpload(a, userId, targetDb, photoUploader),
+      (id, data) => ({ ...(data as unknown as FieldActivity), id }),
+      async (items) => {
+        await putActivitiesWithSeparatedPhotos(items, targetDb);
+      },
+      async (ids) => {
+        await targetDb.transaction(
+          'rw',
+          [targetDb.field_activities, targetDb.activity_photos],
+          async () => {
+            await targetDb.field_activities.bulkDelete(ids);
+            if (ids.length > 0) {
+              await targetDb.activity_photos.where('activityId').anyOf(ids).delete();
+            }
+          },
+        );
+      },
+      options,
+      PHOTO_SYNC_CONCURRENCY,
+    ),
   );
-  uploadedCount += r3.uploaded;
-  downloadedCount += r3.downloaded;
-  deletedCount += r3.deleted;
-  prunedTombstonesCount += r3.prunedTombstones;
 
-  const r4 = await syncCollection<SoilAnalysis>(
-    'soil_analyses',
-    await targetDb.soil_analyses.toArray(),
-    userId,
-    adapter,
-    targetDb,
-    (s) => stripUndefined({ ...s }),
-    (id, data) => ({ ...(data as unknown as SoilAnalysis), id }),
-    async (items) => {
-      await targetDb.soil_analyses.bulkPut(items);
-    },
-    async (ids) => {
-      await targetDb.soil_analyses.bulkDelete(ids);
-    },
-    options,
+  await runIsolatedCollection('Toprak Analizleri', async () =>
+    syncCollection<SoilAnalysis>(
+      'soil_analyses',
+      await targetDb.soil_analyses.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (s) => stripUndefined({ ...sanitizeSoilAnalysisRecord(s) }),
+      (id, data) => ({ ...(data as unknown as SoilAnalysis), id }),
+      async (items) => {
+        await targetDb.soil_analyses.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.soil_analyses.bulkDelete(ids);
+      },
+      options,
+    ),
   );
-  uploadedCount += r4.uploaded;
-  downloadedCount += r4.downloaded;
-  deletedCount += r4.deleted;
-  prunedTombstonesCount += r4.prunedTombstones;
 
-  const r5 = await syncCollection<FinancialRecord>(
-    'financial_records',
-    await targetDb.financial_records.toArray(),
-    userId,
-    adapter,
-    targetDb,
-    (f) => stripUndefined({ ...f }),
-    (id, data) => ({ ...(data as unknown as FinancialRecord), id }),
-    async (items) => {
-      await targetDb.financial_records.bulkPut(items);
-    },
-    async (ids) => {
-      await targetDb.financial_records.bulkDelete(ids);
-    },
-    options,
+  await runIsolatedCollection('Finans Kayıtları', async () =>
+    syncCollection<FinancialRecord>(
+      'financial_records',
+      await targetDb.financial_records.toArray(),
+      userId,
+      adapter,
+      targetDb,
+      (f) => stripUndefined({ ...sanitizeFinancialRecord(f) }),
+      (id, data) => ({ ...(data as unknown as FinancialRecord), id }),
+      async (items) => {
+        await targetDb.financial_records.bulkPut(items);
+      },
+      async (ids) => {
+        await targetDb.financial_records.bulkDelete(ids);
+      },
+      options,
+    ),
   );
-  uploadedCount += r5.uploaded;
-  downloadedCount += r5.downloaded;
-  deletedCount += r5.deleted;
-  prunedTombstonesCount += r5.prunedTombstones;
 
-  const allDelta = [r1, r2, r3, r4, r5].every((r) => r.mode === 'delta');
+  if (syncErrors.length > 0) {
+    throw new Error(
+      `Bazı kayıtlar bulutla eşitlenemedi (diğer sağlıklı koleksiyonlar eşitlendi): ${syncErrors.join(' | ')}`,
+    );
+  }
+
+  const allDelta =
+    collectionModes.length === FIRESTORE_COLLECTIONS.length &&
+    collectionModes.every((m) => m === 'delta');
 
   return {
     uploadedCount,
@@ -871,6 +1058,18 @@ export async function deleteCloudAccount(
   deleteUserFn: (u: User) => Promise<void> = deleteUser,
   photoUploader: PhotoCloudUploader | null | undefined = undefined,
 ): Promise<void> {
+  // P0-2: Firebase Auth `requires-recent-login` hatasını bulut verisi ve R2 fotoğraflarını
+  // yok etmeden ÖNCE yakala (oturum 4 dakikadan eskiyse hiçbir veri silme!)
+  if (typeof user.getIdTokenResult === 'function') {
+    const tokenResult = await user.getIdTokenResult();
+    const authMs = tokenResult?.authTime ? Date.parse(tokenResult.authTime) : NaN;
+    if (Number.isFinite(authMs) && Date.now() - authMs > RECENT_LOGIN_MAX_AGE_MS) {
+      throw new Error(
+        'Güvenlik gereği hesabınızı kalıcı silmek için lütfen çıkış yapıp tekrar giriş yaptıktan sonra yeniden deneyin.',
+      );
+    }
+  }
+
   const adapter: CloudSyncAdapter =
     'deleteAllUserData' in firestoreOrAdapter
       ? firestoreOrAdapter

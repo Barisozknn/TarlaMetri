@@ -1,4 +1,5 @@
 import type { FieldLeaseInfo, LeaseType } from '../../types';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import { getEffectiveAnnualRentTry } from '../../utils/leaseCalculator';
 
 interface LeaseConfigFieldsProps {
@@ -132,6 +133,7 @@ export function LeaseConfigFields({
               </label>
               <input
                 type="text"
+                maxLength={CLOUD_SCHEMA_LIMITS.LANDLORD_NAME_MAX}
                 aria-label="Tarla sahibi adı"
                 value={value?.landlordName ?? ''}
                 onChange={(e) =>
@@ -212,6 +214,7 @@ export function LeaseConfigFields({
               </label>
               <input
                 type="text"
+                maxLength={CLOUD_SCHEMA_LIMITS.LANDLORD_NAME_MAX}
                 aria-label="Tarla sahibi adı"
                 value={value?.landlordName ?? ''}
                 onChange={(e) =>

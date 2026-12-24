@@ -27,10 +27,13 @@ export function resolvePhotoSrc(
   return photo.storageUrl ?? '';
 }
 
+/** Aynı anda bellekte tutulacak maksimum Base64 fotoğraf sayısı (RAM sızıntı koruması) */
+const MAX_CACHED_PHOTO_ENTRIES = 60;
+
 /**
  * Yalnızca ekranda görünür olan fotoğrafların Base64 verilerini `activity_photos`
- * tablosundan tek toplu sorguda yükler. Zaten `dataUrl` veya `storageUrl` taşıyan
- * fotoğraflar için veritabanına hiç dokunmaz.
+ * tablosundan tek toplu sorguda yükler. Görünümden çıkan eski fotoğrafları bellekten
+ * temizleyerek uzun galeri oturumlarında RAM şişmesini engeller.
  */
 export function useActivityPhotoUrls(items: readonly PhotoRefItem[]): Map<string, string> {
   const missingPairs = useMemo(() => {
@@ -44,25 +47,55 @@ export function useActivityPhotoUrls(items: readonly PhotoRefItem[]): Map<string
     return pairs;
   }, [items]);
 
-  const signature = useMemo(
-    () =>
-      missingPairs
-        .map((p) => makeActivityPhotoKey(p.activityId, p.photoId))
-        .sort()
-        .join('|'),
+  const activeKeys = useMemo(
+    () => new Set(missingPairs.map((p) => makeActivityPhotoKey(p.activityId, p.photoId))),
     [missingPairs],
+  );
+
+  const signature = useMemo(
+    () => Array.from(activeKeys).sort().join('|'),
+    [activeKeys],
   );
 
   const [loadedMap, setLoadedMap] = useState<Map<string, string>>(() => new Map());
 
   useEffect(() => {
-    if (missingPairs.length === 0) return;
+    if (missingPairs.length === 0) {
+      setLoadedMap((prev) => (prev.size === 0 ? prev : new Map()));
+      return;
+    }
+
+    // Görünümden çıkan eski sayfaların fotoğraflarını bellekte sınırlı tut (LRU / aktif küme)
+    setLoadedMap((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const pruned = new Map<string, string>();
+      for (const [k, v] of prev.entries()) {
+        if (activeKeys.has(k)) {
+          pruned.set(k, v);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? pruned : prev;
+    });
+
     let active = true;
     void loadActivityPhotoDataUrls(missingPairs).then((fetched) => {
       if (!active || fetched.size === 0) return;
       setLoadedMap((prev) => {
-        const next = new Map(prev);
-        fetched.forEach((val, key) => next.set(key, val));
+        const next = new Map<string, string>();
+        for (const [k, v] of prev.entries()) {
+          if (activeKeys.has(k)) next.set(k, v);
+        }
+        fetched.forEach((val, key) => {
+          if (activeKeys.has(key)) next.set(key, val);
+        });
+        while (next.size > MAX_CACHED_PHOTO_ENTRIES) {
+          const oldestKey = next.keys().next().value;
+          if (oldestKey === undefined) break;
+          next.delete(oldestKey);
+        }
         return next;
       });
     });

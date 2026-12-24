@@ -469,24 +469,35 @@ function scoreDrylandRainfall(
   };
 }
 
+function finiteInRange(
+  value: number | undefined,
+  min: number,
+  max: number,
+): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value < min || value > max) return undefined;
+  return value;
+}
+
 /**
  * Sys, Van Ranst & Debaveye (1993) Karekök (Square Root) Parametrik Uygunluk İndeksi:
  * I = R_min * sqrt(prod_{i != min}(R_i / 100))
  */
 export function computeSysSquareRootIndex(scores: number[]): number {
-  if (scores.length === 0) return 0;
-  if (scores.length === 1) return Math.round(clamp(scores[0], 10, 100));
+  const finiteScores = scores.filter((s) => Number.isFinite(s));
+  if (finiteScores.length === 0) return 0;
+  if (finiteScores.length === 1) return Math.round(clamp(finiteScores[0], 10, 100));
 
   let minIdx = 0;
-  for (let i = 1; i < scores.length; i += 1) {
-    if (scores[i] < scores[minIdx]) minIdx = i;
+  for (let i = 1; i < finiteScores.length; i += 1) {
+    if (finiteScores[i] < finiteScores[minIdx]) minIdx = i;
   }
 
-  const rMin = scores[minIdx];
+  const rMin = clamp(finiteScores[minIdx], 10, 100);
   let product = 1;
-  for (let i = 0; i < scores.length; i += 1) {
+  for (let i = 0; i < finiteScores.length; i += 1) {
     if (i === minIdx) continue;
-    product *= clamp(scores[i], 10, 100) / 100;
+    product *= clamp(finiteScores[i], 10, 100) / 100;
   }
 
   return Math.round(clamp(rMin * Math.sqrt(product), 10, 100));
@@ -525,10 +536,15 @@ export function evaluateCropSuitabilityForField(
     referenceDate,
   );
 
+  const safePh = finiteInRange(analysis.ph, 0, 14);
+  const safeSalinityEc = finiteInRange(analysis.salinityEc, 0, 1000);
+  const safeLimePercent = finiteInRange(analysis.limePercent, 0, 100);
+  const safeOrganicMatter = finiteInRange(analysis.organicMatterPercent, 0, 100);
+
   const missingParams: string[] = [];
-  if (analysis.ph === undefined) missingParams.push('pH');
-  if (analysis.salinityEc === undefined) missingParams.push('Tuzluluk (EC)');
-  if (analysis.limePercent === undefined) missingParams.push('Kireç (% CaCO₃)');
+  if (safePh === undefined) missingParams.push('pH');
+  if (safeSalinityEc === undefined) missingParams.push('Tuzluluk (EC)');
+  if (safeLimePercent === undefined) missingParams.push('Kireç (% CaCO₃)');
   const validTexture =
     analysis.texture &&
     CROP_AGRONOMIC_PROFILES[0].textureScores[analysis.texture.trim()] !== undefined
@@ -581,21 +597,21 @@ export function evaluateCropSuitabilityForField(
 
   const allResults: CropSuitabilityResult[] = CROP_AGRONOMIC_PROFILES.map((profile) => {
     const soilBreakdown: ParameterBreakdownItem[] = [];
-    if (analysis.ph !== undefined) {
-      soilBreakdown.push(scorePh(analysis.ph, profile));
+    if (safePh !== undefined) {
+      soilBreakdown.push(scorePh(safePh, profile));
     }
-    if (analysis.salinityEc !== undefined) {
-      soilBreakdown.push(scoreSalinity(analysis.salinityEc, profile));
+    if (safeSalinityEc !== undefined) {
+      soilBreakdown.push(scoreSalinity(safeSalinityEc, profile));
     }
-    if (analysis.limePercent !== undefined) {
-      soilBreakdown.push(scoreLime(analysis.limePercent, profile));
+    if (safeLimePercent !== undefined) {
+      soilBreakdown.push(scoreLime(safeLimePercent, profile));
     }
     if (validTexture) {
       const texItem = scoreTexture(validTexture, profile);
       if (texItem) soilBreakdown.push(texItem);
     }
-    if (analysis.organicMatterPercent !== undefined) {
-      soilBreakdown.push(scoreOrganicMatter(analysis.organicMatterPercent, profile));
+    if (safeOrganicMatter !== undefined) {
+      soilBreakdown.push(scoreOrganicMatter(safeOrganicMatter, profile));
     }
     if (analysis.soilDepthClass) {
       soilBreakdown.push(scoreSoilDepth(analysis.soilDepthClass, profile));

@@ -4,6 +4,9 @@ import { formatDistanceLabelTR } from '../../utils/geoCalculations';
 
 export type MapInteractionMode = 'view' | 'draw' | 'split';
 
+/** Elle çizilen bir parselin kaydedilebilmesi için asgari geçerli alan (0,05 da = 50 m²) */
+export const MIN_MANUAL_DRAW_AREA_DEKAR = 0.05;
+
 interface PolygonDrawerProps {
   mode: MapInteractionMode;
   points: [number, number][];
@@ -30,12 +33,17 @@ export function PolygonDrawer({
   if (mode === 'view') return null;
 
   const isDraw = mode === 'draw';
-  const canComplete = isDraw && points.length >= 3;
+  const hasValidArea =
+    liveAreaDekar !== null &&
+    Number.isFinite(liveAreaDekar) &&
+    liveAreaDekar >= MIN_MANUAL_DRAW_AREA_DEKAR;
+  const canComplete = isDraw && points.length >= 3 && hasValidArea;
+  const showZeroAreaWarning = isDraw && points.length >= 3 && !hasValidArea;
 
   return (
     <div
       data-testid="polygon-drawer-toolbar"
-      className="pointer-events-auto absolute inset-x-3 bottom-14 z-30 mx-auto max-w-xl rounded-2xl border border-emerald-400/50 bg-emerald-950/95 p-3.5 text-white shadow-2xl backdrop-blur-md sm:bottom-5"
+      className="pointer-events-auto absolute bottom-3 left-3 right-16 z-30 mx-auto max-w-xl rounded-2xl border border-emerald-400/50 bg-emerald-950/95 p-3.5 text-white shadow-2xl backdrop-blur-md sm:inset-x-3 sm:bottom-5"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
@@ -77,6 +85,20 @@ export function PolygonDrawer({
         >
           <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
           <span>{splitError}</span>
+        </div>
+      )}
+
+      {showZeroAreaWarning && (
+        <div
+          role="status"
+          data-testid="draw-zero-area-warning"
+          className="mt-2.5 flex items-center gap-2 rounded-xl bg-amber-500/20 px-3 py-2 text-xs text-amber-100 ring-1 ring-amber-400/40"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" />
+          <span>
+            Geçerli bir alan oluşmadı (min. 0,05 da / 50 m²). Lütfen haritada farklı
+            konumlarda en az 3 köşe seçin.
+          </span>
         </div>
       )}
 

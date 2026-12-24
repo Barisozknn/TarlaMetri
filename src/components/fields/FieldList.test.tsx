@@ -190,4 +190,77 @@ describe('FieldList — Tarla Kartına Tıklayınca İşlem Ekleme Açılması',
     expect(screen.getAllByTestId('field-list-card')).toHaveLength(60);
     expect(screen.queryByTestId('fields-load-more-btn')).not.toBeInTheDocument();
   });
+
+  it('ürüne göre filtreleme (Buğday, Ayçiçeği, Ekim Girilmedi) ve sahiplik filtresiyle birlikte çalışır', () => {
+    const wheatOwn: Field = {
+      ...sampleField,
+      id: 'f-wheat-1',
+      customName: 'Buğday Tarlası 1',
+      ownershipType: 'own',
+      currentCrop: 'Buğday',
+      calculatedAreaDekar: 40,
+    };
+    const wheatRented: Field = {
+      ...sampleField,
+      id: 'f-wheat-2',
+      customName: 'Kiralık Buğday Tarlası',
+      ownershipType: 'rented',
+      currentCrop: 'Buğday',
+      calculatedAreaDekar: 25,
+    };
+    const sunflowerOwn: Field = {
+      ...sampleField,
+      id: 'f-sun-1',
+      customName: 'Ayçiçeği Tarlası',
+      ownershipType: 'own',
+      currentCrop: 'Ayçiçeği',
+      calculatedAreaDekar: 30,
+    };
+    const uncroppedOwn: Field = {
+      ...sampleField,
+      id: 'f-empty-1',
+      customName: 'Boş Tarla',
+      ownershipType: 'own',
+      currentCrop: undefined,
+      calculatedAreaDekar: 15,
+    };
+
+    render(
+      <FieldList
+        fields={[wheatOwn, wheatRented, sunflowerOwn, uncroppedOwn]}
+        onOpenImport={vi.fn()}
+        onStartDrawOnMap={vi.fn()}
+        onViewOnMap={vi.fn()}
+        onDeleteField={vi.fn()}
+      />,
+    );
+
+    const cropSelect = screen.getByTestId('field-crop-filter');
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(4);
+
+    // Sadece Buğday tarlaları -> 2 tarla, 65 da
+    fireEvent.change(cropSelect, { target: { value: 'Buğday' } });
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(2);
+    expect(screen.getByTestId('fields-filtered-summary')).toHaveTextContent(
+      '2 tarla • 65 da',
+    );
+
+    // Üstüne "Kendi Tarlam" seçilince -> 1 tarla, 40 da
+    fireEvent.click(screen.getByRole('button', { name: 'Kendi Tarlam' }));
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(1);
+    expect(screen.getByText('Buğday Tarlası 1')).toBeInTheDocument();
+    expect(screen.getByTestId('fields-filtered-summary')).toHaveTextContent(
+      '1 tarla • 40 da',
+    );
+
+    // "Ekim Girilmedi" seçilince -> Boş Tarla
+    fireEvent.change(cropSelect, { target: { value: '__uncropped__' } });
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(1);
+    expect(screen.getByText('Boş Tarla')).toBeInTheDocument();
+
+    // Sıfırla butonu tüm filtreleri temizler -> 4 tarla
+    fireEvent.click(screen.getByRole('button', { name: /Sıfırla/i }));
+    expect(screen.getAllByTestId('field-list-card')).toHaveLength(4);
+    expect(cropSelect).toHaveValue('all');
+  });
 });

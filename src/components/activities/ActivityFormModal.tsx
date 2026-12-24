@@ -31,6 +31,7 @@ import {
   findCurrentHourIndex,
 } from '../../services/weatherService';
 import type { ActivityType, Field, FieldActivity, FieldPhoto } from '../../types';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import {
   calculateAmountPerDekar,
   calculateHarvestRevenue,
@@ -1003,6 +1004,7 @@ export function ActivityFormModal({
                     ) : (
                       <input
                         type="text"
+                        maxLength={CLOUD_SCHEMA_LIMITS.FERTILIZER_TYPE_MAX}
                         aria-label="Özel gübre adı"
                         value={customFertilizerName}
                         onChange={(e) => setCustomFertilizerName(e.target.value)}
@@ -1126,6 +1128,7 @@ export function ActivityFormModal({
                     </label>
                     <input
                       type="text"
+                      maxLength={CLOUD_SCHEMA_LIMITS.PESTICIDE_PRODUCT_MAX}
                       aria-label="İlaç adı"
                       value={pesticideName}
                       onChange={(e) => setPesticideName(e.target.value)}
@@ -1159,6 +1162,7 @@ export function ActivityFormModal({
                     </label>
                     <input
                       type="text"
+                      maxLength={CLOUD_SCHEMA_LIMITS.TARGET_PEST_MAX}
                       aria-label="Hedef zararlı veya hastalık"
                       value={targetPest}
                       onChange={(e) => setTargetPest(e.target.value)}
@@ -1173,6 +1177,7 @@ export function ActivityFormModal({
                     </label>
                     <input
                       type="text"
+                      maxLength={CLOUD_SCHEMA_LIMITS.DOSAGE_MAX}
                       aria-label="Dekara ilaç dozu"
                       value={dosagePerDekar}
                       onChange={(e) => setDosagePerDekar(e.target.value)}
@@ -1285,6 +1290,7 @@ export function ActivityFormModal({
                     </label>
                     <input
                       type="text"
+                      maxLength={CLOUD_SCHEMA_LIMITS.MOISTURE_MAX}
                       aria-label="Nem veya kalite notu"
                       value={moistureOrQuality}
                       onChange={(e) => setMoistureOrQuality(e.target.value)}
@@ -1400,6 +1406,7 @@ export function ActivityFormModal({
                   </label>
                   <input
                     type="text"
+                    maxLength={CLOUD_SCHEMA_LIMITS.EQUIPMENT_MAX}
                     aria-label="Kullanılan alet veya ekipman"
                     value={tillageEquipment}
                     onChange={(e) => setTillageEquipment(e.target.value)}
@@ -1443,6 +1450,8 @@ export function ActivityFormModal({
                 </label>
                 <input
                   type="date"
+                  min="1900-01-01"
+                  max="2100-12-31"
                   aria-label="İşlem tarihi"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
@@ -1458,6 +1467,7 @@ export function ActivityFormModal({
                 <input
                   type="number"
                   min="0"
+                  max={CLOUD_SCHEMA_LIMITS.COST_MAX}
                   step="0.01"
                   aria-label="İşlem maliyeti TL"
                   value={cost}
@@ -1506,6 +1516,7 @@ export function ActivityFormModal({
                 </div>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.NOTES_MAX}
                   aria-label="İşlem notu"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

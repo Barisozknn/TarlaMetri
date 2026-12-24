@@ -1,6 +1,12 @@
 import { kml as kmlToGeoJson } from '@tmcw/togeojson';
 import type { TkgmInfo } from '../types';
 import type { Geometry, Position } from '../types/geojson';
+import {
+  CLOUD_SCHEMA_LIMITS,
+  clampRequiredString,
+  sanitizeTkgmInfo,
+  simplifyGeometryToMaxBytes,
+} from './cloudSchemaLimits';
 import { calculateAreaDekar, calculateCenter } from './geoCalculations';
 
 export interface ParsedParcel {
@@ -148,16 +154,18 @@ export function extractTkgmInfo(
   props: Record<string, unknown> | null | undefined,
 ): TkgmInfo {
   const tapuAlanRaw = readProp(props, ['tapuAlan', 'alan', 'yuzolcumu', 'area', 'tapuAlani']);
-  return {
-    il: readProp(props, ['il', 'ilAd', 'ilAdi', 'province']),
-    ilce: readProp(props, ['ilce', 'ilceAd', 'ilceAdi', 'district']),
-    mahalle: readProp(props, ['mahalle', 'mahalleAd', 'mahalleAdi', 'koy', 'neighborhood']),
-    ada: readProp(props, ['ada', 'adaNo', 'adano']),
-    parsel: readProp(props, ['parsel', 'parselNo', 'parselno']),
-    mevkii: readProp(props, ['mevkii', 'mevki']),
-    nitelik: readProp(props, ['nitelik', 'cins', 'vasif', 'zeminKtip']),
-    tapuAlanM2: parseTurkishNumber(tapuAlanRaw),
-  };
+  return (
+    sanitizeTkgmInfo({
+      il: readProp(props, ['il', 'ilAd', 'ilAdi', 'province']),
+      ilce: readProp(props, ['ilce', 'ilceAd', 'ilceAdi', 'district']),
+      mahalle: readProp(props, ['mahalle', 'mahalleAd', 'mahalleAdi', 'koy', 'neighborhood']),
+      ada: readProp(props, ['ada', 'adaNo', 'adano']),
+      parsel: readProp(props, ['parsel', 'parselNo', 'parselno']),
+      mevkii: readProp(props, ['mevkii', 'mevki']),
+      nitelik: readProp(props, ['nitelik', 'cins', 'vasif', 'zeminKtip']),
+      tapuAlanM2: parseTurkishNumber(tapuAlanRaw),
+    }) ?? {}
+  );
 }
 
 function buildSuggestedName(
@@ -223,23 +231,40 @@ export function parseGeoJsonObject(raw: unknown): ParseResult {
   const warnings: string[] = [];
 
   rawFeatures.forEach((feat, idx) => {
-    const geometry = validateAndNormalizeGeometry(feat.geometry);
-    if (!geometry) {
+    const rawGeometry = validateAndNormalizeGeometry(feat.geometry);
+    if (!rawGeometry) {
       warnings.push(
         `${idx + 1}. kayıt poligon (alan) geometrisi içermediği için atlandı.`,
       );
       return;
     }
 
+    const { geometry, simplified, byteLength } = simplifyGeometryToMaxBytes(rawGeometry);
+    if (byteLength > CLOUD_SCHEMA_LIMITS.GEOMETRY_JSON_MAX_BYTES) {
+      warnings.push(
+        `${idx + 1}. kaydın parsel sınırı çok yüksek köşe içerdiği için bulut boyut sınırını aştı ve atlandı.`,
+      );
+      return;
+    }
+    if (simplified) {
+      warnings.push(
+        `${idx + 1}. parselin aşırı yoğun köşe noktaları harita ve bulut uyumluluğu için otomatik sadeleştirildi.`,
+      );
+    }
+
     const calculatedAreaDekar = calculateAreaDekar(geometry);
-    if (calculatedAreaDekar <= 0) {
-      warnings.push(`${idx + 1}. kaydın alanı sıfır olduğu için atlandı.`);
+    if (!Number.isFinite(calculatedAreaDekar) || calculatedAreaDekar <= 0) {
+      warnings.push(`${idx + 1}. kaydın alanı sıfır veya geçersiz olduğu için atlandı.`);
       return;
     }
 
     const tkgmInfo = extractTkgmInfo(feat.properties);
     const center = calculateCenter(geometry);
-    const suggestedName = buildSuggestedName(tkgmInfo, feat.properties, parcels.length);
+    const suggestedName = clampRequiredString(
+      buildSuggestedName(tkgmInfo, feat.properties, parcels.length),
+      CLOUD_SCHEMA_LIMITS.FIELD_NAME_MAX,
+      `Tarla ${parcels.length + 1}`,
+    );
 
     parcels.push({
       suggestedName,

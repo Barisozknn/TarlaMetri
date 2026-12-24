@@ -114,4 +114,21 @@ describe('geocodingService — Ücretsiz İl / İlçe / Mahalle / Köy Çözüml
       bbox: [32.7, 37.5, 32.85, 37.65],
     });
   });
+
+  it('Faz 3 (P2-3): yanıt vermeyen konum arama isteğini zaman aşımıyla iptal eder', async () => {
+    const hangingFetch = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    ) as unknown as typeof fetch;
+
+    await expect(searchTurkishPlaces('Edirne', hangingFetch, 30)).rejects.toThrow(
+      /zaman aşımına uğradı/i,
+    );
+  });
 });

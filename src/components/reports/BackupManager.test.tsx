@@ -50,6 +50,10 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
     expect(screen.queryByText(/Firebase Bulut Veritabanı/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Telefona Uygulama Olarak Kur/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Ücretsiz HTTPS Yayınlama/i)).not.toBeInTheDocument();
+    // Hesap bağlı değilken "Cihaz Önbelleğini Temizle" butonu görünmemeli
+    expect(
+      screen.queryByRole('button', { name: 'Cihaz Önbelleğini Temizle' }),
+    ).not.toBeInTheDocument();
 
     // Tüm Verileri Sil çift onay akışı
     fireEvent.click(screen.getByRole('button', { name: 'Tüm Verileri Sil' }));
@@ -65,7 +69,8 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
     );
   });
 
-  it('Firebase hesabına giriş yapıldığında Hesap Verilerimi Sil ve Hesabı Sil butonlarını çift onayla çalıştırır', async () => {
+  it('Firebase hesabına giriş yapıldığında Cihaz Önbelleğini Temizle, Hesap Verilerimi Sil ve Hesabı Sil butonlarını çift onayla çalıştırır', async () => {
+    const onClearLocalCache = vi.fn().mockResolvedValue(undefined);
     const onDeleteAccountData = vi.fn().mockResolvedValue(undefined);
     const onDeleteAccount = vi.fn().mockResolvedValue(undefined);
 
@@ -75,6 +80,7 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
         firebaseConfigured={true}
         userEmail="ciftci@tarlametri.com"
         syncState="synced"
+        onClearLocalCache={onClearLocalCache}
         onDeleteAccountData={onDeleteAccountData}
         onDeleteAccount={onDeleteAccount}
       />,
@@ -87,6 +93,20 @@ describe('BackupManager — Yedekleme, PWA ve Tüm Verileri Sil Ekranı', () => 
     expect(
       screen.queryByRole('button', { name: 'Tüm Verileri Sil' }),
     ).not.toBeInTheDocument();
+
+    // Cihaz Önbelleğini Temizle çift onay (bulut verilerine dokunmamalı)
+    fireEvent.click(screen.getByRole('button', { name: 'Cihaz Önbelleğini Temizle' }));
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Onayla: Yalnızca Cihazı Temizle' }),
+    );
+    await waitFor(() => {
+      expect(onClearLocalCache).toHaveBeenCalledTimes(1);
+    });
+    expect(onDeleteAccountData).not.toHaveBeenCalled();
+    expect(onDeleteAccount).not.toHaveBeenCalled();
+    expect(
+      await screen.findByTestId('backup-success-alert'),
+    ).toHaveTextContent(/bulut hesabınızdaki veriler güvende/i);
 
     // Hesap Verilerimi Sil çift onay
     fireEvent.click(screen.getByRole('button', { name: 'Hesap Verilerimi Sil' }));

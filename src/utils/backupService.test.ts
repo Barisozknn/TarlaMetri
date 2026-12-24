@@ -8,6 +8,11 @@ import {
 } from '../db/database';
 import type { Field } from '../types';
 import {
+  syncWithFirebase,
+  type CloudSyncAdapter,
+  type FirestoreCollectionName,
+} from '../services/syncService';
+import {
   clearAllLocalData,
   exportDatabaseBackup,
   parseAndValidateBackup,
@@ -208,5 +213,85 @@ describe('backupService — .tarlametri.json Yedekleme ve Geri Yükleme Bütünl
     expect(restoredAct?.photos?.[0].dataUrl).toBe('');
     const restoredBlob = await testDb.activity_photos.get(`${act.id}:bk-ph-1`);
     expect(restoredBlob?.dataUrl).toBe('data:image/jpeg;base64,BACKUP_PHOTO_BLOB');
+  });
+
+  it('Faz 1 (P0-4): null koordinatlı, eksik tarihli veya geçersiz işlem türlü bozuk yedekleri reddeder', () => {
+    expect(() =>
+      parseAndValidateBackup(
+        JSON.stringify({
+          format: 'tarlametri-backup',
+          version: 2,
+          exportedAt: '2026-01-01T00:00:00Z',
+          data: {
+            fields: [
+              {
+                id: 'bad-null-coords',
+                customName: 'Bozuk',
+                geometry: { type: 'Polygon', coordinates: null },
+              },
+            ],
+            crop_seasons: [],
+            field_activities: [],
+            soil_analyses: [],
+          },
+        }),
+      ),
+    ).toThrow(/bozuk geometri/i);
+
+    expect(() =>
+      parseAndValidateBackup(
+        JSON.stringify({
+          format: 'tarlametri-backup',
+          version: 2,
+          exportedAt: '2026-01-01T00:00:00Z',
+          data: {
+            fields: [],
+            crop_seasons: [],
+            field_activities: [{ id: 'a1', fieldId: 'f1', activityType: 'invalid_type' }],
+            soil_analyses: [],
+          },
+        }),
+      ),
+    ).toThrow(/işlem kayıtlarından biri geçersiz/i);
+  });
+
+  it('Faz 1 (P0-4): Tam Geri Yükle (replace) modu bulut senkronizasyonu sonrasında eski silinmiş kayıtları geri diriltmez', async () => {
+    const cloudStore = new Map<FirestoreCollectionName, Map<string, Record<string, unknown>>>();
+    const getCol = (c: FirestoreCollectionName) => {
+      if (!cloudStore.has(c)) cloudStore.set(c, new Map());
+      return cloudStore.get(c)!;
+    };
+    const adapter: CloudSyncAdapter = {
+      async fetchCollection(_uid, col) {
+        return Array.from(getCol(col).entries()).map(([id, data]) => ({
+          id,
+          data: { ...data },
+        }));
+      },
+      async upsertDocuments(_uid, col, docs) {
+        const m = getCol(col);
+        docs.forEach((d) => m.set(d.id, { ...d.data }));
+      },
+      async deleteAllUserData() {
+        cloudStore.clear();
+      },
+    };
+
+    await addFields([sampleField('f-keep', 'Yedekteki Tarla')], testDb);
+    const snapshotJson = JSON.stringify(await exportDatabaseBackup(testDb));
+
+    // Sonradan yeni bir tarla ekleyip buluta eşitle
+    await addFields([sampleField('f-extra', 'Sonradan Eklenen Tarla')], testDb);
+    await syncWithFirebase('uid-bk-rep', adapter, testDb, { photoUploader: null });
+    expect(getCol('fields').size).toBe(2);
+
+    // Eski yedeği replace modunda geri yükle ve bulutla eşitle
+    await restoreDatabaseBackup(snapshotJson, 'replace', testDb);
+    await syncWithFirebase('uid-bk-rep', adapter, testDb, { photoUploader: null });
+
+    expect(await testDb.fields.count()).toBe(1);
+    expect(await testDb.fields.get('f-keep')).toBeDefined();
+    expect(await testDb.fields.get('f-extra')).toBeUndefined();
+    expect(getCol('fields').get('f-extra')?._deleted).toBe(true);
   });
 });

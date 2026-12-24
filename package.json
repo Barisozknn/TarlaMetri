@@ -19,9 +19,11 @@
     "@turf/centroid": "^7.2.0",
     "dexie": "^4.0.11",
     "dexie-react-hooks": "^4.2.0",
+    "exceljs": "^4.4.0",
     "firebase": "^13.5.1",
     "lucide-react": "^0.511.0",
     "maplibre-gl": "^5.5.0",
+    "pdfmake": "^0.3.16",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "shpjs": "^6.2.0"

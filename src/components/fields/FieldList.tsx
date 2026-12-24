@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   Handshake,
   Combine,
+  RotateCcw,
 } from 'lucide-react';
 import {
   LAND_USE_LABELS,
@@ -44,6 +45,7 @@ interface FieldListProps {
 }
 
 const FIELDS_PAGE_SIZE = 48;
+const UNCROPPED_FILTER_VALUE = '__uncropped__';
 
 export function FieldList({
   fields,
@@ -61,13 +63,14 @@ export function FieldList({
   const [ownershipFilter, setOwnershipFilter] = useState<
     'all' | OwnershipType | 'meadow_pasture'
   >('all');
+  const [cropFilter, setCropFilter] = useState<string>('all');
   const [visibleCount, setVisibleCount] = useState(FIELDS_PAGE_SIZE);
   const [pendingDeleteField, setPendingDeleteField] = useState<Field | null>(null);
   const [pendingMergePair, setPendingMergePair] = useState<[Field, Field] | null>(null);
 
   useEffect(() => {
     setVisibleCount(FIELDS_PAGE_SIZE);
-  }, [ownershipFilter, searchQuery]);
+  }, [ownershipFilter, cropFilter, searchQuery]);
 
   // O(S) aktif sezon indeksi
   const activeSeasonByFieldId = useMemo(() => {
@@ -105,7 +108,11 @@ export function FieldList({
   const stats = useMemo(() => {
     const ownAndRented = fields.filter((f) => f.ownershipType !== 'neighbor');
     const neighbors = fields.filter((f) => f.ownershipType === 'neighbor');
-    const totalDekar = ownAndRented.reduce((acc, f) => acc + f.calculatedAreaDekar, 0);
+    const totalDekar = ownAndRented.reduce(
+      (acc, f) =>
+        acc + (Number.isFinite(f.calculatedAreaDekar) ? f.calculatedAreaDekar : 0),
+      0,
+    );
     return {
       totalCount: fields.length,
       ownAndRentedCount: ownAndRented.length,
@@ -113,6 +120,64 @@ export function FieldList({
       totalDekar: Math.round(totalDekar * 100) / 100,
     };
   }, [fields]);
+
+  // Her tarla için etkin ekili ürün adı (çayır/mera hariç)
+  const cropNameByFieldId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const field of fields) {
+      if (isNonCropLandUse(getFieldLandUse(field))) continue;
+      const crop =
+        field.currentCrop?.trim() ||
+        activeSeasonByFieldId.get(field.id)?.cropName?.trim() ||
+        '';
+      if (crop) map.set(field.id, crop);
+    }
+    return map;
+  }, [fields, activeSeasonByFieldId]);
+
+  // Mevcut tarlalardaki ürün seçenekleri (sayı ve dekar bilgisiyle)
+  const cropFilterOptions = useMemo(() => {
+    const counts = new Map<string, { count: number; areaDekar: number }>();
+    let uncroppedCount = 0;
+
+    for (const field of fields) {
+      const area = Number.isFinite(field.calculatedAreaDekar)
+        ? field.calculatedAreaDekar
+        : 0;
+      const crop = cropNameByFieldId.get(field.id);
+      if (crop) {
+        const prev = counts.get(crop) ?? { count: 0, areaDekar: 0 };
+        prev.count += 1;
+        prev.areaDekar += area;
+        counts.set(crop, prev);
+      } else if (!isNonCropLandUse(getFieldLandUse(field))) {
+        uncroppedCount += 1;
+      }
+    }
+
+    const crops = Array.from(counts.entries())
+      .map(([name, info]) => ({
+        name,
+        count: info.count,
+        areaDekar: Math.round(info.areaDekar * 100) / 100,
+      }))
+      .sort(
+        (a, b) => b.count - a.count || a.name.localeCompare(b.name, 'tr-TR'),
+      );
+
+    return { crops, uncroppedCount };
+  }, [fields, cropNameByFieldId]);
+
+  useEffect(() => {
+    if (cropFilter === 'all') return;
+    if (cropFilter === UNCROPPED_FILTER_VALUE) {
+      if (cropFilterOptions.uncroppedCount === 0) setCropFilter('all');
+      return;
+    }
+    if (!cropFilterOptions.crops.some((c) => c.name === cropFilter)) {
+      setCropFilter('all');
+    }
+  }, [cropFilter, cropFilterOptions]);
 
   const filteredFields = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
@@ -122,10 +187,22 @@ export function FieldList({
       } else if (ownershipFilter !== 'all' && field.ownershipType !== ownershipFilter) {
         return false;
       }
+      if (cropFilter !== 'all') {
+        const effectiveCrop = cropNameByFieldId.get(field.id) ?? '';
+        if (cropFilter === UNCROPPED_FILTER_VALUE) {
+          if (effectiveCrop || isNonCropLandUse(getFieldLandUse(field))) {
+            return false;
+          }
+        } else if (effectiveCrop !== cropFilter) {
+          return false;
+        }
+      }
       if (!q) return true;
       const landUseLabel = LAND_USE_LABELS[getFieldLandUse(field)].label;
+      const effectiveCrop = cropNameByFieldId.get(field.id);
       const haystack = [
         field.customName,
+        effectiveCrop,
         field.currentCrop,
         landUseLabel,
         field.tkgmInfo?.il,
@@ -141,7 +218,18 @@ export function FieldList({
         .toLocaleLowerCase('tr-TR');
       return haystack.includes(q);
     });
-  }, [fields, ownershipFilter, searchQuery]);
+  }, [fields, ownershipFilter, cropFilter, searchQuery, cropNameByFieldId]);
+
+  const hasActiveFilters = ownershipFilter !== 'all' || cropFilter !== 'all';
+
+  const filteredDekarTotal = useMemo(() => {
+    const total = filteredFields.reduce(
+      (acc, f) =>
+        acc + (Number.isFinite(f.calculatedAreaDekar) ? f.calculatedAreaDekar : 0),
+      0,
+    );
+    return Math.round(total * 100) / 100;
+  }, [filteredFields]);
 
   return (
     <div className="mx-auto max-w-6xl space-y-5">
@@ -182,7 +270,7 @@ export function FieldList({
             className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 sm:flex-none"
           >
             <Upload className="h-4 w-4 text-amber-300" />
-            GeoJSON / KML Yükle
+            TKGM / Parsel Yükle
           </button>
           <button
             type="button"
@@ -195,31 +283,91 @@ export function FieldList({
         </div>
       </div>
 
-      {/* Sahiplik Tipi Filtreleri */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: 'all', label: `Tümü (${fields.length})` },
-            { id: 'own', label: 'Kendi Tarlam' },
-            { id: 'rented', label: 'Kiralık' },
-            { id: 'meadow_pasture', label: 'Çayır / Mera' },
-            { id: 'neighbor', label: 'Komşu / Referans' },
-          ] as const
-        ).map((pill) => (
-          <button
-            key={pill.id}
-            type="button"
-            onClick={() => setOwnershipFilter(pill.id)}
-            className={[
-              'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
-              ownershipFilter === pill.id
-                ? 'bg-emerald-800 text-white shadow-xs'
-                : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
-            ].join(' ')}
-          >
-            {pill.label}
-          </button>
-        ))}
+      {/* Sahiplik Tipi & Ürün Filtreleri */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'all', label: `Tümü (${fields.length})` },
+              { id: 'own', label: 'Kendi Tarlam' },
+              { id: 'rented', label: 'Kiralık' },
+              { id: 'meadow_pasture', label: 'Çayır / Mera' },
+              { id: 'neighbor', label: 'Komşu / Referans' },
+            ] as const
+          ).map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setOwnershipFilter(pill.id)}
+              className={[
+                'rounded-full px-3.5 py-1.5 text-xs font-semibold transition',
+                ownershipFilter === pill.id
+                  ? 'bg-emerald-800 text-white shadow-xs'
+                  : 'border border-stone-200 bg-white text-stone-600 hover:bg-stone-100',
+              ].join(' ')}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Ürüne Göre Filtreleme */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative inline-flex items-center">
+            <Sprout
+              className="pointer-events-none absolute left-3 h-3.5 w-3.5 text-emerald-700"
+              aria-hidden="true"
+            />
+            <select
+              aria-label="Ürüne göre filtrele"
+              data-testid="field-crop-filter"
+              value={cropFilter}
+              onChange={(e) => setCropFilter(e.target.value)}
+              className={[
+                'h-8 rounded-full border pl-8 pr-7 text-xs font-semibold transition focus:border-emerald-600 focus:outline-none',
+                cropFilter !== 'all'
+                  ? 'border-emerald-400 bg-emerald-50 text-emerald-950'
+                  : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-50',
+              ].join(' ')}
+            >
+              <option value="all">Tüm Ürünler</option>
+              {cropFilterOptions.crops.map((crop) => (
+                <option key={crop.name} value={crop.name}>
+                  {crop.name} ({crop.count} •{' '}
+                  {crop.areaDekar.toLocaleString('tr-TR')} da)
+                </option>
+              ))}
+              {cropFilterOptions.uncroppedCount > 0 && (
+                <option value={UNCROPPED_FILTER_VALUE}>
+                  Ekim Girilmedi ({cropFilterOptions.uncroppedCount})
+                </option>
+              )}
+            </select>
+          </div>
+
+          {hasActiveFilters && (
+            <div className="flex items-center gap-1.5">
+              <span
+                data-testid="fields-filtered-summary"
+                className="rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-900"
+              >
+                {filteredFields.length} tarla •{' '}
+                {filteredDekarTotal.toLocaleString('tr-TR')} da
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setOwnershipFilter('all');
+                  setCropFilter('all');
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-stone-600 transition hover:bg-stone-100"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Sıfırla
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Tarla Kartları veya Boş Durum */}
@@ -236,7 +384,7 @@ export function FieldList({
           <p className="mt-1 max-w-md text-xs leading-relaxed text-stone-500">
             {fields.length === 0
               ? "TKGM Parsel Sorgu'dan indirdiğiniz GeoJSON veya KML dosyasını yükleyerek ya da haritada elle çizerek ilk tarlanızı saniyeler içinde ekleyin."
-              : 'Arama kelimesini veya sahiplik filtresini değiştirerek tekrar deneyebilirsiniz.'}
+              : 'Arama kelimesini, sahiplik veya ürün filtresini değiştirerek tekrar deneyebilirsiniz.'}
           </p>
           {fields.length === 0 && (
             <div className="mt-5 flex flex-wrap justify-center gap-2.5">
@@ -263,7 +411,10 @@ export function FieldList({
         <>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {filteredFields.slice(0, visibleCount).map((field) => {
-              const ownerMeta = OWNERSHIP_LABELS[field.ownershipType];
+              const ownerMeta = OWNERSHIP_LABELS[field.ownershipType] ?? OWNERSHIP_LABELS.own;
+              const safeAreaDekar = Number.isFinite(field.calculatedAreaDekar)
+                ? field.calculatedAreaDekar
+                : 0;
               const landUse = getFieldLandUse(field);
               const nonCropLand = isNonCropLandUse(landUse);
               const tkgm = field.tkgmInfo;
@@ -359,7 +510,7 @@ export function FieldList({
 
                     <div className="shrink-0 rounded-xl bg-emerald-50 px-2.5 py-1 text-right">
                       <span className="block text-sm font-bold text-emerald-900">
-                        {field.calculatedAreaDekar.toLocaleString('tr-TR')}
+                        {safeAreaDekar.toLocaleString('tr-TR')}
                       </span>
                       <span className="block text-[10px] font-semibold text-emerald-700">
                         Dekar

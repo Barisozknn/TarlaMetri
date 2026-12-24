@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import indexCssRaw from '../index.css?raw';
 import { THEME_STORAGE_KEY, useTheme } from './useTheme';
 
 function ThemeProbe({ label }: { label: string }) {
@@ -57,5 +58,16 @@ describe('useTheme — Karanlık Mod (Dark Mode) Yönetimi ve Kalıcılığı', 
 
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(screen.getByTestId('probe-C')).toHaveAttribute('data-theme', 'dark');
+  });
+
+  it('index.css tüm saydam açık zemin ve hover sınıfları için karanlık mod karşılıklarını içerir', () => {
+    expect(indexCssRaw).toContain('color-scheme: dark;');
+    expect(indexCssRaw).toContain('html.dark .bg-white\\/80');
+    expect(indexCssRaw).toContain('html.dark .bg-stone-50\\/60');
+    expect(indexCssRaw).toContain('html.dark .bg-rose-50\\/70');
+    expect(indexCssRaw).toContain('html.dark .bg-violet-50\\/70');
+    expect(indexCssRaw).toContain('html.dark .bg-lime-50\\/70');
+    expect(indexCssRaw).toContain('html.dark .hover\\:text-stone-900:hover');
+    expect(indexCssRaw).toContain('html.dark .hover\\:bg-stone-200:hover');
   });
 });

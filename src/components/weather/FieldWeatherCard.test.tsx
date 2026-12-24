@@ -152,4 +152,101 @@ describe('FieldWeatherCard — Tarla Hava Durumu & İlaçlama Uyarısı Ekranı'
 
     fetchSpy.mockRestore();
   });
+
+  it('Faz 2 (P1-3): hızlı tarla değiştirildiğinde geç dönen eski tarla yanıtı yeni seçilen tarlayı ezmez', async () => {
+    const nowIso = new Date().toISOString().slice(0, 13) + ':00';
+    const twoFields: Field[] = [
+      sampleFields[0],
+      {
+        ...sampleFields[0],
+        id: 'f-weather-2',
+        customName: 'Kuzey Sırt Tarla',
+        center: [26.555, 41.677],
+      },
+    ];
+
+    let resolveFieldA!: (res: Response) => void;
+    const fieldAPromise = new Promise<Response>((resolve) => {
+      resolveFieldA = resolve;
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('37.57200')) {
+        return fieldAPromise;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          latitude: 41.677,
+          longitude: 26.555,
+          hourly: {
+            time: [nowIso],
+            temperature_2m: [29.4],
+            relative_humidity_2m: [48],
+            precipitation_probability: [0],
+            precipitation: [0],
+            wind_speed_10m: [6],
+            wind_direction_10m: [90],
+            soil_temperature_0cm: [22],
+            weather_code: [0],
+          },
+          daily: {
+            time: ['2026-07-01'],
+            weather_code: [0],
+            temperature_2m_max: [31],
+            temperature_2m_min: [18],
+            precipitation_sum: [0],
+            precipitation_probability_max: [5],
+            wind_speed_10m_max: [10],
+          },
+        }),
+      } as Response;
+    });
+
+    render(<FieldWeatherCard fields={twoFields} />);
+
+    // Field A henüz yanıt dönmeden Field B'ye geç
+    fireEvent.change(screen.getByLabelText('Hava durumu tarlası seç'), {
+      target: { value: 'f-weather-2' },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('29.4°C')).toBeInTheDocument();
+    });
+
+    // Şimdi geç kalan Field A yanıtını (11.1°C) serbest bırak — ekrandaki Field B'yi (29.4°C) ASLA ezmemeli
+    resolveFieldA({
+      ok: true,
+      json: async () => ({
+        latitude: 37.572,
+        longitude: 32.7758,
+        hourly: {
+          time: [nowIso],
+          temperature_2m: [11.1],
+          relative_humidity_2m: [70],
+          precipitation_probability: [40],
+          precipitation: [2],
+          wind_speed_10m: [15],
+          wind_direction_10m: [0],
+          weather_code: [61],
+        },
+        daily: {
+          time: ['2026-07-01'],
+          weather_code: [61],
+          temperature_2m_max: [15],
+          temperature_2m_min: [4],
+          precipitation_sum: [5],
+          precipitation_probability_max: [50],
+          wind_speed_10m_max: [20],
+        },
+      }),
+    } as Response);
+
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByText('29.4°C')).toBeInTheDocument();
+    expect(screen.queryByText('11.1°C')).not.toBeInTheDocument();
+
+    fetchSpy.mockRestore();
+  });
 });

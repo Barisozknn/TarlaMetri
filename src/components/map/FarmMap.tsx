@@ -36,7 +36,11 @@ import {
   LocationErrorToast,
 } from './LiveLocationControl';
 import { MapPlaceSearch } from './MapPlaceSearch';
-import { PolygonDrawer, type MapInteractionMode } from './PolygonDrawer';
+import {
+  MIN_MANUAL_DRAW_AREA_DEKAR,
+  PolygonDrawer,
+  type MapInteractionMode,
+} from './PolygonDrawer';
 
 const GPS_ACCURACY_SOURCE_ID = 'tarlametri-gps-accuracy-source';
 const GPS_ACCURACY_FILL_LAYER_ID = 'tarlametri-gps-accuracy-fill';
@@ -115,6 +119,17 @@ function getFieldLabelClassName(field: Field, isSelected: boolean): string {
   ].join(' ');
 }
 
+function getFieldLabelSignature(field: Field, colorMode: 'crop' | 'custom'): string {
+  const areaStr = Number.isFinite(field.calculatedAreaDekar)
+    ? field.calculatedAreaDekar.toFixed(2)
+    : '0';
+  const centerStr =
+    Array.isArray(field.center) && field.center.length >= 2
+      ? `${field.center[0].toFixed(6)},${field.center[1].toFixed(6)}`
+      : '';
+  return `${field.customName}|${field.ownershipType}|${field.landUseType ?? ''}|${field.currentCrop ?? ''}|${field.color}|${areaStr}|${centerStr}|${colorMode}`;
+}
+
 interface FarmMapProps {
   fields?: Field[];
   seasons?: CropSeason[];
@@ -122,6 +137,7 @@ interface FarmMapProps {
   selectedFieldId?: string | null;
   focusNonce?: number;
   startDrawSignal?: number;
+  isVisible?: boolean;
   onSelectField?: (fieldId: string | null) => void;
   onUpdateField?: (updated: Field) => void;
   onDeleteField?: (fieldId: string) => void;
@@ -296,6 +312,7 @@ export function FarmMap({
   selectedFieldId = null,
   focusNonce = 0,
   startDrawSignal = 0,
+  isVisible = true,
   onSelectField,
   onUpdateField,
   onDeleteField,
@@ -312,7 +329,15 @@ export function FarmMap({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const blueDotMarkerRef = useRef<maplibregl.Marker | null>(null);
   const fieldLabelMarkersMapRef = useRef<
-    Map<string, { marker: maplibregl.Marker; el: HTMLButtonElement; field: Field }>
+    Map<
+      string,
+      {
+        marker: maplibregl.Marker;
+        el: HTMLButtonElement;
+        field: Field;
+        signature: string;
+      }
+    >
   >(new Map());
   const drawVertexMarkersRef = useRef<maplibregl.Marker[]>([]);
   const drawEdgeMarkersRef = useRef<maplibregl.Marker[]>([]);
@@ -753,7 +778,7 @@ export function FarmMap({
           drawPointsRef.current = [];
           setDrawPoints([]);
           setSplitError(
-            'Kesme çizgisi tarla sınırını iki parçaya ayırmadı. Tarlanın bir kenarından diğer kenarına geçecek 2 nokta seçin.',
+            'Kesme çizgisi tarlayı iki geçerli parçaya ayıramadı. Çok parçalı/boşluklu parseller veya bir doğrunun ikiden fazla kenarı kestiği girintili şekiller tek çizgiyle bölünemez; tarlanın bir kenarından diğer kenarına geçecek 2 nokta seçin.',
           );
           return;
         }
@@ -853,15 +878,30 @@ export function FarmMap({
     }
   }, [fields, colorMode, mapReadyTick]);
 
-  // 2) Tarla etiket işaretçilerini görünür alan kırpması (60+ tarlada) ile yönet
+  // Harita sekmesine geri dönüldüğünde gizliyken değişmiş olabilecek pencere boyutunu WebGL canvas'a yansıt
+  useEffect(() => {
+    if (!isVisible) return;
+    const map = mapRef.current;
+    if (!map || typeof map.resize !== 'function') return;
+    if (typeof requestAnimationFrame === 'function') {
+      const id = requestAnimationFrame(() => map.resize());
+      return () => cancelAnimationFrame(id);
+    }
+    map.resize();
+  }, [isVisible]);
+
+  // 2) Tarla etiket işaretçilerini görünür alan kırpması + artımlı diff (60+ tarlada titreşimsiz) ile yönet
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    fieldLabelMarkersMapRef.current.forEach(({ marker }) => marker.remove());
-    fieldLabelMarkersMapRef.current.clear();
+    const existingMap = fieldLabelMarkersMapRef.current;
 
-    if (!showFieldLabels || fields.length === 0) return;
+    if (!showFieldLabels || fields.length === 0) {
+      existingMap.forEach(({ marker }) => marker.remove());
+      existingMap.clear();
+      return;
+    }
 
     let bounds: MapViewportBounds | null = null;
     if (
@@ -884,16 +924,33 @@ export function FarmMap({
       selectedFieldIdRef.current,
       bounds,
     );
+    const visibleById = new Map(visibleFields.map((f) => [f.id, f]));
 
+    // Görünümden çıkan veya adı/rengi/alanı değişen etiketleri kaldır
+    for (const [id, entry] of Array.from(existingMap.entries())) {
+      const nextField = visibleById.get(id);
+      if (!nextField || getFieldLabelSignature(nextField, colorMode) !== entry.signature) {
+        entry.marker.remove();
+        existingMap.delete(id);
+      } else {
+        // Değişmeyen etiket aynı DOM düğümünde kalır; yalnızca güncel field referansını yenile
+        entry.field = nextField;
+      }
+    }
+
+    // Yalnızca yeni giren veya değişip yeniden oluşturulan etiketleri ekle
     visibleFields.forEach((field) => {
+      if (existingMap.has(field.id)) return;
+      const fieldId = field.id;
       const { containerEl, buttonEl } = createFieldLabelElement(
         field,
-        field.id === selectedFieldIdRef.current,
+        fieldId === selectedFieldIdRef.current,
         colorMode,
         () => {
           if (interactionModeRef.current !== 'view') return;
-          onSelectFieldRef.current?.(field.id);
-          focusOnField(field);
+          const latest = existingMap.get(fieldId)?.field ?? field;
+          onSelectFieldRef.current?.(fieldId);
+          focusOnField(latest);
         },
       );
       const marker = new maplibregl.Marker({
@@ -902,10 +959,11 @@ export function FarmMap({
       })
         .setLngLat(field.center)
         .addTo(map);
-      fieldLabelMarkersMapRef.current.set(field.id, {
+      existingMap.set(fieldId, {
         marker,
         el: buttonEl,
         field,
+        signature: getFieldLabelSignature(field, colorMode),
       });
     });
   }, [
@@ -1152,13 +1210,19 @@ export function FarmMap({
       type: 'Polygon',
       coordinates: [[...drawPoints, drawPoints[0]]],
     };
+    const areaDekar = calculateAreaDekar(geometry);
+    if (!Number.isFinite(areaDekar) || areaDekar < MIN_MANUAL_DRAW_AREA_DEKAR) {
+      return;
+    }
     const parcel: ParsedParcel = {
       suggestedName: `Yeni Tarla ${fields.length + 1}`,
       tkgmInfo: {},
       geometry,
-      calculatedAreaDekar: calculateAreaDekar(geometry),
+      calculatedAreaDekar: areaDekar,
       center: calculateCenter(geometry),
     };
+    interactionModeRef.current = 'view';
+    drawPointsRef.current = [];
     setInteractionMode('view');
     setDrawPoints([]);
     onFinishManualDraw?.(parcel);
@@ -1203,17 +1267,20 @@ export function FarmMap({
         </div>
       )}
 
-      {/* Üst Orta Bildirim Alanı: Hangi Tarladayım & GPS Hata Uyarısı */}
-      <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-3">
-        <FieldDetectionBanner
-          detectedField={detectedField}
-          onQuickAction={onQuickActionForField}
-        />
-        <LocationErrorToast error={error} onDismiss={clearError} />
-      </div>
+      {/* Harita gizliyken (başka sekmedeyken) yalnızca WebGL canvas canlı kalır; HUD/panel DOM'u gizli çakışma yaratmaz */}
+      {isVisible && (
+        <>
+          {/* Üst Orta Bildirim Alanı: Hangi Tarladayım & GPS Hata Uyarısı */}
+          <div className="pointer-events-none absolute inset-x-3 top-14 z-20 flex flex-col items-center gap-2 sm:inset-x-16 sm:top-3">
+            <FieldDetectionBanner
+              detectedField={detectedField}
+              onQuickAction={onQuickActionForField}
+            />
+            <LocationErrorToast error={error} onDismiss={clearError} />
+          </div>
 
-      {/* Sol Üst: GeoJSON Tarla Yükle + Elle Çiz + Köy/İlçe Arama */}
-      <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-6rem)] flex-wrap items-start gap-2 sm:max-w-none">
+          {/* Sol Üst: TKGM / Parsel Yükle + Elle Çiz + Köy/İlçe Arama */}
+          <div className="absolute left-3 top-3 z-20 flex max-w-[calc(100%-9.5rem)] flex-wrap items-start gap-2 sm:max-w-[calc(100%-16rem)]">
         {onOpenImport && (
           <button
             type="button"
@@ -1221,8 +1288,8 @@ export function FarmMap({
             className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-700/30 bg-emerald-800/95 px-3.5 text-xs font-semibold text-white shadow-md backdrop-blur transition hover:bg-emerald-700 active:scale-[0.98]"
           >
             <Upload className="h-4 w-4 text-amber-300" aria-hidden="true" />
-            <span className="hidden sm:inline">GeoJSON Tarla Yükle</span>
-            <span className="sm:hidden">Tarla Ekle</span>
+            <span className="hidden sm:inline">TKGM / Parsel Yükle</span>
+            <span className="sm:hidden">Parsel Yükle</span>
           </button>
         )}
 
@@ -1437,6 +1504,8 @@ export function FarmMap({
             Yakınlaştırma: {lastViewRef.current.zoom.toFixed(1)}x
           </span>
         </div>
+      )}
+        </>
       )}
     </div>
   );

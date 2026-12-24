@@ -9,7 +9,9 @@ import {
 } from '../db/database';
 import type { Field } from '../types';
 import {
+  DELTA_SYNC_OVERLAP_MS,
   FULL_SYNC_RECONCILE_INTERVAL_MS,
+  PHOTO_SYNC_CONCURRENCY,
   chunkDocumentsForBatch,
   deleteCloudAccount,
   deleteCloudAccountData,
@@ -59,8 +61,9 @@ describe('syncService — Firebase Firestore Çevrimdışı Senkronizasyon & Hes
     expect(typeof docData.geometryJson).toBe('string');
 
     const restored = firestoreDocToField('f-geo', docData);
-    expect(restored.geometry).toEqual(field.geometry);
-    expect(restored.customName).toBe('Konya Parseli');
+    expect(restored).not.toBeNull();
+    expect(restored?.geometry).toEqual(field.geometry);
+    expect(restored?.customName).toBe('Konya Parseli');
   });
 
   it('çakışma durumunda en güncel updatedAt kaydını korur (Last-Write-Wins)', () => {
@@ -676,5 +679,296 @@ describe('syncService — Firebase Firestore Çevrimdışı Senkronizasyon & Hes
     expect(res.prunedTombstonesCount).toBe(1);
     expect(deleteDocsSpy).toHaveBeenCalledTimes(1);
     expect(deleteDocsSpy).toHaveBeenCalledWith('uid-prune', 'fields', ['tomb-old']);
+  });
+
+  it('Faz 1 (P0-1): farklı kullanıcı (uid) giriş yaptığında önceki hesabın yerel verilerini yeni hesaba sızdırmadan temizler', async () => {
+    const cloudByUser = new Map<string, Map<string, Map<string, Record<string, unknown>>>>();
+    const getCol = (uid: string, col: string) => {
+      if (!cloudByUser.has(uid)) cloudByUser.set(uid, new Map());
+      const u = cloudByUser.get(uid)!;
+      if (!u.has(col)) u.set(col, new Map());
+      return u.get(col)!;
+    };
+    const multiUserAdapter: CloudSyncAdapter = {
+      async fetchCollection(uid, col) {
+        return Array.from(getCol(uid, col).entries()).map(([id, data]) => ({
+          id,
+          data: { ...data },
+        }));
+      },
+      async upsertDocuments(uid, col, docs) {
+        const m = getCol(uid, col);
+        docs.forEach((d) => m.set(d.id, { ...d.data }));
+      },
+      async deleteAllUserData(uid) {
+        cloudByUser.delete(uid);
+      },
+    };
+
+    await addFields(
+      [makeField('secret-a', 'Kullanıcı A Gizli Tarla', '2026-05-01T10:00:00Z')],
+      testDb,
+    );
+    await syncWithFirebase('uid-user-a', multiUserAdapter, testDb, { photoUploader: null });
+    expect(getCol('uid-user-a', 'fields').has('secret-a')).toBe(true);
+
+    // Kullanıcı B aynı cihazda giriş yaptığında Kullanıcı A'nın verisi B'ye asla yüklenmemeli
+    await syncWithFirebase('uid-user-b', multiUserAdapter, testDb, { photoUploader: null });
+    expect(getCol('uid-user-b', 'fields').size).toBe(0);
+    expect(await testDb.fields.count()).toBe(0);
+  });
+
+  it('Faz 1 (P0-2): oturum 4 dakikadan eskiyse Hesabı Sil bulut verisini veya R2 fotoğraflarını silmeden reddeder', async () => {
+    const deleteAllSpy = vi.fn().mockResolvedValue(undefined);
+    const deleteR2Spy = vi.fn().mockResolvedValue(undefined);
+    const deleteUserSpy = vi.fn().mockResolvedValue(undefined);
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn().mockResolvedValue([]),
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteAllUserData: deleteAllSpy,
+    };
+
+    const staleAuthUser = {
+      uid: 'uid-stale',
+      email: 'eski@tarlametri.com',
+      getIdTokenResult: vi.fn().mockResolvedValue({
+        authTime: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+      }),
+    } as unknown as User;
+
+    await expect(
+      deleteCloudAccount(staleAuthUser, mockAdapter, testDb, deleteUserSpy, {
+        uploadPhoto: vi.fn(),
+        deleteAllUserPhotos: deleteR2Spy,
+      }),
+    ).rejects.toThrow(/çıkış yapıp tekrar giriş/i);
+
+    expect(deleteR2Spy).not.toHaveBeenCalled();
+    expect(deleteAllSpy).not.toHaveBeenCalled();
+    expect(deleteUserSpy).not.toHaveBeenCalled();
+  });
+
+  it('Faz 1 (P0-5): R2 fotoğraf yüklemesi sürerken silinen işlem yerelde dirilmez ve buluta yüklenmez', async () => {
+    const field = makeField('f-r2-race', 'Yarış Tarlası', '2026-06-01T10:00:00Z');
+    await addFields([field], testDb);
+    const [act] = await recordFieldActivities(
+      {
+        fieldIds: [field.id],
+        activityType: 'observation',
+        date: '2026-06-02',
+        photos: [
+          {
+            id: 'ph-race-1',
+            dataUrl: 'data:image/jpeg;base64,RACE_BLOB',
+            takenAt: '2026-06-02T10:00:00Z',
+          },
+        ],
+      },
+      testDb,
+    );
+
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => {
+      markStarted = r;
+    });
+    let finishUpload!: () => void;
+    const gate = new Promise<void>((r) => {
+      finishUpload = r;
+    });
+
+    const uploadedActivityIds: string[] = [];
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn().mockResolvedValue([]),
+      upsertDocuments: vi.fn(
+        async (
+          _uid: string,
+          colName: string,
+          docs: { id: string; data: Record<string, unknown> }[],
+        ) => {
+          if (colName === 'field_activities') {
+            docs.forEach((d) => uploadedActivityIds.push(d.id));
+          }
+        },
+      ),
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const syncTask = syncWithFirebase('uid-race', mockAdapter, testDb, {
+      photoUploader: {
+        async uploadPhoto() {
+          markStarted();
+          await gate;
+          return 'https://cdn.example.com/photos/ph-race-1.jpg';
+        },
+      },
+    });
+
+    await started;
+    await deleteFieldActivity(act.id, testDb);
+    finishUpload();
+    await syncTask;
+
+    expect(await testDb.field_activities.get(act.id)).toBeUndefined();
+    expect(uploadedActivityIds).not.toContain(act.id);
+  });
+
+  it('Faz 1 (P0-6): bulutta tek bir bozuk geometryJson belgesi olsa bile diğer belgelerin eşitlemesini çökertmez', async () => {
+    const validField = makeField('f-ok-cloud', 'Sağlam Tarla', '2026-06-02T10:00:00Z');
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn(async (_uid, colName) => {
+        if (colName === 'fields') {
+          return [
+            {
+              id: 'f-corrupt-cloud',
+              data: {
+                id: 'f-corrupt-cloud',
+                customName: 'Bozuk',
+                geometryJson: '{truncated',
+                createdAt: '2026-06-01T10:00:00Z',
+                updatedAt: '2026-06-01T10:00:00Z',
+              },
+            },
+            { id: validField.id, data: fieldToFirestoreDoc(validField) },
+          ];
+        }
+        return [];
+      }),
+      upsertDocuments: vi.fn().mockResolvedValue(undefined),
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const res = await syncWithFirebase('uid-corrupt-ok', mockAdapter, testDb, {
+      photoUploader: null,
+    });
+    expect(res.downloadedCount).toBe(1);
+    expect(await testDb.fields.get('f-ok-cloud')).toBeDefined();
+    expect(await testDb.fields.get('f-corrupt-cloud')).toBeUndefined();
+  });
+
+  it('Faz 2 (P1-2): çok sayıda fotoğraflı işlemde eşzamanlı R2 yüklemesini 3 ile sınırlar; tek bozuk fotoğraf diğer koleksiyonları engellemez', async () => {
+    const field = makeField('f-conc', 'Eşzamanlılık Tarlası', '2026-06-01T10:00:00Z');
+    await addFields([field], testDb);
+
+    // 10 fotoğraflı işlem + 1 finans kaydı oluştur
+    for (let i = 0; i < 10; i += 1) {
+      await recordFieldActivities(
+        {
+          fieldIds: [field.id],
+          activityType: 'observation',
+          date: '2026-06-02',
+          notes: `Gözlem ${i + 1}`,
+          photos: [
+            {
+              id: `ph-conc-${i}-a`,
+              dataUrl: 'data:image/jpeg;base64,AAA',
+              tag: 'Genel Gözlem',
+              takenAt: '2026-06-02T08:00:00Z',
+            },
+            {
+              id: `ph-conc-${i}-b`,
+              dataUrl: 'data:image/jpeg;base64,BBB',
+              tag: 'Genel Gözlem',
+              takenAt: '2026-06-02T08:01:00Z',
+            },
+          ],
+        },
+        testDb,
+      );
+    }
+    await testDb.financial_records.put({
+      id: 'fin-after-photo',
+      fieldId: field.id,
+      recordType: 'expense',
+      category: 'Gübre',
+      date: '2026-06-02',
+      amountTry: 5000,
+      createdAt: '2026-06-02T09:00:00Z',
+      updatedAt: '2026-06-02T09:00:00Z',
+    });
+
+    const uploadedByCol = new Map<string, string[]>();
+    const mockAdapter: CloudSyncAdapter = {
+      fetchCollection: vi.fn().mockResolvedValue([]),
+      upsertDocuments: vi.fn(
+        async (
+          _uid: string,
+          colName: string,
+          docs: { id: string; data: Record<string, unknown> }[],
+        ) => {
+          const list = uploadedByCol.get(colName) ?? [];
+          list.push(...docs.map((d) => d.id));
+          uploadedByCol.set(colName, list);
+        },
+      ),
+      deleteAllUserData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    let activeUploads = 0;
+    let peakUploads = 0;
+
+    await expect(
+      syncWithFirebase('uid-conc', mockAdapter, testDb, {
+        photoUploader: {
+          async uploadPhoto(req) {
+            activeUploads += 1;
+            peakUploads = Math.max(peakUploads, activeUploads);
+            await new Promise((r) => setTimeout(r, 8));
+            activeUploads -= 1;
+            if (req.photoId === 'ph-conc-4-a') {
+              throw new Error('R2 geçici ağ hatası');
+            }
+            return `https://cdn.example.com/${req.photoId}.jpg`;
+          },
+        },
+      }),
+    ).rejects.toThrow(/1 kayıt yüklenemedi/i);
+
+    // Eşzamanlı yükleme tavanı asla PHOTO_SYNC_CONCURRENCY (3) değerini aşmamalı
+    expect(peakUploads).toBeGreaterThan(0);
+    expect(peakUploads).toBeLessThanOrEqual(PHOTO_SYNC_CONCURRENCY);
+
+    // 9 sağlam işlem VE field_activities sonrası gelen financial_records yine de başarıyla eşitlenmiş olmalı!
+    expect(uploadedByCol.get('field_activities')).toHaveLength(9);
+    expect(uploadedByCol.get('financial_records')).toEqual(['fin-after-photo']);
+  });
+
+  it('Faz 2 (P1-6): 30 dakikalık DELTA_SYNC_OVERLAP_MS sayesinde 15 dk saat sapmalı diğer cihaz kaydını kaçırmaz', async () => {
+    expect(DELTA_SYNC_OVERLAP_MS).toBeGreaterThanOrEqual(30 * 60 * 1000);
+
+    const t0 = new Date('2026-06-01T10:00:00.000Z');
+    const t1 = new Date('2026-06-01T10:05:00.000Z');
+    const cloudFields = new Map<string, Record<string, unknown>>();
+
+    const adapter: CloudSyncAdapter = {
+      async fetchCollection(_uid, colName, options) {
+        if (colName !== 'fields') return [];
+        const entries = Array.from(cloudFields.entries()).map(([id, data]) => ({ id, data }));
+        if (!options?.updatedSince) return entries;
+        return entries.filter((e) => String(e.data.updatedAt) >= options.updatedSince!);
+      },
+      async upsertDocuments(_uid, colName, docs) {
+        if (colName === 'fields') {
+          docs.forEach((d) => cloudFields.set(d.id, d.data));
+        }
+      },
+      async deleteAllUserData() {
+        cloudFields.clear();
+      },
+    };
+
+    // İlk tam eşitleme 10:00'da
+    await syncWithFirebase('uid-skew', adapter, testDb, { now: t0, photoUploader: null });
+
+    // Saati 15 dk geri olan ikinci cihaz 10:02'de yazdı ama updatedAt 09:47 damgalandı
+    const skewedField = makeField('f-skew-1', 'Geri Saatli Cihaz Tarlası', '2026-06-01T09:47:00.000Z');
+    cloudFields.set(skewedField.id, fieldToFirestoreDoc(skewedField));
+
+    const res = await syncWithFirebase('uid-skew', adapter, testDb, {
+      now: t1,
+      photoUploader: null,
+    });
+    expect(res.mode).toBe('delta');
+    expect(res.downloadedCount).toBe(1);
+    expect((await testDb.fields.get('f-skew-1'))?.customName).toBe('Geri Saatli Cihaz Tarlası');
   });
 });

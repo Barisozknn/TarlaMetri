@@ -63,14 +63,34 @@ export function parseFertilizerNpkRatio(fertilizerType?: string): NpkRatio | nul
   const normalized = raw.toLocaleLowerCase('tr-TR');
 
   // 1. Öncelik: Açık N-P-K üçlüsü (ör. "18-46-0", "20-20-0", "15-15-15", "13.24.12")
+  // Aynı ayırıcı (- veya .) kullanılmalı; "15.05.26" / "12/04/25" gibi tarih kalıpları elenir
   const tripletMatch = normalized.match(
-    /(?:^|[^\d])(\d{1,2}(?:[.,]\d)?)\s*[-./]\s*(\d{1,2}(?:[.,]\d)?)\s*[-./]\s*(\d{1,2}(?:[.,]\d)?)(?:[^\d]|$)/,
+    /(?:^|[^\d])(\d{1,2}(?:[.,]\d)?)\s*([-./])\s*(\d{1,2}(?:[.,]\d)?)\s*\2\s*(\d{1,2}(?:[.,]\d)?)(?:[^\d]|$)/,
   );
   if (tripletMatch) {
-    const n = Number(tripletMatch[1].replace(',', '.'));
-    const p = Number(tripletMatch[2].replace(',', '.'));
-    const k = Number(tripletMatch[3].replace(',', '.'));
+    const [, p1Raw, sep, p2Raw, p3Raw] = tripletMatch;
+    const hasLeadingZero = /^0\d/.test(p1Raw) || /^0\d/.test(p2Raw);
+    const n = Number(p1Raw.replace(',', '.'));
+    const p = Number(p2Raw.replace(',', '.'));
+    const k = Number(p3Raw.replace(',', '.'));
+    const hasExplicitNpkContext = /\b(?:npk|kompoze|taban|gübre|gubre)\b/.test(normalized);
+    const looksLikeDate =
+      (sep === '.' || sep === '/') &&
+      !hasExplicitNpkContext &&
+      Number.isInteger(n) &&
+      Number.isInteger(p) &&
+      Number.isInteger(k) &&
+      n >= 1 &&
+      n <= 31 &&
+      p >= 1 &&
+      p <= 12 &&
+      k >= 20 &&
+      k <= 39;
+
     if (
+      !hasLeadingZero &&
+      !looksLikeDate &&
+      sep !== '/' &&
       Number.isFinite(n) &&
       Number.isFinite(p) &&
       Number.isFinite(k) &&

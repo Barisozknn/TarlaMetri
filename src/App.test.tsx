@@ -168,7 +168,7 @@ describe('TarlaMetri — Aşama 1–9 İskelet, Harita, Sidebar, GeoJSON ve Dexi
   it('GeoJSON yükleme sihirbazı ile örnek parsel ekleyip Dexie üzerinden Tarlalarım sekmesinde listeler', async () => {
     render(<App />);
 
-    fireEvent.click(screen.getByRole('button', { name: /GeoJSON Tarla Yükle/i }));
+    fireEvent.click(screen.getByRole('button', { name: /TKGM \/ Parsel Yükle/i }));
     fireEvent.click(screen.getByRole('button', { name: /Örnek TKGM Parseli Dene/i }));
     fireEvent.click(screen.getByRole('button', { name: /2 Tarlayı Haritaya Kaydet/i }));
 

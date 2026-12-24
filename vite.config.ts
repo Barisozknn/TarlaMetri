@@ -13,6 +13,10 @@ export default defineConfig({
           if (id.includes('firebase') || id.includes('@firebase')) {
             return 'vendor-firebase';
           }
+          if (id.includes('exceljs')) return 'vendor-excel';
+          if (id.includes('pdfmake') || id.includes('pdfkit') || id.includes('linebreak')) {
+            return 'vendor-pdf';
+          }
           if (id.includes('shpjs') || id.includes('jszip') || id.includes('proj4')) {
             return 'vendor-shpjs';
           }
@@ -93,6 +97,7 @@ export default defineConfig({
       workbox: {
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,geojson}'],
+        globIgnores: ['**/vendor-excel-*.js', '**/vendor-pdf-*.js'],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           {

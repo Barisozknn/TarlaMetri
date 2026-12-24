@@ -801,4 +801,82 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     await deleteFieldActivity('legacy-act-1', testDb);
     expect(await testDb.activity_photos.count()).toBe(0);
   });
+
+  it('Faz 2 (P1-4): geçmiş hasattan SONRA tarla detayından elle güncellenen currentCrop açılış onarımında silinmez', async () => {
+    const field = {
+      ...makeField('rec-manual-after-harv', 'Hasat Sonrası Elle Düzenlenen Tarla'),
+      currentCrop: 'Ayçiçeği',
+      updatedAt: '2026-08-15T10:00:00Z', // Hasat sezonunun updatedAt değerinden SONRA elle güncellendi
+    };
+    await addFields([field], testDb);
+    await testDb.crop_seasons.put({
+      id: 'past-harv-season-1',
+      fieldId: field.id,
+      seasonLabel: '2025-2026 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2025-10-15',
+      harvestDate: '2026-07-01',
+      status: 'harvested',
+      createdAt: '2025-10-15T00:00:00Z',
+      updatedAt: '2026-07-01T12:00:00Z',
+    });
+
+    const summary = await reconcileFieldSeasonsIntegrity(testDb);
+    expect(summary.clearedStaleFields).toBe(0);
+    expect((await testDb.fields.get(field.id))?.currentCrop).toBe('Ayçiçeği');
+  });
+
+  it('Faz 3 (P2-3): deleteCropSeason bağlı activity_photos bloblarını, deleteFieldCascade ise rain:<fieldId>:* önbelleklerini temizler', async () => {
+    await addFields([makeField('f-leak-1', 'Sızıntı Test Tarlası')], testDb);
+
+    const season = await startNewCropSeason(
+      {
+        fieldId: 'f-leak-1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+      },
+      testDb,
+    );
+
+    await recordFieldActivities(
+      {
+        fieldIds: ['f-leak-1'],
+        activityType: 'observation',
+        date: '2026-03-10',
+        notes: 'Fotoğraflı gözlem',
+        photos: [
+          {
+            id: 'ph-season-leak',
+            dataUrl: 'data:image/jpeg;base64,SEASON_PHOTO_BYTES',
+            tag: 'Genel Gözlem',
+            takenAt: '2026-03-10T09:00:00Z',
+          },
+        ],
+      },
+      testDb,
+    );
+
+    expect(await testDb.activity_photos.count()).toBe(1);
+    await deleteCropSeason(season.id, testDb);
+    // Sezon silinince bağlı işlemlerin activity_photos kayıtları da yetim kalmamalı
+    expect(await testDb.activity_photos.count()).toBe(0);
+
+    // Hava durumu ve sezonluk yağış önbelleği ekle
+    await testDb.weather_cache.bulkPut([
+      { fieldId: 'f-leak-1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'rain:f-leak-1:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'rain:other-field:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+    ]);
+
+    await deleteFieldCascade('f-leak-1', testDb);
+    expect(await testDb.weather_cache.get('f-leak-1')).toBeUndefined();
+    expect(
+      await testDb.weather_cache.get('rain:f-leak-1:2025-10-15:2026-05-01'),
+    ).toBeUndefined();
+    // Başka tarlanın yağış önbelleğine dokunulmamalı
+    expect(
+      await testDb.weather_cache.get('rain:other-field:2025-10-15:2026-05-01'),
+    ).toBeDefined();
+  });
 });

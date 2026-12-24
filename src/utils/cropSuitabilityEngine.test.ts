@@ -403,4 +403,43 @@ describe('cropSuitabilityEngine — Sys et al. (1993), FAO-29 & Münavebe Uygunl
     });
     expect(malatyaReport.perennialCrops.find((c) => c.cropName === 'Kayısı')?.suitabilityClass).toBe('S1');
   });
+
+  it('Faz 3 (P2-5): NaN veya fiziksel sınır dışı toprak değerleri asla NaN skoru üretmez', () => {
+    const corruptSoil = makeAnalysis({
+      ph: Number.NaN,
+      salinityEc: Number.POSITIVE_INFINITY,
+      limePercent: -5,
+      organicMatterPercent: Number.NaN,
+      texture: 'Tınlı',
+    });
+
+    const insufficient = evaluateCropSuitabilityForField(corruptSoil, [], {
+      irrigationMode: 'dry',
+    });
+    expect(insufficient.insufficientData).toBe(true);
+
+    // 2 geçerli + 2 NaN/sınır dışı parametre ile çalıştırıldığında hiçbir üründe NaN olmamalı
+    const partialCorrupt = makeAnalysis({
+      ph: 7.2,
+      salinityEc: Number.NaN,
+      limePercent: 12,
+      organicMatterPercent: Number.NaN,
+      texture: 'Tınlı',
+    });
+    const report = evaluateCropSuitabilityForField(partialCorrupt, [], {
+      irrigationMode: 'irrigated',
+    });
+    expect(report.insufficientData).toBe(false);
+    const allCrops = [
+      ...report.recommendedCrops,
+      ...report.irrigationRequiredCrops,
+      ...report.perennialCrops,
+    ];
+    expect(allCrops.length).toBeGreaterThan(0);
+    for (const crop of allCrops) {
+      expect(Number.isFinite(crop.soilScore)).toBe(true);
+      expect(Number.isFinite(crop.landScore)).toBe(true);
+      expect(Number.isFinite(crop.finalScore)).toBe(true);
+    }
+  });
 });

@@ -12,8 +12,14 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
+  ShieldCheck,
 } from 'lucide-react';
 import { getFirebaseServices } from '../../lib/firebaseClient';
+import {
+  hasAcceptedKvkkConsent,
+  saveKvkkConsent,
+} from '../../utils/kvkkConsent';
+import { KvkkInfoModal } from '../common/KvkkInfoModal';
 
 interface AuthModalProps {
   open: boolean;
@@ -60,6 +66,21 @@ export function AuthModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [kvkkAlreadyAccepted, setKvkkAlreadyAccepted] = useState<boolean>(() =>
+    hasAcceptedKvkkConsent(),
+  );
+  const [kvkkChecked, setKvkkChecked] = useState<boolean>(() =>
+    hasAcceptedKvkkConsent(),
+  );
+  const [showKvkkModal, setShowKvkkModal] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const accepted = hasAcceptedKvkkConsent();
+    setKvkkAlreadyAccepted(accepted);
+    setKvkkChecked(accepted);
+    setShowKvkkModal(false);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -69,20 +90,36 @@ export function AuthModal({
   }, [open, mode]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || showKvkkModal) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+  }, [open, showKvkkModal, onClose]);
 
   if (!open) return null;
+
+  const needsKvkkConsent = mode !== 'reset' && !kvkkAlreadyAccepted;
+
+  const handleAcceptKvkkDirectly = () => {
+    saveKvkkConsent();
+    setKvkkAlreadyAccepted(true);
+    setKvkkChecked(true);
+    setErrorMsg(null);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
+
+    if (needsKvkkConsent && !kvkkChecked) {
+      setErrorMsg(
+        'Devam etmek için lütfen KVKK Aydınlatma Metnini okuyup onaylayın.',
+      );
+      return;
+    }
 
     const services = getFirebaseServices();
     if (!services) {
@@ -96,6 +133,10 @@ export function AuthModal({
     try {
       if (mode === 'login') {
         await signInWithEmailAndPassword(services.auth, email.trim(), password);
+        if (!kvkkAlreadyAccepted) {
+          saveKvkkConsent();
+          setKvkkAlreadyAccepted(true);
+        }
         onAuthenticated();
         onClose();
       } else if (mode === 'signup') {
@@ -107,6 +148,10 @@ export function AuthModal({
           email.trim(),
           password,
         );
+        if (!kvkkAlreadyAccepted) {
+          saveKvkkConsent();
+          setKvkkAlreadyAccepted(true);
+        }
         onAuthenticated();
         onClose();
       } else {
@@ -230,6 +275,41 @@ export function AuthModal({
             </div>
           )}
 
+          {needsKvkkConsent && (
+            <div
+              data-testid="kvkk-consent-box"
+              className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3 text-xs text-stone-700"
+            >
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  aria-label="KVKK Aydınlatma Metnini onaylıyorum"
+                  checked={kvkkChecked}
+                  onChange={(e) => {
+                    setKvkkChecked(e.target.checked);
+                    if (e.target.checked) setErrorMsg(null);
+                  }}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-stone-300 accent-emerald-700"
+                />
+                <span className="leading-relaxed">
+                  <strong className="text-stone-900">KVKK Aydınlatma Metni</strong> ve bulut
+                  eşitleme (Firebase / Cloudflare R2) bilgilendirmesini okudum, onaylıyorum.{' '}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setShowKvkkModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 font-bold text-emerald-700 underline decoration-emerald-600/60 hover:text-emerald-800"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    Metni Oku
+                  </button>
+                </span>
+              </label>
+            </div>
+          )}
+
           {errorMsg && (
             <div
               role="alert"
@@ -252,8 +332,8 @@ export function AuthModal({
 
           <button
             type="submit"
-            disabled={submitting}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-50"
+            disabled={submitting || (needsKvkkConsent && !kvkkChecked)}
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>
@@ -301,6 +381,12 @@ export function AuthModal({
           )}
         </form>
       </div>
+
+      <KvkkInfoModal
+        open={showKvkkModal}
+        onClose={() => setShowKvkkModal(false)}
+        onAccept={handleAcceptKvkkDirectly}
+      />
     </div>
   );
 }

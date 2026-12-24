@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RefreshCw,
   Thermometer,
@@ -79,6 +79,11 @@ export function FieldWeatherCard({
   const [rainfallLoading, setRainfallLoading] = useState(false);
   const [rainfallError, setRainfallError] = useState<string | null>(null);
 
+  const weatherReqSeqRef = useRef(0);
+  const weatherAbortRef = useRef<AbortController | null>(null);
+  const rainfallReqSeqRef = useRef(0);
+  const rainfallAbortRef = useRef<AbortController | null>(null);
+
   useEffect(() => {
     if (selectedFieldId === '__live_gps__') return;
     if (
@@ -106,6 +111,13 @@ export function FieldWeatherCard({
     }
     const match = actionableFields.find((f) => f.id === selectedFieldId);
     if (match) {
+      const hasValidCenter =
+        Array.isArray(match.center) &&
+        match.center.length >= 2 &&
+        typeof match.center[0] === 'number' &&
+        typeof match.center[1] === 'number' &&
+        Number.isFinite(match.center[0]) &&
+        Number.isFinite(match.center[1]);
       const tkgmParts = [
         match.tkgmInfo?.il,
         match.tkgmInfo?.ilce,
@@ -115,7 +127,9 @@ export function FieldWeatherCard({
         id: match.id,
         name: match.customName,
         tkgmLabel: tkgmParts.length > 0 ? tkgmParts.join(' / ') : undefined,
-        center: match.center,
+        center: hasValidCenter
+          ? ([match.center[0], match.center[1]] as [number, number])
+          : DEFAULT_FALLBACK_LOCATION.center,
         isRealField: true,
       };
     }
@@ -156,17 +170,35 @@ export function FieldWeatherCard({
 
   const loadSeasonalRainfall = useCallback(
     async (forceRefresh = false) => {
+      rainfallAbortRef.current?.abort();
+      const reqId = ++rainfallReqSeqRef.current;
+
       if (!activeTarget.isRealField || !activeRainfallSeason) {
+        rainfallAbortRef.current = null;
         setRainfallResult(null);
         setRainfallError(null);
+        setRainfallLoading(false);
         return;
       }
+
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      rainfallAbortRef.current = controller;
+
       const [lng, lat] = activeTarget.center;
       const endDate =
         activeRainfallSeason.status === 'harvested' && activeRainfallSeason.harvestDate
           ? activeRainfallSeason.harvestDate
           : undefined;
 
+      if (!forceRefresh) {
+        setRainfallResult((prev) =>
+          prev?.summary.fieldId === activeTarget.id &&
+          prev?.summary.startDate === activeRainfallSeason.plantingDate.slice(0, 10)
+            ? prev
+            : null,
+        );
+      }
       setRainfallLoading(true);
       setRainfallError(null);
       try {
@@ -176,15 +208,19 @@ export function FieldWeatherCard({
           lng,
           activeRainfallSeason.plantingDate,
           endDate,
-          { forceRefresh },
+          { forceRefresh, signal: controller?.signal },
         );
+        if (rainfallReqSeqRef.current !== reqId || controller?.signal.aborted) return;
         setRainfallResult(res);
       } catch (err) {
+        if (rainfallReqSeqRef.current !== reqId || controller?.signal.aborted) return;
         setRainfallError(
           err instanceof Error ? err.message : 'Sezonluk yağış verisi alınamadı.',
         );
       } finally {
-        setRainfallLoading(false);
+        if (rainfallReqSeqRef.current === reqId) {
+          setRainfallLoading(false);
+        }
       }
     },
     [activeRainfallSeason, activeTarget],
@@ -192,6 +228,10 @@ export function FieldWeatherCard({
 
   useEffect(() => {
     void loadSeasonalRainfall(false);
+    return () => {
+      rainfallReqSeqRef.current += 1;
+      rainfallAbortRef.current?.abort();
+    };
   }, [loadSeasonalRainfall]);
 
   // Koordinat değiştiğinde (TKGM il/ilçe/mahalle yoksa) ücretsiz ters coğrafi kodlama ile İl/İlçe/Mahalle-Köy çöz
@@ -239,20 +279,37 @@ export function FieldWeatherCard({
 
   const loadWeather = useCallback(
     async (forceRefresh = false) => {
+      weatherAbortRef.current?.abort();
+      const reqId = ++weatherReqSeqRef.current;
+      const controller =
+        typeof AbortController !== 'undefined' ? new AbortController() : null;
+      weatherAbortRef.current = controller;
+
+      if (!forceRefresh) {
+        setWeatherResult((prev) =>
+          prev?.forecast.fieldId === activeTarget.id ? prev : null,
+        );
+        setSelectedHourTime(null);
+      }
       setLoading(true);
       setErrorMsg(null);
       try {
         const [lng, lat] = activeTarget.center;
         const result = await fetchFieldWeather(activeTarget.id, lat, lng, {
           forceRefresh,
+          signal: controller?.signal,
         });
+        if (weatherReqSeqRef.current !== reqId || controller?.signal.aborted) return;
         setWeatherResult(result);
       } catch (err) {
+        if (weatherReqSeqRef.current !== reqId || controller?.signal.aborted) return;
         setErrorMsg(
           err instanceof Error ? err.message : 'Hava durumu verisi alınamadı.',
         );
       } finally {
-        setLoading(false);
+        if (weatherReqSeqRef.current === reqId) {
+          setLoading(false);
+        }
       }
     },
     [activeTarget],
@@ -260,6 +317,10 @@ export function FieldWeatherCard({
 
   useEffect(() => {
     void loadWeather(false);
+    return () => {
+      weatherReqSeqRef.current += 1;
+      weatherAbortRef.current?.abort();
+    };
   }, [loadWeather]);
 
   const derived = useMemo(() => {
@@ -350,7 +411,7 @@ export function FieldWeatherCard({
                 )}
                 {actionableFields.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.customName} ({f.calculatedAreaDekar.toLocaleString('tr-TR')} da)
+                    {f.customName} ({(Number.isFinite(f.calculatedAreaDekar) ? f.calculatedAreaDekar : 0).toLocaleString('tr-TR')} da)
                   </option>
                 ))}
               </select>

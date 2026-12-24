@@ -255,4 +255,30 @@ describe('FinanceDashboard & FinanceFormModal — Gelir-Gider ve Kârlılık Tes
     expect(ledger.className).toContain('overflow-y-auto');
     expect(ledger.className).toContain('max-h-[560px]');
   });
+
+  it('Gelir & Gider Rapor butonundan dışa aktarım modalını açar ve tüm formatları sunar', () => {
+    render(
+      <FinanceDashboard
+        fields={fields}
+        seasons={seasons}
+        records={records}
+        searchQuery=""
+        onOpenNewRecord={vi.fn()}
+        onDeleteRecord={vi.fn()}
+      />,
+    );
+
+    const reportBtn = screen.getByTestId('finance-open-export-modal-btn');
+    expect(reportBtn).toHaveTextContent('Raporla');
+    expect(screen.queryByTestId('finance-quick-excel-btn')).not.toBeInTheDocument();
+    fireEvent.click(reportBtn);
+
+    expect(screen.getByTestId('report-export-modal')).toHaveTextContent(
+      'Gelir & Gider Raporu Dışa Aktar',
+    );
+    expect(screen.getByTestId('export-modal-pdf-btn')).toBeEnabled();
+    expect(screen.getByTestId('export-modal-xlsx-btn')).toBeEnabled();
+    expect(screen.getByTestId('export-modal-print-btn')).toBeEnabled();
+    expect(screen.getByTestId('export-modal-csv-btn')).toBeEnabled();
+  });
 });

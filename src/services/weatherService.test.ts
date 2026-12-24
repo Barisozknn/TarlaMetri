@@ -4,6 +4,7 @@ import {
   fetchFieldWeather,
   fetchSeasonalRainfall,
   getCachedFieldWeather,
+  parseOpenMeteoResponse,
   summarizeDailyRainfall,
 } from './weatherService';
 
@@ -170,5 +171,81 @@ describe('weatherService — Open-Meteo API & Çevrimdışı Önbellek Testleri'
     );
     expect(cached.fromCache).toBe(true);
     expect(cached.summary.totalPrecipitationMm).toBe(28.5);
+  });
+
+  it('Faz 2 (P1-3): Open-Meteo null sıcaklık değerlerini 0°C sayıp sahte zirai don üretmez ve geçersiz tarihi reddeder', async () => {
+    const forecast = parseOpenMeteoResponse(
+      {
+        latitude: 37.572,
+        longitude: 32.7758,
+        hourly: {
+          time: ['2026-07-15T12:00', '2026-07-15T13:00'],
+          temperature_2m: [null, 34.5],
+          relative_humidity_2m: [null, 42],
+          precipitation_probability: [null, 0],
+          precipitation: [null, 0],
+          wind_speed_10m: [null, 10],
+          wind_direction_10m: [null, 180],
+          weather_code: [null, 0],
+        },
+        daily: {
+          time: ['2026-07-15', '2026-07-16'],
+          weather_code: [0, 0],
+          temperature_2m_max: [36, 35],
+          temperature_2m_min: [null, 21],
+          precipitation_sum: [0, 0],
+          precipitation_probability_max: [0, 0],
+          wind_speed_10m_max: [15, 14],
+        },
+      },
+      'f-null-temp',
+    );
+
+    // Null içeren saat ve gün 0°C olarak eklenmeden atlanmalı
+    expect(forecast.hourly).toHaveLength(1);
+    expect(forecast.hourly[0].temperatureC).toBe(34.5);
+    expect(forecast.daily).toHaveLength(1);
+    expect(forecast.daily[0].tempMinC).toBe(21);
+
+    // Bozuk tarihli sezonluk yağış isteği temiz Türkçe hata fırlatmalı
+    await expect(
+      fetchSeasonalRainfall('f-bad-date', 37.5, 32.7, '99999-13-45', undefined, {
+        targetDb: testDb,
+      }),
+    ).rejects.toThrow(/Geçersiz ekim tarihi/i);
+  });
+
+  it('Faz 2 (P1-3): Open-Meteo yanıt vermezse zaman aşımına düşüp çevrimdışı önbelleğe döner', async () => {
+    const okFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => mockOpenMeteoPayload,
+    }) as unknown as typeof fetch;
+
+    await fetchFieldWeather('field-timeout', 37.572, 32.7758, {
+      targetDb: testDb,
+      fetchImpl: okFetch,
+    });
+
+    const hangingFetch = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    ) as unknown as typeof fetch;
+
+    const fallback = await fetchFieldWeather('field-timeout', 37.572, 32.7758, {
+      forceRefresh: true,
+      targetDb: testDb,
+      fetchImpl: hangingFetch,
+      timeoutMs: 30,
+    });
+
+    expect(fallback.fromCache).toBe(true);
+    expect(fallback.offlineFallback).toBe(true);
+    expect(fallback.forecast.hourly[0].temperatureC).toBe(17.5);
   });
 });

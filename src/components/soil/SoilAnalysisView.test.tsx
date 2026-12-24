@@ -404,4 +404,36 @@ describe('SoilAnalysisView & SoilAnalysisForm — Değerlendirme Kartları ve Ka
       );
     });
   });
+
+  it('Faz 2 (P1-1): 20 den fazla toprak analizinde ilk sayfayı 20 kartla sınırlar ve Daha Fazla Analiz Göster ile genişletir', () => {
+    const manyAnalyses = Array.from({ length: 35 }, (_, i) => ({
+      id: `sa-page-${i + 1}`,
+      fieldId: 'f-soil-1',
+      analysisDate: `2026-01-${String((i % 28) + 1).padStart(2, '0')}`,
+      labName: `Lab #${i + 1}`,
+      ph: 7.1,
+      organicMatterPercent: 2.0,
+      phosphorus: 8.5,
+      potassium: 45,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    }));
+
+    render(
+      <SoilAnalysisView
+        fields={testFields}
+        analyses={manyAnalyses}
+        onOpenAddForm={vi.fn()}
+        onDeleteAnalysis={vi.fn()}
+      />,
+    );
+
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(20);
+    const loadMoreBtn = screen.getByTestId('soil-load-more-btn');
+    expect(loadMoreBtn).toHaveTextContent(/15 kaldı/i);
+
+    fireEvent.click(loadMoreBtn);
+    expect(screen.getAllByTestId('soil-score-card')).toHaveLength(35);
+    expect(screen.queryByTestId('soil-load-more-btn')).not.toBeInTheDocument();
+  });
 });

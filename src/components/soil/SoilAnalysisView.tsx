@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   FlaskConical,
@@ -35,6 +35,8 @@ interface SoilAnalysisViewProps {
 
 type SoilSubTab = 'analyses' | 'advisor' | 'comparison';
 
+const SOIL_LIST_PAGE_SIZE = 20;
+
 export function SoilAnalysisView({
   fields,
   analyses,
@@ -58,9 +60,14 @@ export function SoilAnalysisView({
   const [activeSubTab, setActiveSubTab] = useState<SoilSubTab>('analyses');
   const [selectedFieldFilter, setSelectedFieldFilter] = useState<string>('all');
   const [selectedYearFilter, setSelectedYearFilter] = useState<string>('all');
+  const [visibleAnalysesCount, setVisibleAnalysesCount] = useState<number>(SOIL_LIST_PAGE_SIZE);
   const [showStandardsGuide, setShowStandardsGuide] = useState(false);
   const [pendingDeleteAnalysis, setPendingDeleteAnalysis] =
     useState<SoilAnalysis | null>(null);
+
+  useEffect(() => {
+    setVisibleAnalysesCount(SOIL_LIST_PAGE_SIZE);
+  }, [selectedFieldFilter, selectedYearFilter, searchQuery]);
 
   const comparableFieldCount = useMemo(() => {
     const counts = new Map<string, number>();
@@ -391,7 +398,7 @@ export function SoilAnalysisView({
             </div>
           ) : (
             <div className="space-y-4">
-              {filteredAnalyses.map((item) => (
+              {filteredAnalyses.slice(0, visibleAnalysesCount).map((item) => (
                 <SoilScoreCard
                   key={item.id}
                   analysis={item}
@@ -404,6 +411,28 @@ export function SoilAnalysisView({
                   onDelete={() => setPendingDeleteAnalysis(item)}
                 />
               ))}
+
+              {filteredAnalyses.length > visibleAnalysesCount && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    data-testid="soil-load-more-btn"
+                    onClick={() =>
+                      setVisibleAnalysesCount((c) => c + SOIL_LIST_PAGE_SIZE)
+                    }
+                    className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-bold text-emerald-900 transition hover:bg-emerald-100"
+                  >
+                    Daha Fazla Analiz Göster ({filteredAnalyses.length - visibleAnalysesCount} kaldı)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleAnalysesCount(filteredAnalyses.length)}
+                    className="rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs font-semibold text-stone-600 transition hover:bg-stone-100"
+                  >
+                    Tümünü Göster ({filteredAnalyses.length})
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </>

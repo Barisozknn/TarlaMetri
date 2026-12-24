@@ -40,6 +40,7 @@ import { getActivePhiWarning } from '../../utils/activityCalculations';
 import { stripSplitSuffix } from '../../utils/geoCalculations';
 import { formatLeaseSummary } from '../../utils/leaseCalculator';
 import { calculateNpkBudget } from '../../utils/npkCalculator';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import { ConfirmDeleteModal } from '../common/ConfirmDeleteModal';
 import { LeaseConfigFields } from './LeaseConfigFields';
 
@@ -92,6 +93,8 @@ export function FieldDetailSheet({
     if (!field) return;
     setEditing(false);
     setConfirmDelete(false);
+    setConfirmMerge(false);
+    setPendingDeleteSeason(null);
     setCustomName(field.customName);
     setOwnershipType(field.ownershipType);
     setLandUseType(getFieldLandUse(field));
@@ -528,6 +531,7 @@ export function FieldDetailSheet({
             </label>
             <input
               type="text"
+              maxLength={CLOUD_SCHEMA_LIMITS.FIELD_NAME_MAX}
               value={customName}
               onChange={(e) => setCustomName(e.target.value)}
               className="mt-1 h-9 w-full rounded-xl border border-stone-300 px-3 text-sm focus:border-emerald-600 focus:outline-none"
@@ -646,6 +650,7 @@ export function FieldDetailSheet({
               </label>
               <input
                 type="text"
+                maxLength={CLOUD_SCHEMA_LIMITS.NOTES_MAX}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Tarla notu..."

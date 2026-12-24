@@ -33,7 +33,7 @@ export const NAV_ITEMS: NavItem[] = [
     id: 'fields',
     label: 'Tarlalarım',
     shortLabel: 'Tarlalar',
-    description: 'TKGM GeoJSON/KML yükleme, tarla isimlendirme ve ekili ürünler',
+    description: 'TKGM parsel yükleme, tarla isimlendirme ve ekili ürünler',
     icon: Sprout,
     stageTag: 'Aşama 3 & 4',
   },

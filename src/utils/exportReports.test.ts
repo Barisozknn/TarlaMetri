@@ -1,10 +1,12 @@
-import { describe, it, expect } from 'vitest';
-import type { Field, SoilAnalysis } from '../types';
+import { describe, it, expect, vi } from 'vitest';
+import type { CropSeason, Field, FinancialRecord, SoilAnalysis } from '../types';
 import {
   buildFinanceCsv,
   buildHistoryCsv,
   buildPrintableFertilizerPrescriptionHtml,
+  buildPrintableFinanceHtml,
   buildPrintableReportHtml,
+  printHtmlViaHiddenIframe,
 } from './exportReports';
 import { generateFertilizerAdvice } from './fertilizerAdvisor';
 import {
@@ -12,6 +14,7 @@ import {
   type ReportAnalyticsSummary,
   type UnifiedTimelineEntry,
 } from './historyFilter';
+import { calculateProfitability } from './profitCalculator';
 
 const turkishEntries: UnifiedTimelineEntry[] = [
   {
@@ -189,5 +192,126 @@ describe('exportReports — Türkçe Karakter Destekli CSV & Yazdırılabilir PD
     expect(html).toContain('Amonyum Sülfat');
     expect(html).toContain('çuval (50 kg)');
     expect(html).toContain('Bor (B — Sıcak Su)');
+  });
+
+  it('Faz 3 (P2-1): CSV çıktısında =, +, -, @ ile başlayan formül enjeksiyonlarını güvenli biçimde etkisizleştirir', () => {
+    const csv = buildFinanceCsv(
+      [
+        {
+          id: 'fin-inj',
+          fieldId: 'f1',
+          recordType: 'expense',
+          category: 'Diğer',
+          date: '2026-06-01',
+          amountTry: 1500,
+          counterparty: '=HYPERLINK("http://evil.test","Tıkla")',
+          notes: '+cmd|"/C calc"!A0',
+          createdAt: '2026-06-01T00:00:00Z',
+          updatedAt: '2026-06-01T00:00:00Z',
+        },
+      ],
+      [
+        {
+          id: 'f1',
+          customName: '@SUM(A1:A5)',
+          ownershipType: 'own',
+          color: '#eab308',
+          calculatedAreaDekar: 10,
+          geometry: {
+            type: 'Polygon',
+            coordinates: [[[32.5, 37.87], [32.51, 37.87], [32.51, 37.88], [32.5, 37.87]]],
+          },
+          center: [32.505, 37.875],
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+        },
+      ],
+    );
+
+    expect(csv).toContain("'@SUM(A1:A5)");
+    expect(csv).toContain(`"'=HYPERLINK(""http://evil.test"",""Tıkla"")"`);
+    expect(csv).toContain(`"'+cmd|""/C calc""!A0"`);
+    expect(csv).not.toMatch(/;=@?HYPERLINK|;\+cmd|;@SUM/);
+  });
+
+  it('yükseltilmiş A4 Finans HTML raporu SVG grafik çubukları, aylık nakit akışı, hareket listesi ve işletme adını içerir', () => {
+    const fields: Field[] = [
+      {
+        id: 'f1',
+        customName: 'Dere Boyu Tarla',
+        ownershipType: 'own',
+        color: '#eab308',
+        calculatedAreaDekar: 40,
+        geometry: {
+          type: 'Polygon',
+          coordinates: [[[32.5, 37.87], [32.51, 37.87], [32.51, 37.88], [32.5, 37.87]]],
+        },
+        center: [32.505, 37.875],
+        createdAt: '2026-01-01T00:00:00Z',
+        updatedAt: '2026-01-01T00:00:00Z',
+      },
+    ];
+    const seasons: CropSeason[] = [
+      {
+        id: 's1',
+        fieldId: 'f1',
+        seasonLabel: '2025-2026 Sezonu',
+        cropName: 'Buğday',
+        plantingDate: '2025-10-15',
+        harvestDate: '2026-06-25',
+        totalYieldKg: 20000,
+        yieldPerDekarKg: 500,
+        status: 'harvested',
+        createdAt: '2025-10-15T00:00:00Z',
+        updatedAt: '2026-06-25T00:00:00Z',
+      },
+    ];
+    const records: FinancialRecord[] = [
+      {
+        id: 'fin-1',
+        fieldId: 'f1',
+        recordType: 'expense',
+        category: 'Gübre',
+        date: '2026-03-10',
+        amountTry: 80000,
+        createdAt: '2026-03-10T00:00:00Z',
+        updatedAt: '2026-03-10T00:00:00Z',
+      },
+      {
+        id: 'fin-2',
+        fieldId: 'f1',
+        recordType: 'income',
+        category: 'Ürün Satışı',
+        date: '2026-07-05',
+        amountTry: 220000,
+        counterparty: 'TMO',
+        createdAt: '2026-07-05T00:00:00Z',
+        updatedAt: '2026-07-05T00:00:00Z',
+      },
+    ];
+
+    const report = calculateProfitability(fields, seasons, records);
+    const html = buildPrintableFinanceHtml(report, '2026', {
+      records,
+      fields,
+      farmName: 'Özkan Çiftliği',
+      filterBadges: ['Dönem: 2026', 'Tarla: Dere Boyu Tarla'],
+    });
+
+    expect(html).toContain('Özkan Çiftliği');
+    expect(html).toContain('<svg');
+    expect(html).toContain('Aylık Nakit Akışı');
+    expect(html).toContain('Mar 2026');
+    expect(html).toContain('Tem 2026');
+    expect(html).toContain('Detaylı Gelir ve Gider Hareketleri (2 Kayıt)');
+    expect(html).toContain('TMO');
+  });
+
+  it('printHtmlViaHiddenIframe pop-up açmadan gizli iframe üzerinden yazdırmayı tetikler', () => {
+    const openSpy = vi.spyOn(window, 'open');
+    const ok = printHtmlViaHiddenIframe('<!doctype html><html><body>Test</body></html>');
+    expect(ok).toBe(true);
+    expect(openSpy).not.toHaveBeenCalled();
+    openSpy.mockRestore();
   });
 });

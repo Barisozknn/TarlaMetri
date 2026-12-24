@@ -13,6 +13,7 @@ import {
 } from '../../constants/finance';
 import type { SaveFinancialRecordInput } from '../../db/database';
 import type { CropSeason, Field, FinancialRecordType } from '../../types';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 import { distributeSharedFinancialAmount } from '../../utils/profitCalculator';
 import {
   COMPACT_FIELD_PICKER_THRESHOLD,
@@ -298,6 +299,8 @@ export function FinanceFormModal({
                 </label>
                 <input
                   type="date"
+                  min="1900-01-01"
+                  max="2100-12-31"
                   aria-label="Finans işlem tarihi"
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
@@ -379,6 +382,7 @@ export function FinanceFormModal({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={CLOUD_SCHEMA_LIMITS.MONEY_MAX}
                     required
                     aria-label="Toplam tutar TL"
                     value={amountTry}
@@ -520,6 +524,7 @@ export function FinanceFormModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.COUNTERPARTY_MAX}
                   aria-label="Karşı taraf"
                   value={counterparty}
                   onChange={(e) => setCounterparty(e.target.value)}
@@ -534,6 +539,7 @@ export function FinanceFormModal({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.NOTES_MAX}
                   aria-label="Finans notu"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

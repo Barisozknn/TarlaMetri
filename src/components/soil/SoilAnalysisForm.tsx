@@ -39,6 +39,7 @@ import {
   COMPACT_FIELD_PICKER_THRESHOLD,
   SearchableFieldSingleSelect,
 } from '../common/SearchableFieldPicker';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 
 interface SoilAnalysisFormProps {
   open: boolean;
@@ -440,6 +441,8 @@ export function SoilAnalysisForm({
                 </label>
                 <input
                   type="date"
+                  min="1900-01-01"
+                  max="2100-12-31"
                   aria-label="Analiz tarihi"
                   value={analysisDate}
                   onChange={(e) => setAnalysisDate(e.target.value)}
@@ -454,6 +457,7 @@ export function SoilAnalysisForm({
                 </label>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.LAB_NAME_MAX}
                   aria-label="Laboratuvar adı"
                   value={labName}
                   onChange={(e) => setLabName(e.target.value)}
@@ -569,6 +573,7 @@ export function SoilAnalysisForm({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={CLOUD_SCHEMA_LIMITS.PERCENT_MAX}
                     aria-label="Organik madde yüzdesi"
                     value={organicMatter}
                     onChange={(e) => setOrganicMatter(e.target.value)}
@@ -676,6 +681,7 @@ export function SoilAnalysisForm({
                     type="number"
                     step="0.01"
                     min="0"
+                    max={CLOUD_SCHEMA_LIMITS.PERCENT_MAX}
                     aria-label="Kireç yüzdesi"
                     value={lime}
                     onChange={(e) => setLime(e.target.value)}
@@ -763,6 +769,8 @@ export function SoilAnalysisForm({
                       <input
                         type="number"
                         step="0.01"
+                        min="0"
+                        max={CLOUD_SCHEMA_LIMITS.PERCENT_MAX}
                         aria-label="Toplam azot yüzdesi"
                         value={nitrogen}
                         onChange={(e) => setNitrogen(e.target.value)}
@@ -778,6 +786,7 @@ export function SoilAnalysisForm({
                         type="number"
                         step="0.1"
                         min="0"
+                        max={CLOUD_SCHEMA_LIMITS.SOIL_NUTRIENT_MAX}
                         aria-label="Kükürt ppm"
                         value={sulfur}
                         onChange={(e) => setSulfur(e.target.value)}
@@ -793,6 +802,7 @@ export function SoilAnalysisForm({
                         type="number"
                         step="0.01"
                         min="0"
+                        max={CLOUD_SCHEMA_LIMITS.MICRO_ELEMENT_MAX}
                         aria-label="Bor ppm"
                         value={boron}
                         onChange={(e) => setBoron(e.target.value)}
@@ -807,6 +817,8 @@ export function SoilAnalysisForm({
                       <input
                         type="number"
                         step="0.01"
+                        min="0"
+                        max={CLOUD_SCHEMA_LIMITS.MICRO_ELEMENT_MAX}
                         aria-label="Demir ppm"
                         value={fe}
                         onChange={(e) => setFe(e.target.value)}
@@ -821,6 +833,8 @@ export function SoilAnalysisForm({
                       <input
                         type="number"
                         step="0.01"
+                        min="0"
+                        max={CLOUD_SCHEMA_LIMITS.MICRO_ELEMENT_MAX}
                         aria-label="Çinko ppm"
                         value={zn}
                         onChange={(e) => setZn(e.target.value)}
@@ -835,6 +849,8 @@ export function SoilAnalysisForm({
                       <input
                         type="number"
                         step="0.01"
+                        min="0"
+                        max={CLOUD_SCHEMA_LIMITS.MICRO_ELEMENT_MAX}
                         aria-label="Mangan ppm"
                         value={mn}
                         onChange={(e) => setMn(e.target.value)}
@@ -849,6 +865,8 @@ export function SoilAnalysisForm({
                       <input
                         type="number"
                         step="0.01"
+                        min="0"
+                        max={CLOUD_SCHEMA_LIMITS.MICRO_ELEMENT_MAX}
                         aria-label="Bakır ppm"
                         value={cu}
                         onChange={(e) => setCu(e.target.value)}
@@ -941,6 +959,7 @@ export function SoilAnalysisForm({
                   type="number"
                   step="0.01"
                   min="0"
+                  max={CLOUD_SCHEMA_LIMITS.COST_MAX}
                   aria-label="Toprak analizi maliyeti TL"
                   value={costTry}
                   onChange={(e) => setCostTry(e.target.value)}
@@ -958,6 +977,7 @@ export function SoilAnalysisForm({
                 </label>
                 <textarea
                   rows={2}
+                  maxLength={CLOUD_SCHEMA_LIMITS.RECOMMENDATIONS_MAX}
                   aria-label="Laboratuvar gübre tavsiyesi"
                   value={recommendations}
                   onChange={(e) => setRecommendations(e.target.value)}

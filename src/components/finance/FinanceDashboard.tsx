@@ -3,8 +3,7 @@ import {
   TrendingDown,
   TrendingUp,
   Wallet,
-  Download,
-  Printer,
+  FileText,
   Trash2,
   Calendar,
   PieChart,
@@ -19,10 +18,6 @@ import type {
   FinancialRecordType,
 } from '../../types';
 import {
-  downloadFinanceCsv,
-  openPrintableFinanceReport,
-} from '../../utils/exportReports';
-import {
   getDateRangeForPreset,
   type DatePresetId,
 } from '../../utils/historyFilter';
@@ -33,6 +28,7 @@ import {
   COMPACT_FIELD_PICKER_THRESHOLD,
   SearchableFieldSingleSelect,
 } from '../common/SearchableFieldPicker';
+import { ReportExportModal } from '../reports/ReportExportModal';
 
 const FINANCE_DATE_PRESETS: { id: DatePresetId; label: string }[] = [
   { id: 'all', label: 'Tüm Zamanlar' },
@@ -73,6 +69,7 @@ export function FinanceDashboard({
   const [visibleCount, setVisibleCount] = useState(FINANCE_LEDGER_PAGE_SIZE);
   const [pendingDeleteRecord, setPendingDeleteRecord] =
     useState<FinancialRecord | null>(null);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
 
   useEffect(() => {
     setVisibleCount(FINANCE_LEDGER_PAGE_SIZE);
@@ -163,7 +160,7 @@ export function FinanceDashboard({
     const q = searchQuery.trim().toLocaleLowerCase('tr-TR');
     return records
       .filter((rec) => {
-        const recDate = rec.date.slice(0, 10);
+        const recDate = typeof rec.date === 'string' ? rec.date.slice(0, 10) : '';
         if (startDate && recDate < startDate) return false;
         if (endDate && recDate > endDate) return false;
         if (fieldFilter === 'general' && rec.fieldId) return false;
@@ -198,9 +195,11 @@ export function FinanceDashboard({
         return true;
       })
       .sort((a, b) => {
-        const dateCmp = b.date.slice(0, 10).localeCompare(a.date.slice(0, 10));
+        const aDate = typeof a.date === 'string' ? a.date.slice(0, 10) : '';
+        const bDate = typeof b.date === 'string' ? b.date.slice(0, 10) : '';
+        const dateCmp = bDate.localeCompare(aDate);
         if (dateCmp !== 0) return dateCmp;
-        return b.createdAt.localeCompare(a.createdAt);
+        return String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? ''));
       });
   }, [
     records,
@@ -238,6 +237,42 @@ export function FinanceDashboard({
       ? `${startDate || 'Başlangıç'} — ${endDate || 'Bugün'}`
       : 'Tüm Zamanlar';
 
+  const financeFilterBadges = useMemo(() => {
+    const badges: string[] = [`Dönem: ${dateRangeLabel}`];
+    if (fieldFilter === 'general') {
+      badges.push('Kapsam: Sadece Genel İşletme');
+    } else if (selectedFieldName) {
+      badges.push(`Tarla: ${selectedFieldName}`);
+    } else {
+      badges.push('Kapsam: Tüm Tarlalar & Genel');
+    }
+    if (seasonLabelFilter !== 'all') badges.push(`Sezon: ${seasonLabelFilter}`);
+    if (typeFilter === 'income') badges.push('Tür: Sadece Gelirler');
+    if (typeFilter === 'expense') badges.push('Tür: Sadece Giderler');
+    if (categoryFilter !== 'all') badges.push(`Kategori: ${categoryFilter}`);
+    if (searchQuery.trim()) badges.push(`Arama: "${searchQuery.trim()}"`);
+    return badges;
+  }, [
+    dateRangeLabel,
+    fieldFilter,
+    selectedFieldName,
+    seasonLabelFilter,
+    typeFilter,
+    categoryFilter,
+    searchQuery,
+  ]);
+
+  const financeExportPayload = useMemo(
+    () => ({
+      report,
+      records: filteredRecords,
+      fields,
+      dateRangeLabel,
+      filterBadges: financeFilterBadges,
+    }),
+    [report, filteredRecords, fields, dateRangeLabel, financeFilterBadges],
+  );
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Üst Aksiyon Çubuğu */}
@@ -270,21 +305,13 @@ export function FinanceDashboard({
           </button>
           <button
             type="button"
+            data-testid="finance-open-export-modal-btn"
             disabled={filteredRecords.length === 0}
-            onClick={() => downloadFinanceCsv(filteredRecords, fields)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-45"
+            onClick={() => setExportModalOpen(true)}
+            className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-45 sm:col-span-1"
           >
-            <Download className="h-3.5 w-3.5 text-emerald-700" />
-            Excel/CSV
-          </button>
-          <button
-            type="button"
-            disabled={filteredRecords.length === 0}
-            onClick={() => openPrintableFinanceReport(report, dateRangeLabel)}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-100 disabled:opacity-45"
-          >
-            <Printer className="h-3.5 w-3.5 text-emerald-700" />
-            PDF Rapor
+            <FileText className="h-4 w-4 text-amber-300" />
+            Raporla
           </button>
         </div>
       </div>
@@ -784,6 +811,13 @@ export function FinanceDashboard({
           }
           setPendingDeleteRecord(null);
         }}
+      />
+
+      <ReportExportModal
+        open={exportModalOpen}
+        mode="finance"
+        payload={financeExportPayload}
+        onClose={() => setExportModalOpen(false)}
       />
     </div>
   );

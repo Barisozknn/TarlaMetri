@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react';
 import type { Field } from '../../types';
 import { FarmMap, selectVisibleFieldsForLabels } from './FarmMap';
+import { PolygonDrawer } from './PolygonDrawer';
 
 const mockSetLayoutProperty = vi.fn();
 const mockSetData = vi.fn();
@@ -610,5 +611,31 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
       '[data-testid="field-map-label"]',
     ) as HTMLButtonElement;
     expect(innerBtn.className).toContain('border-amber-300');
+  });
+
+  it('Faz 3 (P2-4): Elle Çiz araç çubuğu 0 dekar / 0,05 da altı çizimde Çizimi Tamamla butonunu devre dışı bırakır', () => {
+    const onComplete = vi.fn();
+    render(
+      <PolygonDrawer
+        mode="draw"
+        points={[
+          [32.5, 37.87],
+          [32.5, 37.87],
+          [32.5, 37.87],
+        ]}
+        liveAreaDekar={0}
+        splittingField={null}
+        splitError={null}
+        onUndoPoint={vi.fn()}
+        onCompleteDraw={onComplete}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    const completeBtn = screen.getByRole('button', { name: /Çizimi Tamamla/i });
+    expect(completeBtn).toBeDisabled();
+    expect(screen.getByTestId('draw-zero-area-warning')).toHaveTextContent(/0,05 da/i);
+    fireEvent.click(completeBtn);
+    expect(onComplete).not.toHaveBeenCalled();
   });
 });

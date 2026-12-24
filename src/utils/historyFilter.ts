@@ -109,17 +109,20 @@ export function buildUnifiedTimeline(
 
   for (const act of activities) {
     const field = fieldById.get(act.fieldId);
+    const safeDate = typeof act.date === 'string' ? act.date.slice(0, 10) : '';
+    const safeType: ActivityType =
+      act.activityType in ACTIVITY_TYPE_META ? act.activityType : 'observation';
     let season = act.seasonId ? seasonById.get(act.seasonId) : undefined;
-    if (!season) {
+    if (!season && safeDate) {
       const fieldSeasons = seasonsByFieldId.get(act.fieldId);
       if (fieldSeasons && fieldSeasons.length > 0) {
-        const resolvedId = resolveSeasonIdForUnlinkedDate(act.date, fieldSeasons);
+        const resolvedId = resolveSeasonIdForUnlinkedDate(safeDate, fieldSeasons);
         if (resolvedId) season = seasonById.get(resolvedId);
       }
     }
     const cropName = season?.cropName ?? field?.currentCrop;
 
-    let title = ACTIVITY_TYPE_META[act.activityType].label;
+    let title = ACTIVITY_TYPE_META[safeType].label;
     let summary = act.notes ?? '';
 
     if (act.fertilizerDetails) {
@@ -178,11 +181,14 @@ export function buildUnifiedTimeline(
 
     entries.push({
       id: act.id,
-      entryType: act.activityType,
-      date: act.date.slice(0, 10),
+      entryType: safeType,
+      date: safeDate,
       fieldId: act.fieldId,
       fieldName: field?.customName ?? 'Silinmiş Tarla',
-      fieldAreaDekar: field?.calculatedAreaDekar ?? 0,
+      fieldAreaDekar:
+        field && Number.isFinite(field.calculatedAreaDekar)
+          ? field.calculatedAreaDekar
+          : 0,
       cropName,
       seasonLabel: season?.seasonLabel,
       title,
@@ -196,10 +202,12 @@ export function buildUnifiedTimeline(
 
   for (const soil of soilAnalyses) {
     const field = fieldById.get(soil.fieldId);
+    const safeSoilDate =
+      typeof soil.analysisDate === 'string' ? soil.analysisDate.slice(0, 10) : '';
     const fieldSeasons = seasonsByFieldId.get(soil.fieldId);
     const resolvedSeasonId =
-      fieldSeasons && fieldSeasons.length > 0
-        ? resolveSeasonIdForUnlinkedDate(soil.analysisDate, fieldSeasons)
+      safeSoilDate && fieldSeasons && fieldSeasons.length > 0
+        ? resolveSeasonIdForUnlinkedDate(safeSoilDate, fieldSeasons)
         : null;
     const season = resolvedSeasonId ? seasonById.get(resolvedSeasonId) : undefined;
     const parts: string[] = [];
@@ -215,10 +223,13 @@ export function buildUnifiedTimeline(
     entries.push({
       id: soil.id,
       entryType: 'soil_analysis',
-      date: soil.analysisDate.slice(0, 10),
+      date: safeSoilDate,
       fieldId: soil.fieldId,
       fieldName: field?.customName ?? 'Silinmiş Tarla',
-      fieldAreaDekar: field?.calculatedAreaDekar ?? 0,
+      fieldAreaDekar:
+        field && Number.isFinite(field.calculatedAreaDekar)
+          ? field.calculatedAreaDekar
+          : 0,
       cropName: season?.cropName ?? field?.currentCrop,
       seasonLabel: season?.seasonLabel,
       title: `Toprak Analizi${soil.labName ? ` — ${soil.labName}` : ''}`,
@@ -517,17 +528,27 @@ export function computeReportAnalytics(
         ) / 100
       : 0;
 
-  // Ürün rotasyonu (münavebe) özeti
+  // Ürün rotasyonu (münavebe) özeti — O(F + S) ön-indeksli harita ile
   const targetFields =
     criteria.fieldIds.length > 0
       ? fields.filter((f) => criteria.fieldIds.includes(f.id))
       : fields.filter((f) => f.ownershipType !== 'neighbor');
 
+  const seasonsByFieldId = new Map<string, CropSeason[]>();
+  for (const s of seasons) {
+    const list = seasonsByFieldId.get(s.fieldId);
+    if (list) {
+      list.push(s);
+    } else {
+      seasonsByFieldId.set(s.fieldId, [s]);
+    }
+  }
+
   const rotations: CropRotationSummary[] = targetFields
     .map((f) => {
-      const fieldSeasons = seasons
-        .filter((s) => s.fieldId === f.id)
-        .sort((a, b) => a.plantingDate.localeCompare(b.plantingDate));
+      const fieldSeasons = [...(seasonsByFieldId.get(f.id) ?? [])].sort((a, b) =>
+        a.plantingDate.localeCompare(b.plantingDate),
+      );
       return {
         fieldId: f.id,
         fieldName: f.customName,

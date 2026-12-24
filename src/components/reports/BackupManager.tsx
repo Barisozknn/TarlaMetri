@@ -14,6 +14,7 @@ import {
   Sun,
   Moon,
   HardDrive,
+  ShieldCheck,
 } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import type { SyncState } from '../../services/syncService';
@@ -23,12 +24,14 @@ import {
   restoreDatabaseBackup,
   type RestoreSummary,
 } from '../../utils/backupService';
+import { readKvkkConsent } from '../../utils/kvkkConsent';
 import {
   formatBytesTR,
   formatStorageErrorTR,
   getStorageHealthEstimate,
   type StorageHealthInfo,
 } from '../../utils/storageHealth';
+import { KvkkInfoModal } from '../common/KvkkInfoModal';
 
 interface BackupManagerProps {
   counts: {
@@ -47,6 +50,7 @@ interface BackupManagerProps {
   onSyncNow?: () => Promise<void> | void;
   onDataRestored?: () => void;
   onSignOut?: () => Promise<void> | void;
+  onClearLocalCache?: () => Promise<void> | void;
   onDeleteAccountData?: () => Promise<void>;
   onDeleteAccount?: () => Promise<void>;
 }
@@ -62,6 +66,7 @@ export function BackupManager({
   onSyncNow,
   onDataRestored,
   onSignOut,
+  onClearLocalCache,
   onDeleteAccountData,
   onDeleteAccount,
 }: BackupManagerProps) {
@@ -70,11 +75,20 @@ export function BackupManager({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmClearLocalCache, setConfirmClearLocalCache] = useState(false);
   const [confirmDeleteCloudData, setConfirmDeleteCloudData] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [storageInfo, setStorageInfo] = useState<StorageHealthInfo | null>(null);
+  const [showKvkkModal, setShowKvkkModal] = useState(false);
   const { isDark, setTheme } = useTheme();
+
+  useEffect(() => {
+    setConfirmClear(false);
+    setConfirmClearLocalCache(false);
+    setConfirmDeleteCloudData(false);
+    setConfirmDeleteAccount(false);
+  }, [userEmail]);
 
   useEffect(() => {
     let active = true;
@@ -125,7 +139,34 @@ export function BackupManager({
     setStatusMessage(null);
     await clearAllLocalData();
     setConfirmClear(false);
+    const info = await getStorageHealthEstimate();
+    if (info.supported) setStorageInfo(info);
     setStatusMessage('Tüm yerel veriler cihazdan temizlendi.');
+  };
+
+  const handleClearLocalCacheClick = async () => {
+    setErrorMessage(null);
+    setStatusMessage(null);
+    setBusyAction('local-cache');
+    try {
+      if (onClearLocalCache) {
+        await onClearLocalCache();
+      } else {
+        await clearAllLocalData();
+      }
+      setConfirmClearLocalCache(false);
+      const info = await getStorageHealthEstimate();
+      if (info.supported) setStorageInfo(info);
+      setStatusMessage(
+        'Bu cihazdaki yerel uygulama verileri ve önbellek temizlendi; bulut hesabınızdaki veriler güvende. Verilerinizi geri indirmek için "Şimdi Eşitle" butonuna basabilirsiniz.',
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Cihaz önbelleği temizlenemedi.',
+      );
+    } finally {
+      setBusyAction(null);
+    }
   };
 
   const handleDeleteCloudDataClick = async () => {
@@ -608,6 +649,53 @@ export function BackupManager({
             <div className="space-y-3 border-t border-red-200 pt-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
+                  <h4 className="flex items-center gap-1.5 text-xs font-bold text-stone-900">
+                    <HardDrive className="h-4 w-4 text-amber-600" />
+                    Cihaz Önbelleğini Temizle (Yalnızca Bu Cihaz)
+                  </h4>
+                  <p className="mt-0.5 text-xs text-stone-600">
+                    Bulut hesabınızdaki verilerinize dokunmaz; yalnızca bu cihazdaki yerel
+                    uygulama verilerini ve önbelleği temizler. İstediğiniz zaman &ldquo;Şimdi
+                    Eşitle&rdquo; ile buluttan geri indirebilirsiniz.
+                  </p>
+                </div>
+
+                <div className="shrink-0">
+                  {!confirmClearLocalCache ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearLocalCache(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-white px-3.5 py-2 text-xs font-bold text-amber-800 transition hover:bg-amber-50"
+                    >
+                      <HardDrive className="h-3.5 w-3.5" />
+                      Cihaz Önbelleğini Temizle
+                    </button>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearLocalCache(false)}
+                        className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                      >
+                        Vazgeç
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyAction === 'local-cache'}
+                        onClick={() => void handleClearLocalCacheClick()}
+                        className="rounded-xl bg-amber-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50"
+                      >
+                        {busyAction === 'local-cache'
+                          ? 'Temizleniyor...'
+                          : 'Onayla: Yalnızca Cihazı Temizle'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 border-t border-red-200/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
                   <h4 className="flex items-center gap-1.5 text-xs font-bold text-red-900">
                     <DatabaseZap className="h-4 w-4 text-red-600" />
                     Hesap Verilerimi Sil (Bulut + Cihaz)
@@ -701,6 +789,41 @@ export function BackupManager({
           </div>
         )}
       </section>
+
+      {/* KVKK & Gizlilik Bilgilendirmesi (Her zaman erişilebilir) */}
+      <section
+        data-testid="kvkk-settings-section"
+        className="flex flex-col gap-2.5 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck
+            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
+            aria-hidden="true"
+          />
+          <div>
+            <h3 className="text-xs font-bold text-stone-900">
+              KVKK Aydınlatma Metni &amp; Kullanım Bilgilendirmesi
+            </h3>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              Verilerinizin nasıl saklandığını, yurt dışı bulut eşitlemesini ve KVKK haklarınızı dilediğiniz zaman inceleyebilirsiniz.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowKvkkModal(true)}
+          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+        >
+          <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+          KVKK Metnini Görüntüle
+        </button>
+      </section>
+
+      <KvkkInfoModal
+        open={showKvkkModal}
+        onClose={() => setShowKvkkModal(false)}
+        acceptedAt={readKvkkConsent()?.acceptedAt ?? null}
+      />
     </div>
   );
 }

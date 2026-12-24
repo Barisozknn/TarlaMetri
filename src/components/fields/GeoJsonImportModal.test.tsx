@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { GeoJsonImportModal } from './GeoJsonImportModal';
+import type { ParsedParcel } from '../../utils/tkgmParser';
 
 describe('GeoJsonImportModal — TKGM GeoJSON Yükleme Sihirbazı', () => {
   it('örnek TKGM parselini yükler, özel isim değiştirir ve haritaya kaydeder', () => {
@@ -165,5 +166,66 @@ describe('GeoJsonImportModal — TKGM GeoJSON Yükleme Sihirbazı', () => {
     expect(saved[0].landUseType).toBe('pasture');
     expect(saved[0].currentCrop).toBeUndefined();
     expect(saved[0].color).toBe('#84cc16');
+  });
+
+  it('Faz 2 (P1-1): 45 parselde ilk sayfayı 20 kartla sınırlar ancak Kaydet denildiğinde tüm 45 tarlayı kaydeder', () => {
+    const handleSave = vi.fn();
+    const parcels: ParsedParcel[] = Array.from({ length: 45 }, (_, i) => ({
+      suggestedName: `Parsel ${i + 1}`,
+      calculatedAreaDekar: 12.5,
+      center: [32.5, 37.87],
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [32.5, 37.87],
+            [32.501, 37.87],
+            [32.501, 37.871],
+            [32.5, 37.871],
+            [32.5, 37.87],
+          ],
+        ],
+      },
+      tkgmInfo: { ada: '100', parsel: String(i + 1) },
+    }));
+
+    render(
+      <GeoJsonImportModal
+        open={true}
+        onClose={vi.fn()}
+        onSaveFields={handleSave}
+        initialParcels={parcels}
+      />,
+    );
+
+    // Başlangıçta yalnızca 20 kart DOM'da olmalı
+    expect(screen.getAllByTestId('import-parcel-card')).toHaveLength(20);
+    const loadMoreBtn = screen.getByTestId('import-load-more');
+    expect(loadMoreBtn).toHaveTextContent(/25 kalan/i);
+
+    // Daha Fazla Parsel Göster tıklanınca 40 karta çıkmalı
+    fireEvent.click(loadMoreBtn);
+    expect(screen.getAllByTestId('import-parcel-card')).toHaveLength(40);
+
+    // Kaydet denildiğinde gizli kalan 5 parsel dahil TÜM 45 parsel kaydedilmeli
+    fireEvent.click(screen.getByRole('button', { name: /45 Tarlayı Haritaya Kaydet/i }));
+    expect(handleSave).toHaveBeenCalledTimes(1);
+    expect(handleSave.mock.calls[0][0]).toHaveLength(45);
+  });
+
+  it('Faz 2 (P1-1): 20 MB üstü dosyayı belleğe okumadan reddeder', async () => {
+    render(
+      <GeoJsonImportModal open={true} onClose={vi.fn()} onSaveFields={vi.fn()} />,
+    );
+
+    const fileInput = screen.getByLabelText(/GeoJSON, KML veya SHAPE zip dosyası seç/i);
+    const oversizedFile = new File(['{}'], 'dev-parseller.geojson', {
+      type: 'application/json',
+    });
+    Object.defineProperty(oversizedFile, 'size', { value: 25 * 1024 * 1024 });
+
+    fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/20 MB/i);
   });
 });

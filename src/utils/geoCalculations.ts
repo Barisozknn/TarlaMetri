@@ -192,6 +192,123 @@ export function formatCoordinatesTR(lng: number, lat: number): string {
   return `${Math.abs(lat).toFixed(5)}° ${latDir}, ${Math.abs(lng).toFixed(5)}° ${lngDir}`;
 }
 
+const GEOM_SEG_EPS = 1e-11;
+
+function pointsAlmostEqual(a: [number, number], b: [number, number]): boolean {
+  return Math.abs(a[0] - b[0]) <= GEOM_SEG_EPS && Math.abs(a[1] - b[1]) <= GEOM_SEG_EPS;
+}
+
+function orient2D(
+  a: [number, number],
+  b: [number, number],
+  c: [number, number],
+): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function pointOnSegment2D(
+  p: [number, number],
+  a: [number, number],
+  b: [number, number],
+): boolean {
+  const minX = Math.min(a[0], b[0]) - GEOM_SEG_EPS;
+  const maxX = Math.max(a[0], b[0]) + GEOM_SEG_EPS;
+  const minY = Math.min(a[1], b[1]) - GEOM_SEG_EPS;
+  const maxY = Math.max(a[1], b[1]) + GEOM_SEG_EPS;
+  if (p[0] < minX || p[0] > maxX || p[1] < minY || p[1] > maxY) {
+    return false;
+  }
+  const segLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (segLen <= GEOM_SEG_EPS) {
+    return pointsAlmostEqual(p, a);
+  }
+  return Math.abs(orient2D(a, b, p)) / segLen <= GEOM_SEG_EPS;
+}
+
+function segmentsIntersectOrOverlap(
+  a1: [number, number],
+  a2: [number, number],
+  b1: [number, number],
+  b2: [number, number],
+): boolean {
+  // Hızlı bounding-box dışlama testi
+  if (
+    Math.max(a1[0], a2[0]) + GEOM_SEG_EPS < Math.min(b1[0], b2[0]) ||
+    Math.max(b1[0], b2[0]) + GEOM_SEG_EPS < Math.min(a1[0], a2[0]) ||
+    Math.max(a1[1], a2[1]) + GEOM_SEG_EPS < Math.min(b1[1], b2[1]) ||
+    Math.max(b1[1], b2[1]) + GEOM_SEG_EPS < Math.min(a1[1], a2[1])
+  ) {
+    return false;
+  }
+
+  if (
+    pointOnSegment2D(a1, b1, b2) ||
+    pointOnSegment2D(a2, b1, b2) ||
+    pointOnSegment2D(b1, a1, a2) ||
+    pointOnSegment2D(b2, a1, a2)
+  ) {
+    return true;
+  }
+
+  const o1 = orient2D(a1, a2, b1);
+  const o2 = orient2D(a1, a2, b2);
+  const o3 = orient2D(b1, b2, a1);
+  const o4 = orient2D(b1, b2, a2);
+
+  return (
+    ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) &&
+    ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))
+  );
+}
+
+/**
+ * Bir poligon halkasının kendini kesmeyen, sıfır genişlikli köprü / geri katlanma
+ * (U/C şekli kesim artefaktı) içermeyen basit bir çokgen olduğunu doğrular.
+ */
+function isSimplePolygonRing(closedRing: [number, number][]): boolean {
+  if (closedRing.length < 4) return false;
+  const open = pointsAlmostEqual(closedRing[0], closedRing[closedRing.length - 1])
+    ? closedRing.slice(0, -1)
+    : closedRing;
+  const n = open.length;
+  if (n < 3) return false;
+
+  // Ardışık kenarların 180° kendi üzerine katlanmasını (sıfır genişlikli yarık) reddet
+  for (let i = 0; i < n; i += 1) {
+    const prev = open[(i - 1 + n) % n];
+    const curr = open[i];
+    const next = open[(i + 1) % n];
+    const dx1 = curr[0] - prev[0];
+    const dy1 = curr[1] - prev[1];
+    const dx2 = next[0] - curr[0];
+    const dy2 = next[1] - curr[1];
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 <= GEOM_SEG_EPS || len2 <= GEOM_SEG_EPS) return false;
+    const crossNorm = Math.abs(dx1 * dy2 - dy1 * dx2) / (len1 * len2);
+    const dot = dx1 * dx2 + dy1 * dy2;
+    if (crossNorm <= 1e-9 && dot < 0) {
+      return false;
+    }
+  }
+
+  // Komşu olmayan tüm kenar çiftlerinin kesişmediğini / çakışmadığını doğrula
+  for (let i = 0; i < n; i += 1) {
+    const a1 = open[i];
+    const a2 = open[(i + 1) % n];
+    for (let j = i + 2; j < n; j += 1) {
+      if (i === 0 && j === n - 1) continue; // İlk ve son kenar komşudur
+      const b1 = open[j];
+      const b2 = open[(j + 1) % n];
+      if (segmentsIntersectOrOverlap(a1, a2, b1, b2)) {
+        return false;
+      }
+    }
+  }
+
+  return Math.abs(signedArea2D(open)) > 1e-14;
+}
+
 function clipRingByHalfPlane(
   ring: [number, number][],
   lineStart: [number, number],
@@ -220,12 +337,11 @@ function clipRingByHalfPlane(
   // Kapanış tekrar noktasını çıkar
   const openRing =
     ring.length > 1 &&
-    ring[0][0] === ring[ring.length - 1][0] &&
-    ring[0][1] === ring[ring.length - 1][1]
+    pointsAlmostEqual(ring[0], ring[ring.length - 1])
       ? ring.slice(0, -1)
       : ring;
 
-  const output: [number, number][] = [];
+  const rawOutput: [number, number][] = [];
   for (let i = 0; i < openRing.length; i++) {
     const curr = openRing[i];
     const prev = openRing[(i + openRing.length - 1) % openRing.length];
@@ -234,12 +350,23 @@ function clipRingByHalfPlane(
 
     if (currIn) {
       if (!prevIn) {
-        output.push(intersect(prev, curr));
+        rawOutput.push(intersect(prev, curr));
       }
-      output.push(curr);
+      rawOutput.push(curr);
     } else if (prevIn) {
-      output.push(intersect(prev, curr));
+      rawOutput.push(intersect(prev, curr));
     }
+  }
+
+  // Kesme doğrusu doğrudan bir köşeden geçtiğinde oluşabilecek ardışık kopya noktaları temizle
+  const output: [number, number][] = [];
+  for (const pt of rawOutput) {
+    if (output.length === 0 || !pointsAlmostEqual(output[output.length - 1], pt)) {
+      output.push(pt);
+    }
+  }
+  if (output.length > 1 && pointsAlmostEqual(output[0], output[output.length - 1])) {
+    output.pop();
   }
 
   if (output.length < 3) return [];
@@ -249,13 +376,32 @@ function clipRingByHalfPlane(
 /**
  * Bir poligonu kullanıcının haritada seçtiği 2 noktadan geçen kesme doğrusuyla
  * 2 ayrı alt poligona (A ve B parseli) böler.
+ * İç boşluklu (delikli) poligonları, çok parçalı MultiPolygon'ları ve U/C şekli
+ * sıfır-genişlikli köprü (self-intersection) artefaktlarını reddeder.
  */
 export function splitPolygonByLine(
   geometry: Geometry,
   lineStart: [number, number],
   lineEnd: [number, number],
 ): [PolygonGeometry, PolygonGeometry] | null {
-  if (lineStart[0] === lineEnd[0] && lineStart[1] === lineEnd[1]) {
+  if (
+    !Number.isFinite(lineStart[0]) ||
+    !Number.isFinite(lineStart[1]) ||
+    !Number.isFinite(lineEnd[0]) ||
+    !Number.isFinite(lineEnd[1]) ||
+    pointsAlmostEqual(lineStart, lineEnd)
+  ) {
+    return null;
+  }
+
+  // Delikli (inner ring) poligonlarda veya çok parçalı MultiPolygon'larda sessiz veri kaybını engelle
+  if (geometry.type === 'Polygon') {
+    if (geometry.coordinates.length !== 1) return null;
+  } else if (geometry.type === 'MultiPolygon') {
+    if (geometry.coordinates.length !== 1 || geometry.coordinates[0]?.length !== 1) {
+      return null;
+    }
+  } else {
     return null;
   }
 
@@ -274,10 +420,24 @@ export function splitPolygonByLine(
     return null;
   }
 
+  // Girintili (U/C şekli) kesimlerde oluşabilecek sıfır genişlikli köprü ve kendi kendini kesmeleri reddet
+  if (!isSimplePolygonRing(leftRing) || !isSimplePolygonRing(rightRing)) {
+    return null;
+  }
+
   const polyA: PolygonGeometry = { type: 'Polygon', coordinates: [leftRing] };
   const polyB: PolygonGeometry = { type: 'Polygon', coordinates: [rightRing] };
 
-  if (calculateAreaDekar(polyA) <= 0.01 || calculateAreaDekar(polyB) <= 0.01) {
+  const areaAM2 = area(polyA);
+  const areaBM2 = area(polyB);
+  const origAreaM2 = area(geometry);
+
+  if (areaAM2 <= 10 || areaBM2 <= 10 || origAreaM2 <= 0) {
+    return null;
+  }
+
+  // Alan korunumu doğrulaması: A + B toplamı orijinal tarla alanının %2 toleransı içinde olmalı
+  if (Math.abs(areaAM2 + areaBM2 - origAreaM2) / origAreaM2 > 0.02) {
     return null;
   }
 

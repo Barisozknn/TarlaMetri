@@ -1,7 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Download,
-  Printer,
+  FileText,
   Sprout,
   Wheat,
   BarChart3,
@@ -25,10 +24,6 @@ import type {
   SoilAnalysis,
 } from '../../types';
 import {
-  downloadHistoryCsv,
-  openPrintableReport,
-} from '../../utils/exportReports';
-import {
   DEFAULT_HISTORY_FILTER,
   buildUnifiedTimeline,
   computeReportAnalytics,
@@ -38,6 +33,7 @@ import {
 import { calculateNpkBudgetByField } from '../../utils/npkCalculator';
 import { evaluateRotationHistory } from '../../utils/rotationAdvisor';
 import { FilterBar } from './FilterBar';
+import { ReportExportModal } from './ReportExportModal';
 import { SeasonComparisonPanel } from './SeasonComparisonPanel';
 
 interface ReportsDashboardProps {
@@ -48,6 +44,8 @@ interface ReportsDashboardProps {
   financialRecords?: FinancialRecord[];
   searchQuery?: string;
 }
+
+const REPORT_LIST_PAGE_SIZE = 20;
 
 export function ReportsDashboard({
   fields,
@@ -63,6 +61,19 @@ export function ReportsDashboard({
   const [expandedRotationFields, setExpandedRotationFields] = useState<
     Record<string, boolean>
   >({});
+  const [sectionLimits, setSectionLimits] = useState<Record<string, number>>({});
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+
+  useEffect(() => {
+    setSectionLimits({});
+  }, [filterCriteria, searchQuery]);
+
+  const getLimit = (key: string) => sectionLimits[key] ?? REPORT_LIST_PAGE_SIZE;
+  const expandSection = (key: string) =>
+    setSectionLimits((prev) => ({
+      ...prev,
+      [key]: (prev[key] ?? REPORT_LIST_PAGE_SIZE) + REPORT_LIST_PAGE_SIZE,
+    }));
 
   const allEntries = useMemo(
     () => buildUnifiedTimeline(fields, seasons, activities, soilAnalyses),
@@ -83,6 +94,16 @@ export function ReportsDashboard({
     () => computeReportAnalytics(filteredEntries, fields, seasons, effectiveCriteria),
     [filteredEntries, fields, seasons, effectiveCriteria],
   );
+
+  const seasonsByFieldId = useMemo(() => {
+    const map = new Map<string, CropSeason[]>();
+    for (const s of seasons) {
+      const list = map.get(s.fieldId) ?? [];
+      list.push(s);
+      map.set(s.fieldId, list);
+    }
+    return map;
+  }, [seasons]);
 
   const npkReport = useMemo(() => {
     const filteredFertilizerActivities = filteredEntries
@@ -107,6 +128,17 @@ export function ReportsDashboard({
   const soilAnalysisEntries = analytics.soilAnalysisEntries ?? [];
   const maxTypeCount = Math.max(...typeBreakdown.map((t) => t.count), 1);
 
+  const reportsExportPayload = useMemo(
+    () => ({
+      entries: filteredEntries,
+      analytics,
+      npkReport,
+      criteria: effectiveCriteria,
+      fields,
+    }),
+    [filteredEntries, analytics, npkReport, effectiveCriteria, fields],
+  );
+
   return (
     <div className="mx-auto max-w-6xl space-y-5">
       {/* Üst Başlık ve Ücretsiz Rapor Dışa Aktarma */}
@@ -123,23 +155,13 @@ export function ReportsDashboard({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            data-testid="reports-open-export-modal-btn"
             disabled={filteredEntries.length === 0}
-            onClick={() => downloadHistoryCsv(filteredEntries)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-45"
+            onClick={() => setExportModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800 disabled:opacity-45"
           >
-            <Download className="h-4 w-4 text-amber-300" />
-            Excel / CSV İndir
-          </button>
-          <button
-            type="button"
-            disabled={filteredEntries.length === 0}
-            onClick={() =>
-              openPrintableReport(filteredEntries, analytics, effectiveCriteria)
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-800 transition hover:bg-stone-100 disabled:opacity-45"
-          >
-            <Printer className="h-4 w-4 text-emerald-700" />
-            PDF Raporu Yazdır
+            <FileText className="h-4 w-4 text-amber-300" />
+            Raporla
           </button>
         </div>
       </div>
@@ -346,7 +368,9 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {analytics.yieldComparisons.map((row, index) => {
+              {analytics.yieldComparisons
+                .slice(0, getLimit('yield'))
+                .map((row, index) => {
                 const widthPct = Math.max(
                   10,
                   Math.round((row.yieldPerDekarKg / maxYieldPerDekar) * 100),
@@ -376,6 +400,15 @@ export function ReportsDashboard({
                   </div>
                 );
               })}
+              {analytics.yieldComparisons.length > getLimit('yield') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('yield')}
+                  className="w-full rounded-xl border border-amber-200 bg-amber-50/70 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
+                >
+                  Daha Fazla Verim Göster ({analytics.yieldComparisons.length - getLimit('yield')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -470,7 +503,7 @@ export function ReportsDashboard({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
-                    {npkReport.rows.map((row) => (
+                    {npkReport.rows.slice(0, getLimit('npk')).map((row) => (
                       <tr key={row.fieldId} className="hover:bg-stone-50/70">
                         <td className="px-3 py-2.5">
                           <span className="font-bold text-stone-900">{row.fieldName}</span>
@@ -514,6 +547,15 @@ export function ReportsDashboard({
                     ))}
                   </tbody>
                 </table>
+                {npkReport.rows.length > getLimit('npk') && (
+                  <button
+                    type="button"
+                    onClick={() => expandSection('npk')}
+                    className="mt-2 w-full rounded-xl border border-emerald-200 bg-emerald-50/70 py-1.5 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+                  >
+                    Daha Fazla Tarla Göster ({npkReport.rows.length - getLimit('npk')} kaldı)
+                  </button>
+                )}
               </div>
             )}
 
@@ -563,7 +605,7 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {pesticideSummary.map((row) => (
+              {pesticideSummary.slice(0, getLimit('pesticide')).map((row) => (
                 <div
                   key={`${row.productName}-${row.category}`}
                   className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 text-xs"
@@ -593,6 +635,15 @@ export function ReportsDashboard({
                   </p>
                 </div>
               ))}
+              {pesticideSummary.length > getLimit('pesticide') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('pesticide')}
+                  className="w-full rounded-xl border border-rose-200 bg-rose-50/70 py-1.5 text-xs font-bold text-rose-900 hover:bg-rose-100"
+                >
+                  Daha Fazla İlaç Göster ({pesticideSummary.length - getLimit('pesticide')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -621,7 +672,7 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {plantingEntries.map((row) => (
+              {plantingEntries.slice(0, getLimit('planting')).map((row) => (
                 <div
                   key={row.id}
                   className="rounded-xl border border-lime-200/80 bg-lime-50/40 p-3 text-xs"
@@ -645,6 +696,15 @@ export function ReportsDashboard({
                   )}
                 </div>
               ))}
+              {plantingEntries.length > getLimit('planting') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('planting')}
+                  className="w-full rounded-xl border border-lime-200 bg-lime-50/70 py-1.5 text-xs font-bold text-lime-900 hover:bg-lime-100"
+                >
+                  Daha Fazla Ekim Göster ({plantingEntries.length - getLimit('planting')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -676,7 +736,7 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {irrigationEntries.map((row) => (
+              {irrigationEntries.slice(0, getLimit('irrigation')).map((row) => (
                 <div
                   key={row.id}
                   className="rounded-xl border border-sky-100 bg-sky-50/40 p-2.5 text-xs"
@@ -699,6 +759,15 @@ export function ReportsDashboard({
                   )}
                 </div>
               ))}
+              {irrigationEntries.length > getLimit('irrigation') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('irrigation')}
+                  className="w-full rounded-xl border border-sky-200 bg-sky-50/70 py-1.5 text-xs font-bold text-sky-900 hover:bg-sky-100"
+                >
+                  Daha Fazla Göster ({irrigationEntries.length - getLimit('irrigation')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -727,7 +796,7 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {tillageEntries.map((row) => (
+              {tillageEntries.slice(0, getLimit('tillage')).map((row) => (
                 <div
                   key={row.id}
                   className="rounded-xl border border-stone-200 bg-stone-50/70 p-2.5 text-xs"
@@ -750,6 +819,15 @@ export function ReportsDashboard({
                   )}
                 </div>
               ))}
+              {tillageEntries.length > getLimit('tillage') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('tillage')}
+                  className="w-full rounded-xl border border-stone-200 bg-stone-100 py-1.5 text-xs font-bold text-stone-800 hover:bg-stone-200"
+                >
+                  Daha Fazla Göster ({tillageEntries.length - getLimit('tillage')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -778,7 +856,7 @@ export function ReportsDashboard({
                   : '',
               ].join(' ')}
             >
-              {soilAnalysisEntries.map((row) => (
+              {soilAnalysisEntries.slice(0, getLimit('soil')).map((row) => (
                 <div
                   key={row.id}
                   className="rounded-xl border border-violet-200/80 bg-violet-50/40 p-2.5 text-xs"
@@ -799,6 +877,15 @@ export function ReportsDashboard({
                   )}
                 </div>
               ))}
+              {soilAnalysisEntries.length > getLimit('soil') && (
+                <button
+                  type="button"
+                  onClick={() => expandSection('soil')}
+                  className="w-full rounded-xl border border-violet-200 bg-violet-50/70 py-1.5 text-xs font-bold text-violet-900 hover:bg-violet-100"
+                >
+                  Daha Fazla Göster ({soilAnalysisEntries.length - getLimit('soil')} kaldı)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -824,8 +911,8 @@ export function ReportsDashboard({
             data-testid="crop-rotation-list"
             className="mt-4 max-h-[580px] space-y-3 overflow-y-auto pr-1.5"
           >
-            {analytics.rotations.map((rot) => {
-              const fieldSeasons = seasons.filter((s) => s.fieldId === rot.fieldId);
+            {analytics.rotations.slice(0, getLimit('rotations')).map((rot) => {
+              const fieldSeasons = seasonsByFieldId.get(rot.fieldId) ?? [];
               const rotationStatus = evaluateRotationHistory(fieldSeasons);
               const hasOlderSteps = rot.steps.length > 4;
               const isExpanded = Boolean(expandedRotationFields[rot.fieldId]);
@@ -950,9 +1037,26 @@ export function ReportsDashboard({
                 </div>
               );
             })}
+            {analytics.rotations.length > getLimit('rotations') && (
+              <button
+                type="button"
+                data-testid="reports-rotations-load-more"
+                onClick={() => expandSection('rotations')}
+                className="w-full rounded-xl border border-emerald-200 bg-emerald-50/70 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100"
+              >
+                Daha Fazla Tarla Rotasyonu Göster ({analytics.rotations.length - getLimit('rotations')} kaldı)
+              </button>
+            )}
           </div>
         )}
       </section>
+
+      <ReportExportModal
+        open={exportModalOpen}
+        mode="reports"
+        payload={reportsExportPayload}
+        onClose={() => setExportModalOpen(false)}
+      />
     </div>
   );
 }

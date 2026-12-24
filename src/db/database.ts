@@ -16,6 +16,16 @@ import type { Geometry, PolygonGeometry } from '../types/geojson';
 import { getCropColor, getDefaultSeasonLabel } from '../constants/crops';
 import { mapActivityTypeToExpenseCategory } from '../constants/finance';
 import {
+  CLOUD_SCHEMA_LIMITS,
+  clampRequiredString,
+  normalizeDateOnlyString,
+  sanitizeActivityRecord,
+  sanitizeCropSeasonRecord,
+  sanitizeFieldRecord,
+  sanitizeFinancialRecord,
+  sanitizeSoilAnalysisRecord,
+} from '../utils/cloudSchemaLimits';
+import {
   calculateAmountPerDekar,
   calculateHarvestRevenue,
   calculateHarvestYield,
@@ -31,6 +41,7 @@ import {
 import { calculateHarvestLeaseSplit } from '../utils/leaseCalculator';
 import { distributeSharedFinancialAmount } from '../utils/profitCalculator';
 import { resolveSeasonIdForUnlinkedDate } from '../utils/seasonComparator';
+import { deleteCloudPhotosBestEffort } from '../services/photoStorageService';
 
 export interface WeatherCacheEntry {
   fieldId: string;
@@ -395,17 +406,19 @@ export async function addFields(
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
   if (newFields.length === 0) return;
-  await targetDb.fields.bulkPut(newFields);
+  await targetDb.fields.bulkPut(newFields.map(sanitizeFieldRecord));
 }
 
 export async function updateFieldRecord(
   updated: Field,
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
-  await targetDb.fields.put({
-    ...updated,
-    updatedAt: new Date().toISOString(),
-  });
+  await targetDb.fields.put(
+    sanitizeFieldRecord({
+      ...updated,
+      updatedAt: new Date().toISOString(),
+    }),
+  );
 }
 
 /**
@@ -417,6 +430,7 @@ export async function deleteFieldCascade(
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
   const deletedAt = new Date().toISOString();
+  const removedStorageUrls: string[] = [];
   await targetDb.transaction(
     'rw',
     [
@@ -433,9 +447,16 @@ export async function deleteFieldCascade(
       const seasonIds = (
         await targetDb.crop_seasons.where('fieldId').equals(fieldId).primaryKeys()
       ) as string[];
-      const activityIds = (
-        await targetDb.field_activities.where('fieldId').equals(fieldId).primaryKeys()
-      ) as string[];
+      const fieldActivities = await targetDb.field_activities
+        .where('fieldId')
+        .equals(fieldId)
+        .toArray();
+      const activityIds = fieldActivities.map((a) => a.id);
+      for (const act of fieldActivities) {
+        for (const p of act.photos ?? []) {
+          if (p.storageUrl) removedStorageUrls.push(p.storageUrl);
+        }
+      }
       const soilIds = (
         await targetDb.soil_analyses.where('fieldId').equals(fieldId).primaryKeys()
       ) as string[];
@@ -449,6 +470,11 @@ export async function deleteFieldCascade(
       await targetDb.activity_photos.where('fieldId').equals(fieldId).delete();
       await targetDb.soil_analyses.where('fieldId').equals(fieldId).delete();
       await targetDb.weather_cache.delete(fieldId);
+      // Tarlaya ait tüm sezonluk yağış önbelleklerini (rain:<fieldId>:*) de temizle
+      await targetDb.weather_cache
+        .where('fieldId')
+        .startsWith(`rain:${fieldId}:`)
+        .delete();
       await targetDb.financial_records.where('fieldId').equals(fieldId).delete();
 
       await queueSyncDeletions(targetDb, 'fields', [fieldId], deletedAt);
@@ -458,6 +484,10 @@ export async function deleteFieldCascade(
       await queueSyncDeletions(targetDb, 'financial_records', financeIds, deletedAt);
     },
   );
+
+  if (targetDb === db && removedStorageUrls.length > 0) {
+    void deleteCloudPhotosBestEffort(removedStorageUrls);
+  }
 }
 
 /**
@@ -496,29 +526,35 @@ export async function splitFieldRecord(
         originalGeometryJson: JSON.stringify(original.geometry),
       };
 
-      const fieldA: Field = {
+      const baseSplitName = clampRequiredString(
+        original.customName,
+        CLOUD_SCHEMA_LIMITS.FIELD_NAME_MAX - 4,
+        'Tarla',
+      );
+
+      const fieldA: Field = sanitizeFieldRecord({
         ...original,
         id: `field-${createUuid()}`,
-        customName: `${original.customName} (A)`,
+        customName: `${baseSplitName} (A)`,
         geometry: partA,
         calculatedAreaDekar: calculateAreaDekar(partA),
         center: calculateCenter(partA),
         splitMeta,
         createdAt: now,
         updatedAt: now,
-      };
+      });
 
-      const fieldB: Field = {
+      const fieldB: Field = sanitizeFieldRecord({
         ...original,
         id: `field-${createUuid()}`,
-        customName: `${original.customName} (B)`,
+        customName: `${baseSplitName} (B)`,
         geometry: partB,
         calculatedAreaDekar: calculateAreaDekar(partB),
         center: calculateCenter(partB),
         splitMeta,
         createdAt: now,
         updatedAt: now,
-      };
+      });
 
       const seasonIds = (
         await targetDb.crop_seasons.where('fieldId').equals(originalFieldId).primaryKeys()
@@ -731,8 +767,12 @@ export async function startNewCropSeason(
 ): Promise<CropSeason> {
   const nowMs = Date.now();
   const now = new Date(nowMs).toISOString();
-  const cleanCropName = input.cropName.trim();
-  const cleanPlantingDate = input.plantingDate.slice(0, 10);
+  const cleanCropName = clampRequiredString(
+    input.cropName,
+    CLOUD_SCHEMA_LIMITS.CROP_NAME_MAX,
+    'Ürün',
+  );
+  const cleanPlantingDate = normalizeDateOnlyString(input.plantingDate);
 
   let createdSeason!: CropSeason;
 
@@ -755,7 +795,7 @@ export async function startNewCropSeason(
         (s) => s.plantingDate.slice(0, 10) > cleanPlantingDate,
       );
 
-      const newSeason: CropSeason = {
+      const newSeason: CropSeason = sanitizeCropSeasonRecord({
         id: createUuid(),
         fieldId: input.fieldId,
         seasonLabel: input.seasonLabel.trim(),
@@ -769,7 +809,7 @@ export async function startNewCropSeason(
         status: hasNewerSeason ? 'harvested' : 'active',
         createdAt: now,
         updatedAt: now,
-      };
+      });
       createdSeason = newSeason;
 
       if (!hasNewerSeason) {
@@ -821,7 +861,7 @@ export async function startNewCropSeason(
           ? Math.round(input.plantingCost * 100) / 100
           : undefined;
 
-      const plantingActivity: FieldActivity = {
+      const plantingActivity: FieldActivity = sanitizeActivityRecord({
         id: createUuid(),
         fieldId: input.fieldId,
         seasonId: newSeason.id,
@@ -831,7 +871,7 @@ export async function startNewCropSeason(
         notes: combinedNotes,
         createdAt: now,
         updatedAt: now,
-      };
+      });
       await targetDb.field_activities.put(plantingActivity);
 
       if (validPlantingCost) {
@@ -1007,12 +1047,14 @@ export async function deleteCropSeason(
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
   const deletedAt = new Date().toISOString();
+  const removedStorageUrls: string[] = [];
   await targetDb.transaction(
     'rw',
     [
       targetDb.fields,
       targetDb.crop_seasons,
       targetDb.field_activities,
+      targetDb.activity_photos,
       targetDb.financial_records,
       targetDb.sync_deletions,
     ],
@@ -1020,15 +1062,25 @@ export async function deleteCropSeason(
       const season = await targetDb.crop_seasons.get(seasonId);
       if (!season) return;
 
-      const activityIds = (
-        await targetDb.field_activities.where('seasonId').equals(seasonId).primaryKeys()
-      ) as string[];
+      const seasonActivities = await targetDb.field_activities
+        .where('seasonId')
+        .equals(seasonId)
+        .toArray();
+      const activityIds = seasonActivities.map((a) => a.id);
+      for (const act of seasonActivities) {
+        for (const p of act.photos ?? []) {
+          if (p.storageUrl) removedStorageUrls.push(p.storageUrl);
+        }
+      }
       const financeIds = (
         await targetDb.financial_records.where('seasonId').equals(seasonId).primaryKeys()
       ) as string[];
 
       await targetDb.crop_seasons.delete(seasonId);
       await targetDb.field_activities.where('seasonId').equals(seasonId).delete();
+      if (activityIds.length > 0) {
+        await targetDb.activity_photos.where('activityId').anyOf(activityIds).delete();
+      }
       if (financeIds.length > 0) {
         await targetDb.financial_records.bulkDelete(financeIds);
       }
@@ -1043,6 +1095,10 @@ export async function deleteCropSeason(
       await recalculateFieldCurrentCrop(season.fieldId, targetDb, deletedAt);
     },
   );
+
+  if (targetDb === db && removedStorageUrls.length > 0) {
+    void deleteCloudPhotosBestEffort(removedStorageUrls);
+  }
 }
 
 export interface RecordActivityInput {
@@ -1136,7 +1192,7 @@ export async function recordFieldActivities(
               ) / 10
             : undefined;
 
-        const activity: FieldActivity = {
+        const activity: FieldActivity = sanitizeActivityRecord({
           id: createUuid(),
           fieldId: field.id,
           seasonId: activeSeason?.id,
@@ -1180,7 +1236,7 @@ export async function recordFieldActivities(
               : undefined,
           createdAt: now,
           updatedAt: now,
-        };
+        });
 
         const { strippedActivity, photoEntries } = dehydrateActivityPhotos(activity);
         await targetDb.field_activities.put(strippedActivity);
@@ -1324,7 +1380,7 @@ export async function recordHarvestActivity(
       // Hasat sonrası tarla boş durumuna geçsin (yeni ekime kadar ürün ekili görünmesin)
       await recalculateFieldCurrentCrop(field.id, targetDb, now);
 
-      const activity: FieldActivity = {
+      const activity: FieldActivity = sanitizeActivityRecord({
         id: createUuid(),
         fieldId: field.id,
         seasonId: season.id,
@@ -1351,7 +1407,7 @@ export async function recordHarvestActivity(
             : undefined,
         createdAt: now,
         updatedAt: now,
-      };
+      });
 
       const { strippedActivity: strippedHarvest, photoEntries: harvestPhotoEntries } =
         dehydrateActivityPhotos(activity);
@@ -1636,7 +1692,7 @@ export async function updateFieldActivity(
         }
       }
 
-      const next: FieldActivity = {
+      const next: FieldActivity = sanitizeActivityRecord({
         ...existing,
         fieldId: field.id,
         seasonId,
@@ -1655,7 +1711,7 @@ export async function updateFieldActivity(
               : undefined
             : existing.photos,
         updatedAt: now,
-      };
+      });
 
       const { strippedActivity: strippedNext, photoEntries: nextPhotoEntries } =
         dehydrateActivityPhotos(next);
@@ -1825,6 +1881,7 @@ export async function deleteFieldActivity(
   targetDb: TarlaMetriDatabase = db,
 ): Promise<void> {
   const deletedAt = new Date().toISOString();
+  const removedStorageUrls: string[] = [];
   await targetDb.transaction(
     'rw',
     [
@@ -1837,6 +1894,9 @@ export async function deleteFieldActivity(
     ],
     async () => {
       const existing = await targetDb.field_activities.get(activityId);
+      for (const p of existing?.photos ?? []) {
+        if (p.storageUrl) removedStorageUrls.push(p.storageUrl);
+      }
       const linkedFinanceIds = (
         await targetDb.financial_records
           .where('activityId')
@@ -1940,6 +2000,10 @@ export async function deleteFieldActivity(
       }
     },
   );
+
+  if (targetDb === db && removedStorageUrls.length > 0) {
+    void deleteCloudPhotosBestEffort(removedStorageUrls);
+  }
 }
 
 /**
@@ -2051,12 +2115,26 @@ export async function reconcileFieldSeasonsIntegrity(
         if (!fSeasons || fSeasons.length === 0) continue;
         const hasActive = fSeasons.some((s) => s.status === 'active');
         if (!hasActive && field.currentCrop) {
-          await targetDb.fields.put({
-            ...field,
-            currentCrop: undefined,
-            updatedAt: now,
-          });
-          clearedStaleFields += 1;
+          // Kullanıcının geçmiş hasattan SONRA tarla detayından elle girdiği yeni ürünü koru;
+          // yalnızca eski sürümlerden hasat sırasında temizlenmeden kalan stale currentCrop kayıtlarını temizle.
+          const latestSeasonUpdateMs = fSeasons.reduce((maxMs, s) => {
+            const ms = Date.parse(s.updatedAt);
+            return Number.isFinite(ms) ? Math.max(maxMs, ms) : maxMs;
+          }, -Infinity);
+          const fieldUpdateMs = Date.parse(field.updatedAt);
+          const isManuallyEditedAfterHarvest =
+            Number.isFinite(fieldUpdateMs) &&
+            Number.isFinite(latestSeasonUpdateMs) &&
+            fieldUpdateMs > latestSeasonUpdateMs;
+
+          if (!isManuallyEditedAfterHarvest) {
+            await targetDb.fields.put({
+              ...field,
+              currentCrop: undefined,
+              updatedAt: now,
+            });
+            clearedStaleFields += 1;
+          }
         }
       }
     },
@@ -2113,7 +2191,7 @@ export async function saveSoilAnalysis(
     async () => {
       const existing = input.id ? await targetDb.soil_analyses.get(input.id) : undefined;
 
-      const record: SoilAnalysis = {
+      const record: SoilAnalysis = sanitizeSoilAnalysisRecord({
         id: input.id ?? createUuid(),
         fieldId: input.fieldId,
         analysisDate: input.analysisDate,
@@ -2139,7 +2217,7 @@ export async function saveSoilAnalysis(
         costTry: sanitizedCost,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
-      };
+      });
 
       await targetDb.soil_analyses.put(record);
       savedRecord = record;
@@ -2255,7 +2333,7 @@ export async function recordFinancialEntries(
     async () => {
       // Genel işletme kaydı (tarla seçilmedi)
       if (input.fieldIds.length === 0) {
-        const rec: FinancialRecord = {
+        const rec: FinancialRecord = sanitizeFinancialRecord({
           id: createUuid(),
           recordType: input.recordType,
           category: input.category,
@@ -2268,7 +2346,7 @@ export async function recordFinancialEntries(
           notes: input.notes?.trim() || undefined,
           createdAt: now,
           updatedAt: now,
-        };
+        });
         await targetDb.financial_records.put(rec);
         created.push(rec);
         return;
@@ -2317,7 +2395,7 @@ export async function recordFinancialEntries(
           }
         }
 
-        const rec: FinancialRecord = {
+        const rec: FinancialRecord = sanitizeFinancialRecord({
           id: createUuid(),
           fieldId: share.fieldId,
           seasonId: resolvedSeasonId,
@@ -2337,7 +2415,7 @@ export async function recordFinancialEntries(
               : input.notes?.trim() || undefined,
           createdAt: now,
           updatedAt: now,
-        };
+        });
         await targetDb.financial_records.put(rec);
         created.push(rec);
       }

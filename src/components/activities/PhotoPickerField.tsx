@@ -8,6 +8,7 @@ import {
   compressImageFile,
   estimatePhotosTotalBytes,
 } from '../../utils/imageCompressor';
+import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
 
 interface PhotoPickerFieldProps {
   photos: FieldPhoto[];
@@ -205,6 +206,7 @@ export function PhotoPickerField({
                 </select>
                 <input
                   type="text"
+                  maxLength={CLOUD_SCHEMA_LIMITS.PHOTO_CAPTION_MAX}
                   aria-label="Fotoğraf açıklaması"
                   value={photo.caption ?? ''}
                   onChange={(e) =>

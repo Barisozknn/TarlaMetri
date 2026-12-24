@@ -143,4 +143,13 @@ describe('npkCalculator — Saf Azot (N), Fosfor (P₂O₅) ve Potasyum (K₂O) 
     expect(byField.rows[0].fieldName).toBe('Dere Boyu Tarla');
     expect(byField.totals.nitrogenPerDekarKg).toBe(14.3);
   });
+
+  it('Faz 3 (P3-3): gübre adındaki tarih kalıplarını (15.05.26, 12/04/25) yanlışlıkla N-P-K oranı saymaz', () => {
+    expect(parseFertilizerNpkRatio('Hümik Asit 15.05.26')).toBeNull();
+    expect(parseFertilizerNpkRatio('Deniz Yosunu 12/04/25')).toBeNull();
+    expect(parseFertilizerNpkRatio('Organik Sıvı 15.5.26')).toBeNull();
+    // Gerçek nokta ayırıcılı NPK formülleri hâlâ doğru tanınmalı
+    expect(parseFertilizerNpkRatio('13.24.12 Kompoze')).toEqual({ n: 13, p: 24, k: 12 });
+    expect(parseFertilizerNpkRatio('20.20.0 Taban')).toEqual({ n: 20, p: 20, k: 0 });
+  });
 });

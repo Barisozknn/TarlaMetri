@@ -210,4 +210,102 @@ describe('geoCalculations — Alan, Merkez ve "Hangi Tarlamdayım?" Testleri', (
     expect(findMergeCandidateField(legacyA, [legacyA, legacyB])?.id).toBe('b1');
     expect(findMergeCandidateField(legacyB, [legacyA, legacyB])?.id).toBe('a1');
   });
+
+  it('Faz 2 (P1-5): iç boşluklu (delikli) poligon, çok parçalı MultiPolygon ve U-şekli çift kol kesimini reddeder', () => {
+    // 1) İçinde boşluk (hole) bulunan poligon
+    const holedPolygon: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.502, 37.87],
+          [32.502, 37.872],
+          [32.5, 37.872],
+          [32.5, 37.87],
+        ],
+        [
+          [32.5005, 37.8705],
+          [32.5015, 37.8705],
+          [32.5015, 37.8715],
+          [32.5005, 37.8715],
+          [32.5005, 37.8705],
+        ],
+      ],
+    };
+    expect(splitPolygonByLine(holedPolygon, [32.501, 37.869], [32.501, 37.873])).toBeNull();
+
+    // 2) İki ayrı parçadan oluşan MultiPolygon
+    const multiPart: MultiPolygonGeometry = {
+      type: 'MultiPolygon',
+      coordinates: [
+        [
+          [
+            [32.5, 37.87],
+            [32.501, 37.87],
+            [32.501, 37.871],
+            [32.5, 37.871],
+            [32.5, 37.87],
+          ],
+        ],
+        [
+          [
+            [32.505, 37.87],
+            [32.506, 37.87],
+            [32.506, 37.871],
+            [32.505, 37.871],
+            [32.505, 37.87],
+          ],
+        ],
+      ],
+    };
+    expect(splitPolygonByLine(multiPart, [32.5005, 37.869], [32.5005, 37.872])).toBeNull();
+
+    // 3) Girintili U-şekli poligonu iki kolu birden yatay kesen doğru (sıfır genişlikli köprü artefaktı)
+    const uShape: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.504, 37.87],
+          [32.504, 37.874],
+          [32.503, 37.874],
+          [32.503, 37.871],
+          [32.501, 37.871],
+          [32.501, 37.874],
+          [32.5, 37.874],
+          [32.5, 37.87],
+        ],
+      ],
+    };
+    expect(splitPolygonByLine(uShape, [32.499, 37.8725], [32.505, 37.8725])).toBeNull();
+
+    // 4) Geçerli L-şekli tek kesim ve tek parçalı TKGM MultiPolygon hâlâ sorunsuz bölünebilmeli
+    const lShape: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.504, 37.87],
+          [32.504, 37.871],
+          [32.501, 37.871],
+          [32.501, 37.874],
+          [32.5, 37.874],
+          [32.5, 37.87],
+        ],
+      ],
+    };
+    const lSplit = splitPolygonByLine(lShape, [32.499, 37.8725], [32.505, 37.8725]);
+    expect(lSplit).not.toBeNull();
+    expect(
+      calculateAreaDekar(lSplit![0]) + calculateAreaDekar(lSplit![1]),
+    ).toBeCloseTo(calculateAreaDekar(lShape), 1);
+
+    const singlePartMulti: MultiPolygonGeometry = {
+      type: 'MultiPolygon',
+      coordinates: [samplePolygon.coordinates],
+    };
+    expect(
+      splitPolygonByLine(singlePartMulti, [32.50057, 37.869], [32.50057, 37.872]),
+    ).not.toBeNull();
+  });
 });

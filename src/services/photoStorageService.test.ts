@@ -83,4 +83,102 @@ describe('photoStorageService — Cloudflare R2 Worker Adaptörü', () => {
       }),
     ).rejects.toThrow(/HTTP 401.*Oturum süresi dolmuş/i);
   });
+
+  it('Faz 2 (P1-2): 401 döndüğünde Firebase ID token ı 1 kez forceRefresh=true ile yenileyip tekrar dener', async () => {
+    const getTokenSpy = vi.fn(async (forceRefresh?: boolean) =>
+      forceRefresh ? 'fresh-jwt' : 'stale-jwt',
+    );
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => ({ error: 'expired' }),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          storageUrl: 'https://tarlametri-photos.obaris2222.workers.dev/photos/ok.jpg',
+        }),
+      } as Response);
+
+    const uploader = createHttpPhotoUploader(
+      'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      fetchSpy,
+      getTokenSpy,
+    );
+
+    const url = await uploader.uploadPhoto({
+      userId: 'u1',
+      activityId: 'a1',
+      photoId: 'p1',
+      dataUrl: 'data:image/jpeg;base64,AAA',
+    });
+
+    expect(url).toBe('https://tarlametri-photos.obaris2222.workers.dev/photos/ok.jpg');
+    expect(getTokenSpy).toHaveBeenNthCalledWith(1, false);
+    expect(getTokenSpy).toHaveBeenNthCalledWith(2, true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('Faz 2 (P1-2): yanıt vermeyen R2 isteğini zaman aşımıyla iptal edip Türkçe hata fırlatır', async () => {
+    const hangingFetch = vi.fn(
+      (_url: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            const abortErr = new Error('Aborted');
+            abortErr.name = 'AbortError';
+            reject(abortErr);
+          });
+        }),
+    ) as unknown as typeof fetch;
+
+    const uploader = createHttpPhotoUploader(
+      'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      hangingFetch,
+      async () => 'jwt-ok',
+      30, // 30 ms test zaman aşımı
+    );
+
+    await expect(
+      uploader.uploadPhoto({
+        userId: 'u1',
+        activityId: 'a1',
+        photoId: 'p1',
+        dataUrl: 'data:image/jpeg;base64,AAA',
+      }),
+    ).rejects.toThrow(/zaman aşımına uğradı/i);
+  });
+
+  it('Faz 3 (P2-3): deletePhoto yalnızca yapılandırılmış Worker kökenindeki /photos/ adresine DELETE gönderir', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true }),
+    } as Response);
+
+    const uploader = createHttpPhotoUploader(
+      'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      fetchSpy,
+      async () => 'jwt-del',
+    );
+
+    // Farklı (3. taraf) kökene asla Bearer token gönderilmemeli
+    await uploader.deletePhoto?.('https://evil.example.com/photos/users/u1/a1/p1.jpg');
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Kendi Worker kökenine DELETE gitmeli
+    await uploader.deletePhoto?.(
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+    );
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledWith(
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+      expect.objectContaining({
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer jwt-del' },
+      }),
+    );
+  });
 });

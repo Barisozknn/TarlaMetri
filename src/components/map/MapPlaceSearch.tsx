@@ -126,7 +126,7 @@ export function MapPlaceSearch({
     <div
       ref={containerRef}
       data-testid="map-place-search-panel"
-      className="relative w-64 sm:w-72"
+      className="relative w-[min(16rem,calc(100vw-10.5rem))] sm:w-72"
     >
       <form
         onSubmit={(e) => {

@@ -1,4 +1,5 @@
 import { db, type TarlaMetriDatabase } from '../db/database';
+import { isValidIsoDateString } from '../utils/cloudSchemaLimits';
 import type {
   DailyWeatherPoint,
   FieldWeatherForecast,
@@ -6,29 +7,90 @@ import type {
 } from '../utils/sprayingAdvisor';
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 dakika taze önbellek
+export const WEATHER_FETCH_TIMEOUT_MS = 10_000; // 10 saniye ağ zaman aşımı
+
+function finiteOrNull(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function finiteOrDefault(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function createAbortError(): Error {
+  const err = new Error('İstek iptal edildi.');
+  err.name = 'AbortError';
+  return err;
+}
+
+async function fetchWeatherWithTimeout(
+  fetchFn: typeof fetch,
+  url: string,
+  externalSignal?: AbortSignal,
+  timeoutMs: number = WEATHER_FETCH_TIMEOUT_MS,
+): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw createAbortError();
+  }
+  if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+    return externalSignal ? fetchFn(url, { signal: externalSignal }) : fetchFn(url);
+  }
+
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    return await fetchFn(url, { signal: controller.signal });
+  } catch (err) {
+    if (externalSignal?.aborted) {
+      throw createAbortError();
+    }
+    if (timedOut || (err instanceof Error && err.name === 'AbortError')) {
+      throw new Error(
+        `Open-Meteo isteği zaman aşımına uğradı (${Math.round(timeoutMs / 1000)} sn).`,
+      );
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
 
 interface OpenMeteoRawResponse {
   latitude: number;
   longitude: number;
   hourly?: {
     time: string[];
-    temperature_2m: number[];
-    relative_humidity_2m: number[];
-    precipitation_probability: number[];
-    precipitation: number[];
-    wind_speed_10m: number[];
-    wind_direction_10m: number[];
-    soil_temperature_0cm?: number[];
-    weather_code: number[];
+    temperature_2m: (number | null)[];
+    relative_humidity_2m: (number | null)[];
+    precipitation_probability: (number | null)[];
+    precipitation: (number | null)[];
+    wind_speed_10m: (number | null)[];
+    wind_direction_10m: (number | null)[];
+    soil_temperature_0cm?: (number | null)[];
+    weather_code: (number | null)[];
   };
   daily?: {
     time: string[];
-    weather_code: number[];
-    temperature_2m_max: number[];
-    temperature_2m_min: number[];
-    precipitation_sum: number[];
-    precipitation_probability_max: number[];
-    wind_speed_10m_max: number[];
+    weather_code: (number | null)[];
+    temperature_2m_max: (number | null)[];
+    temperature_2m_min: (number | null)[];
+    precipitation_sum: (number | null)[];
+    precipitation_probability_max: (number | null)[];
+    wind_speed_10m_max: (number | null)[];
   };
 }
 
@@ -61,16 +123,23 @@ export function parseOpenMeteoResponse(
   if (raw.hourly && Array.isArray(raw.hourly.time)) {
     const h = raw.hourly;
     for (let i = 0; i < h.time.length; i++) {
+      const timeVal = h.time[i];
+      const tempC = finiteOrNull(h.temperature_2m?.[i]);
+      // Eksik/null sensör saatlerini 0°C olarak uydurma — güvenli biçimde atla
+      if (typeof timeVal !== 'string' || !timeVal || tempC === null) {
+        continue;
+      }
+      const soilTemp = finiteOrNull(h.soil_temperature_0cm?.[i]);
       hourly.push({
-        time: h.time[i],
-        temperatureC: h.temperature_2m?.[i] ?? 0,
-        humidityPercent: h.relative_humidity_2m?.[i] ?? 0,
-        windSpeedKmh: h.wind_speed_10m?.[i] ?? 0,
-        windDirectionDeg: h.wind_direction_10m?.[i] ?? 0,
-        precipitationMm: h.precipitation?.[i] ?? 0,
-        precipitationProbability: h.precipitation_probability?.[i] ?? 0,
-        soilTemperatureC: h.soil_temperature_0cm?.[i],
-        weatherCode: h.weather_code?.[i] ?? 0,
+        time: timeVal,
+        temperatureC: tempC,
+        humidityPercent: finiteOrDefault(h.relative_humidity_2m?.[i], 50),
+        windSpeedKmh: finiteOrDefault(h.wind_speed_10m?.[i], 0),
+        windDirectionDeg: finiteOrDefault(h.wind_direction_10m?.[i], 0),
+        precipitationMm: finiteOrDefault(h.precipitation?.[i], 0),
+        precipitationProbability: finiteOrDefault(h.precipitation_probability?.[i], 0),
+        soilTemperatureC: soilTemp !== null ? soilTemp : undefined,
+        weatherCode: finiteOrDefault(h.weather_code?.[i], 0),
       });
     }
   }
@@ -79,22 +148,37 @@ export function parseOpenMeteoResponse(
   if (raw.daily && Array.isArray(raw.daily.time)) {
     const d = raw.daily;
     for (let i = 0; i < d.time.length; i++) {
+      const dateVal = d.time[i];
+      const tempMax = finiteOrNull(d.temperature_2m_max?.[i]);
+      const tempMin = finiteOrNull(d.temperature_2m_min?.[i]);
+      // Null sıcaklık verisini 0°C sayıp sahte zirai don uyarısı üretme
+      if (
+        typeof dateVal !== 'string' ||
+        !dateVal ||
+        tempMax === null ||
+        tempMin === null
+      ) {
+        continue;
+      }
       daily.push({
-        date: d.time[i],
-        weatherCode: d.weather_code?.[i] ?? 0,
-        tempMaxC: d.temperature_2m_max?.[i] ?? 0,
-        tempMinC: d.temperature_2m_min?.[i] ?? 0,
-        precipitationSumMm: d.precipitation_sum?.[i] ?? 0,
-        precipitationProbabilityMax: d.precipitation_probability_max?.[i] ?? 0,
-        windSpeedMaxKmh: d.wind_speed_10m_max?.[i] ?? 0,
+        date: dateVal,
+        weatherCode: finiteOrDefault(d.weather_code?.[i], 0),
+        tempMaxC: tempMax,
+        tempMinC: tempMin,
+        precipitationSumMm: finiteOrDefault(d.precipitation_sum?.[i], 0),
+        precipitationProbabilityMax: finiteOrDefault(
+          d.precipitation_probability_max?.[i],
+          0,
+        ),
+        windSpeedMaxKmh: finiteOrDefault(d.wind_speed_10m_max?.[i], 0),
       });
     }
   }
 
   return {
     fieldId,
-    latitude: raw.latitude,
-    longitude: raw.longitude,
+    latitude: finiteOrDefault(raw.latitude, 0),
+    longitude: finiteOrDefault(raw.longitude, 0),
     fetchedAt,
     hourly,
     daily,
@@ -136,6 +220,8 @@ export async function fetchFieldWeather(
     forceRefresh?: boolean;
     targetDb?: TarlaMetriDatabase;
     fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    timeoutMs?: number;
   },
 ): Promise<WeatherFetchResult> {
   const targetDb = options?.targetDb ?? db;
@@ -157,7 +243,12 @@ export async function fetchFieldWeather(
 
   try {
     const url = buildOpenMeteoUrl(latitude, longitude);
-    const response = await fetchFn(url);
+    const response = await fetchWeatherWithTimeout(
+      fetchFn,
+      url,
+      options?.signal,
+      options?.timeoutMs ?? WEATHER_FETCH_TIMEOUT_MS,
+    );
     if (!response.ok) {
       throw new Error(`Open-Meteo HTTP ${response.status}`);
     }
@@ -177,6 +268,9 @@ export async function fetchFieldWeather(
       offlineFallback: false,
     };
   } catch (err) {
+    if (options?.signal?.aborted) {
+      throw err;
+    }
     if (cachedForecast) {
       return {
         forecast: cachedForecast,
@@ -259,6 +353,9 @@ function toIsoDate(d: Date): string {
 
 function addDaysIso(isoDate: string, deltaDays: number): string {
   const [y, m, d] = isoDate.slice(0, 10).split('-').map(Number);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d)) {
+    return toIsoDate(new Date());
+  }
   const dt = new Date(y, m - 1, d);
   dt.setDate(dt.getDate() + deltaDays);
   return toIsoDate(dt);
@@ -401,14 +498,21 @@ export async function fetchSeasonalRainfall(
     targetDb?: TarlaMetriDatabase;
     fetchImpl?: typeof fetch;
     today?: Date;
+    signal?: AbortSignal;
+    timeoutMs?: number;
   },
 ): Promise<SeasonalRainfallFetchResult> {
   const targetDb = options?.targetDb ?? db;
   const fetchFn = options?.fetchImpl ?? fetch;
   const todayIso = toIsoDate(options?.today ?? new Date());
 
-  const cleanStart = startDate.slice(0, 10);
-  const requestedEnd = endDate ? endDate.slice(0, 10) : todayIso;
+  const cleanStart = typeof startDate === 'string' ? startDate.trim().slice(0, 10) : '';
+  if (!isValidIsoDateString(cleanStart)) {
+    throw new Error('Geçersiz ekim tarihi nedeniyle sezonluk yağış hesaplanamadı.');
+  }
+
+  const rawEnd = typeof endDate === 'string' ? endDate.trim().slice(0, 10) : '';
+  const requestedEnd = rawEnd && isValidIsoDateString(rawEnd) ? rawEnd : todayIso;
   const effectiveEnd = requestedEnd > todayIso ? todayIso : requestedEnd;
 
   // Gelecek tarihli ekim kaydı için boş özet döndür
@@ -454,6 +558,7 @@ export async function fetchSeasonalRainfall(
     const dailyMap = new Map<string, number>();
     const archiveCutoff = addDaysIso(todayIso, -5);
     const archiveEnd = effectiveEnd < archiveCutoff ? effectiveEnd : archiveCutoff;
+    const timeoutMs = options?.timeoutMs ?? WEATHER_FETCH_TIMEOUT_MS;
 
     if (cleanStart <= archiveEnd) {
       const archiveUrl = buildOpenMeteoArchiveUrl(
@@ -462,7 +567,12 @@ export async function fetchSeasonalRainfall(
         cleanStart,
         archiveEnd,
       );
-      const res = await fetchFn(archiveUrl);
+      const res = await fetchWeatherWithTimeout(
+        fetchFn,
+        archiveUrl,
+        options?.signal,
+        timeoutMs,
+      );
       if (!res.ok) {
         throw new Error(`Open-Meteo Archive HTTP ${res.status}`);
       }
@@ -472,7 +582,12 @@ export async function fetchSeasonalRainfall(
 
     if (effectiveEnd > archiveCutoff) {
       const recentUrl = buildOpenMeteoRecentRainfallUrl(latitude, longitude, 7);
-      const res = await fetchFn(recentUrl);
+      const res = await fetchWeatherWithTimeout(
+        fetchFn,
+        recentUrl,
+        options?.signal,
+        timeoutMs,
+      );
       if (!res.ok) {
         throw new Error(`Open-Meteo Recent HTTP ${res.status}`);
       }
@@ -501,6 +616,9 @@ export async function fetchSeasonalRainfall(
       offlineFallback: false,
     };
   } catch (err) {
+    if (options?.signal?.aborted) {
+      throw err;
+    }
     if (cachedSummary) {
       return {
         summary: cachedSummary,
