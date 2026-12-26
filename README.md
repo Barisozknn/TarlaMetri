@@ -19,13 +19,14 @@
 ![Firebase](https://img.shields.io/badge/FIREBASE-AUTH_&_FIRESTORE-FFCA28?style=for-the-badge&logo=firebase&logoColor=black)
 ![Cloudflare R2](https://img.shields.io/badge/CLOUDFLARE-R2_WORKERS-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 ![Dexie](https://img.shields.io/badge/INDEXEDDB-DEXIE_4-10B981?style=for-the-badge&logo=databricks&logoColor=white)
-![Vitest](https://img.shields.io/badge/VITEST-322_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+![Capacitor](https://img.shields.io/badge/ANDROID_APK-CAPACITOR_9-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Vitest](https://img.shields.io/badge/VITEST-328_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-READY-5A0FC8?style=for-the-badge&logo=pwa&logoColor=white)
 ![Vercel](https://img.shields.io/badge/VERCEL-DEPLOYED-000000?style=for-the-badge&logo=vercel&logoColor=white)
 
 <br/>
 
-[🌐 Canlı Kullanım: tarla-metri.vercel.app →](https://tarla-metri.vercel.app)
+[🌐 Canlı Kullanım: tarla-metri.vercel.app →](https://tarla-metri.vercel.app) &nbsp;·&nbsp; [📱 Android Uygulaması (APK) İndir →](https://github.com/Barisozknn/TarlaMetri/releases/latest/download/TarlaMetri.apk)
 
 </div>
 
@@ -122,6 +123,12 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 - **KVKK Aydınlatma Kilidi & Güvenlik Sertleştirmesi:** 6698 sayılı KVKK kapsamında ilk açılış/giriş aydınlatma ve onay akışı; yerel önbelleği, bulut verilerini veya kullanıcı hesabını tek yerden kalıcı silme hakları; sıkılaştırılmış **CSP / HSTS** başlıkları (`vercel.json`), şema doğrulamalı **Firestore güvenlik kuralları** (`firebase/firestore.rules`) ve güvenli taşınabilir yedekleme (`.tarlametri.json` v3).
 - **PWA & Sürüm Güncelleme Bildirimi:** Harita karoları için Workbox önbellekleme, telefon/bilgisayara kurulum ve yeni sürüm yayınlandığında tek tıkla **Yenile** bildirimi.
 
+### 📱 Android Mobil Uygulaması (Capacitor 9 APK & Ücretsiz OTA Güncelleme)
+- **Bağımsız Android Uygulaması (`com.tarlametri.app`):** Mevcut React/Vite kod tabanı üzerine kurulu Capacitor 9 Android uygulaması; Chrome'a bağlı kalmadan tam ekran çalışır, kurulduğu andan itibaren çevrimdışı (IndexedDB + yerel varlıklar) açılır ve özel TarlaMetri uygulama ikonu ile açılış ekranı sunar.
+- **Native Donanım & Paylaşım Köprüleri:** Android yerel GPS izin ve konum takibi (`@capacitor/geolocation`), yerel kamera ve galeri seçici (`@capacitor/camera`), PDF / Excel / CSV / HTML rapor ve `.tarlametri.json` yedekleri için yerel **Kaydet & WhatsApp Paylaş** menüsü (`@capacitor/filesystem` + `@capacitor/share`), çentik/durum çubuğu (safe-area) uyumu (`@capacitor/status-bar`) ve Android donanım/kaydırma **Geri tuşu** desteği (`@capacitor/app`).
+- **Ücretsiz Otomatik Canlı Güncelleme (Self-Hosted OTA):** Her `git push` sonrası Vercel `npm run build:ota` ile SHA-256 doğrulamalı `/ota/manifest.json` ve `/ota/bundle.zip` üretir. Kurulu Android APK'ları `@capgo/capacitor-updater` ile **eski APK'yı silmeden / yeni APK indirmeden** arka planda güncellenir (hatalı güncellemede otomatik geri alma korumalı; Ayarlar'dan manuel *Güncellemeleri Denetle* destekli).
+- **Cihaza Duyarlı İndirme & Bulut APK Derleme:** Web sitesindeki *Android APK İndir* butonları yalnızca Android mobil tarayıcılarda görünür (bilgisayar ve iOS'ta gizli; kurulu APK içindeyse yerini sürüm ve güncelleme kontrol paneline bırakır). İmzalı Release APK'lar `.github/workflows/android-apk.yml` üzerinden otomatik derlenip GitHub Releases üzerinde yayınlanır.
+
 ---
 
 ## 🏗️ Sistem Mimarisi
@@ -129,7 +136,7 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 ```text
 TarlaMetri
 ├── UI Katmanı (React 19 + TypeScript + Tailwind CSS 4)
-│   ├── layout/      → AppShell, Sidebar, PwaUpdatePrompt
+│   ├── layout/      → AppShell, Sidebar, PwaUpdatePrompt, NativeUpdatePrompt
 │   ├── map/         → FarmMap (MapLibre GL), LayerSwitcher, MapPlaceSearch,
 │   │                  NdviOverlayControl, PolygonDrawer, LiveLocationControl
 │   ├── fields/      → FieldsTabContainer, FieldList, FieldDetailSheet, FieldNdviCard,
@@ -175,17 +182,24 @@ TarlaMetri
 │   ├── backupService.ts         → Güvenli sürümlü (.tarlametri.json v3) yedekleme ve geri yükleme
 │   ├── cloudSchemaLimits.ts     → İstemci/bulut alan sınırları ve kayıt sanitizasyonu
 │   ├── kvkkConsent.ts           → KVKK aydınlatma metni ve onay yönetimi
+│   ├── nativePlatform.ts        → Capacitor native GPS/kamera/paylaşım/Geri tuşu & Android tarayıcı köprüsü
 │   └── storageHealth.ts         → Tarayıcı kalıcı depolama (persist) ve kota sağlığı
 ├── Servis & Harici API Katmanı (src/services/)
 │   ├── weatherService.ts        → Open-Meteo Forecast & ERA5 Archive (önbellekli)
 │   ├── ndviService.ts           → Microsoft Planetary Computer Sentinel-2 L2A STAC & TiTiler NDVI
 │   ├── geocodingService.ts      → OpenStreetMap Nominatim (köy/ilçe arama & ters geocode)
 │   ├── photoStorageService.ts   → Opsiyonel Cloudflare R2 fotoğraf yükleme/okuma/silme istemcisi
+│   ├── nativeOtaUpdater.ts      → Capacitor APK için Vercel tabanlı SHA-256 doğrulamalı OTA güncelleyici
 │   └── syncService.ts           → Firebase Auth + Firestore artımlı (delta) senkronizasyon & hesap silme
 ├── Yerel Veritabanı Katmanı (src/db/)
 │   └── database.ts              → Dexie 4 (IndexedDB v7): fields, crop_seasons, field_activities,
 │                                  activity_photos, soil_analyses, financial_records, subsidy_records,
 │                                  machines, machine_logs, weather_cache, sync_deletions, sync_meta
+├── Android Mobil & OTA Katmanı
+│   ├── capacitor.config.ts      → Capacitor 9 yapılandırması (com.tarlametri.app, StatusBar, OTA ayarları)
+│   ├── android/                 → Native Android Gradle projesi, izinler, ikonlar ve açılış ekranları
+│   ├── scripts/generate-ota-bundle.mjs → Vercel build sonrası SHA-256 doğrulamalı OTA ZIP & manifest üreticisi
+│   └── .github/workflows/android-apk.yml → GitHub Actions otomatik imzalı Release APK & Releases yayını
 └── Bulut Altyapı & Güvenlik
     ├── firebase/firestore.rules → 8 koleksiyon için şema/tip/sınır doğrulamalı güvenlik kuralları
     └── cloudflare/r2-photo-worker/ → Firebase JWT (RS256) doğrulamalı R2 fotoğraf Worker'ı
@@ -199,6 +213,7 @@ TarlaMetri
 | --- | --- |
 | **Frontend Çekirdeği** | [React 19](https://react.dev/), [TypeScript 5.8](https://www.typescriptlang.org/), [Tailwind CSS 4](https://tailwindcss.com/) |
 | **Derleme & PWA** | [Vite 6](https://vite.dev/) & [vite-plugin-pwa 2](https://vite-pwa-org.netlify.app/) (Workbox Service Worker) |
+| **Android Mobil & OTA** | [Capacitor 9](https://capacitorjs.com/) (`android`, `app`, `camera`, `filesystem`, `geolocation`, `share`, `status-bar`) & [`@capgo/capacitor-updater`](https://github.com/Cap-go/capacitor-updater) (Self-Hosted OTA) |
 | **Harita & Coğrafi Analiz** | [MapLibre GL JS 5](https://maplibre.org/), [Turf.js](https://turfjs.org/), `@tmcw/togeojson`, `shpjs` |
 | **Uydu, Hava & Konum** | [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/) (Sentinel-2 L2A NDVI), [Open-Meteo API](https://open-meteo.com/) (Forecast + ERA5), OpenStreetMap Nominatim |
 | **Rapor & Belge Üretimi** | [ExcelJS 4](https://github.com/exceljs/exceljs) (`.xlsx`), [pdfmake 0.3](http://pdfmake.org/) (PDF) |
@@ -206,8 +221,8 @@ TarlaMetri
 | **Bulut & Kimlik Doğrulama** | [Firebase 13](https://firebase.google.com/) (Email/Password Auth & Cloud Firestore) |
 | **Harici Fotoğraf Depolama** | [Cloudflare Workers & R2](https://developers.cloudflare.com/r2/) (`cloudflare/r2-photo-worker`, opsiyonel) |
 | **İkonlar** | [Lucide React](https://lucide.dev/) |
-| **Test Altyapısı** | [Vitest 5](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**54 test dosyası / 322 test**) |
-| **Barındırma & Güvenlik** | [Vercel](https://vercel.com/) (`vercel.json` CSP, HSTS, Permissions-Policy & PWA önbellek yapılandırması) |
+| **Test Altyapısı** | [Vitest 5](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**56 test dosyası / 328 test**) |
+| **Barındırma, CI & Güvenlik** | [Vercel](https://vercel.com/) (`vercel.json` CSP, HSTS, OTA CORS & PWA önbellek yapılandırması) & GitHub Actions / Releases (imzalı Android APK) |
 
 ---
 
@@ -243,7 +258,7 @@ VITE_PHOTO_UPLOAD_ENDPOINT=https://tarlametri-photos.your-subdomain.workers.dev/
 # Geliştirme sunucusunu başlat (http://localhost:5173)
 npm run dev
 
-# Tüm birim, bileşen ve güvenlik testlerini çalıştır (54 dosya / 322 test)
+# Tüm birim, bileşen ve güvenlik testlerini çalıştır (56 dosya / 328 test)
 npm test
 
 # TypeScript tip kontrolü
@@ -252,18 +267,25 @@ npm run typecheck
 # Üretim derlemesi (TypeScript + Vite + PWA Service Worker)
 npm run build
 
+# Üretim derlemesi + Android OTA canlı güncelleme paketi (dist/ota/manifest.json & bundle.zip)
+npm run build:ota
+
+# Güncel web çıktısını Capacitor Android projesine senkronize et
+npm run cap:sync
+
 # Üretim paketini yerelde önizle
 npm run preview
 ```
 
 ---
 
-## ☁️ Vercel, Firebase & Cloudflare R2 Yayınlama
+## ☁️ Vercel, Firebase, Cloudflare R2 & Android APK Yayınlama
 
-1. **Vercel Ortam Değişkenleri:** Project Settings → Environment Variables bölümüne `.env.local` içindeki 6 adet `VITE_FIREBASE_*` değişkenini (ve kullanıyorsanız `VITE_PHOTO_UPLOAD_ENDPOINT` adresini) ekleyin.
+1. **Vercel Ortam Değişkenleri & OTA:** Project Settings → Environment Variables bölümüne `.env.local` içindeki 6 adet `VITE_FIREBASE_*` değişkenini (ve kullanıyorsanız `VITE_PHOTO_UPLOAD_ENDPOINT` adresini) ekleyin. `vercel.json` içindeki `npm run build:ota` komutu her yayında hem web/PWA sürümünü hem de Android OTA güncelleme paketini (`/ota/manifest.json` + `/ota/bundle.zip`) otomatik yayınlar.
 2. **Firestore Güvenlik Kuralları:** Proje içindeki [firebase/firestore.rules](firebase/firestore.rules) dosyasındaki şema doğrulamalı kuralları Firebase Console → Firestore Database → Rules alanına yapıştırıp yayınlayın (veya `firebase deploy --only firestore:rules`).
-3. **Yetkili Alan Adı:** Firebase Console → Authentication → Settings → Authorized domains listesine Vercel alan adınızı ekleyin.
-4. **Cloudflare R2 Fotoğraf Worker'ı (Opsiyonel):** Fotoğrafları Firestore dışında R2 nesne deposunda barındırmak isterseniz `cloudflare/r2-photo-worker/wrangler.jsonc` içindeki `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS` ve R2 bucket ayarlarını güncelleyip `wrangler deploy` ile yayınlayın.
+3. **Yetkili Alan Adı & API Anahtarı Kısıtlamaları:** Firebase Console → Authentication → Settings → Authorized domains listesine Vercel alan adınızı ekleyin. Google Cloud Console → APIs & Services → Credentials üzerinde Firebase Web API anahtarınız için HTTP yönlendirici (Website restrictions) kısıtlaması kullanıyorsanız Android APK giriş/senkronizasyonu için `https://localhost/*` ve `https://localhost` adreslerini izinli listeye ekleyin.
+4. **Cloudflare R2 Fotoğraf Worker'ı (Opsiyonel):** Fotoğrafları Firestore dışında R2 nesne deposunda barındırmak isterseniz `cloudflare/r2-photo-worker/wrangler.jsonc` içindeki `FIREBASE_PROJECT_ID`, `ALLOWED_ORIGINS` (Android APK için `https://localhost` dahil) ve R2 bucket ayarlarını güncelleyip `wrangler deploy` ile yayınlayın.
+5. **Android Release APK (GitHub Actions):** Depo ayarlarında (`Settings → Secrets and variables → Actions`) 4 imzalama sırrını (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) ve `VITE_*` ortam değişkenlerini tanımlayın. Yeni bir `v*` etiketi gönderildiğinde veya **Android APK Derle ve Yayınla** iş akışı manuel çalıştırıldığında imzalı `TarlaMetri.apk` otomatik derlenip GitHub Releases üzerinde yayınlanır; sonraki web değişiklikleri ise yeni APK gerektirmeden Vercel OTA üzerinden otomatik dağıtılır.
 
 ---
 
