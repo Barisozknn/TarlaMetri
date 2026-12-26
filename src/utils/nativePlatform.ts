@@ -20,6 +20,21 @@ export function isNativeAndroidApp(): boolean {
   }
 }
 
+/**
+ * Yalnızca Android cihazlardaki web tarayıcılarında (Chrome, Samsung Internet vb.) `true` döner.
+ * Bilgisayar (Windows/Mac/Linux), iPhone/iPad (iOS) ve kurulu Android APK içinde `false` döner.
+ */
+export function isAndroidWebBrowser(userAgent?: string): boolean {
+  if (isNativeApp()) return false;
+  const ua =
+    typeof userAgent === 'string'
+      ? userAgent
+      : typeof navigator !== 'undefined'
+        ? navigator.userAgent || ''
+        : '';
+  return /\bAndroid\b/i.test(ua);
+}
+
 function sanitizeFileName(rawName: string): string {
   const trimmed = rawName.trim();
   const safe = trimmed.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_');

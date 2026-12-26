@@ -13,7 +13,7 @@ import { NAV_ITEMS } from '../../constants/navigation';
 import { getAndroidApkDownloadUrl } from '../../services/nativeOtaUpdater';
 import type { SyncState } from '../../services/syncService';
 import type { TabId } from '../../types';
-import { isNativeApp } from '../../utils/nativePlatform';
+import { isAndroidWebBrowser } from '../../utils/nativePlatform';
 
 interface SidebarProps {
   activeTab: TabId;
@@ -107,7 +107,7 @@ export function Sidebar({
         : 'Çevrimiçi Hazır';
 
     const syncSubLabel = userEmail ? userEmail : 'Yerel Depolama';
-    const showApkLink = !isNativeApp();
+    const showApkLink = isAndroidWebBrowser();
     const apkUrl = getAndroidApkDownloadUrl();
 
     return (
