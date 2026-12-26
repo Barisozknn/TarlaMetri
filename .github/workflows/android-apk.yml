@@ -38,12 +38,10 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Android SDK kur
-        uses: android-actions/setup-android@v3
-
       - name: Android SDK lisanslarını onayla
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          SDK_MANAGER="${ANDROID_HOME:-/usr/local/lib/android/sdk}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDK_MANAGER" --licenses >/dev/null 2>&1 || true
 
       - name: Bağımlılıkları kur
         run: npm ci
