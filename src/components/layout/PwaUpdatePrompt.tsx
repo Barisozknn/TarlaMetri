@@ -5,7 +5,7 @@ import { isNativeApp } from '../../utils/nativePlatform';
 
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 dakika
 
-export function PwaUpdatePrompt() {
+function WebPwaUpdatePrompt() {
   const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
   const [updating, setUpdating] = useState(false);
 
@@ -24,7 +24,6 @@ export function PwaUpdatePrompt() {
   });
 
   useEffect(() => {
-    if (isNativeApp()) return;
     const checkForUpdates = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       void registrationRef.current?.update();
@@ -49,7 +48,7 @@ export function PwaUpdatePrompt() {
     };
   }, []);
 
-  if (isNativeApp() || !needRefresh) return null;
+  if (!needRefresh) return null;
 
   const handleRefreshClick = async () => {
     setUpdating(true);
@@ -115,4 +114,9 @@ export function PwaUpdatePrompt() {
       </div>
     </div>
   );
+}
+
+export function PwaUpdatePrompt() {
+  if (isNativeApp()) return null;
+  return <WebPwaUpdatePrompt />;
 }

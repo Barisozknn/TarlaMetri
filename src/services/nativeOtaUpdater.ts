@@ -136,11 +136,41 @@ let appReadyNotified = false;
 let inFlightCheck: Promise<NativeOtaCheckResult> | null = null;
 
 /**
+ * Native APK içinde PWA Service Worker (Workbox precache) kaydı varsa temizler;
+ * aksi hâlde Workbox eski index.html/JS dosyalarını önbellekten sunarak OTA
+ * "Şimdi Yenile" geçişini ilk yenilemede geciktirir. (Harita tile önbelleklerine dokunmaz.)
+ */
+export async function cleanupNativeServiceWorkerCache(): Promise<void> {
+  if (!isNativeApp()) return;
+  try {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      const registrations = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(registrations.map((reg) => reg.unregister()));
+    }
+  } catch {
+    // Sessizce geç
+  }
+  try {
+    if (typeof window !== 'undefined' && 'caches' in window) {
+      const keys = await window.caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key.startsWith('workbox-precache'))
+          .map((key) => window.caches.delete(key)),
+      );
+    }
+  } catch {
+    // Sessizce geç
+  }
+}
+
+/**
  * Uygulama açılışında native OTA eklentisine çalışan paketin sağlıklı olduğunu bildirir.
  * Çağrılmazsa plugin 10 sn içinde güvenlik gereği önceki sürüme geri döner.
  */
 export async function markNativeAppReady(): Promise<void> {
   if (!isNativeApp() || appReadyNotified) return;
+  void cleanupNativeServiceWorkerCache();
   try {
     const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
     await CapacitorUpdater.notifyAppReady();
@@ -295,6 +325,7 @@ export async function applyDownloadedNativeOtaUpdate(
   bundleId: string,
 ): Promise<void> {
   if (!isNativeApp()) return;
+  await cleanupNativeServiceWorkerCache();
   const { CapacitorUpdater } = await import('@capgo/capacitor-updater');
   await CapacitorUpdater.set({ id: bundleId });
 }
