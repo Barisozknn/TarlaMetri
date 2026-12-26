@@ -26,7 +26,7 @@ export function LiveLocationButton({
   const isWatching = status === 'watching';
 
   return (
-    <div className="flex flex-col items-end gap-1.5">
+    <div className="pointer-events-none flex flex-col items-end gap-1.5">
       <button
         type="button"
         onClick={onLocateClick}
@@ -38,7 +38,7 @@ export function LiveLocationButton({
         aria-pressed={isWatching}
         title="Konumuma Odaklan"
         className={[
-          'flex h-11 w-11 items-center justify-center rounded-xl border shadow-md backdrop-blur transition active:scale-95',
+          'pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border shadow-md backdrop-blur transition active:scale-95',
           isWatching && followUser
             ? 'border-blue-500 bg-blue-600 text-white shadow-blue-600/30 hover:bg-blue-700'
             : isWatching
@@ -56,7 +56,7 @@ export function LiveLocationButton({
       {isWatching && position && (
         <div
           data-testid="gps-accuracy-badge"
-          className="flex items-center gap-1.5 rounded-lg border border-blue-200/80 bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-blue-700 shadow-xs backdrop-blur"
+          className="pointer-events-auto flex items-center gap-1.5 rounded-lg border border-blue-200/80 bg-white/95 px-2 py-0.5 text-[11px] font-semibold text-blue-700 shadow-xs backdrop-blur"
         >
           <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true" />
           <span>±{Math.round(position.accuracy)} m</span>

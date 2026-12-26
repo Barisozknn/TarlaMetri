@@ -1586,12 +1586,12 @@ export function FarmMap({
             </div>
 
             {/* Sağ Grup: Mobilde en üstte Ürün Lejandı + hemen altında sağa yaslı alt alta 4 buton; masaüstünde 4 buton yatay + altta lejand */}
-            <div className="pointer-events-auto relative z-20 ml-auto flex shrink-0 flex-col items-end gap-1.5 sm:gap-2">
+            <div className="pointer-events-none relative z-20 ml-auto flex shrink-0 flex-col items-end gap-1.5 sm:gap-2">
               {/* Canlı Ürün Renk Lejandı: Mobilde sağ en üst köşede (order-1), masaüstünde 4 butonun altında (sm:order-2) */}
               {!ndviEnabled && colorMode === 'crop' && cropLegendItems.length > 0 && (
                 <div
                   data-testid="crop-color-legend"
-                  className="order-1 w-max max-w-[min(150px,calc(100vw-12.5rem))] rounded-xl border border-stone-200/80 bg-white/92 p-2 shadow-md backdrop-blur sm:order-2 sm:absolute sm:right-0 sm:top-full sm:z-10 sm:mt-2 sm:max-w-[200px] sm:p-2.5"
+                  className="pointer-events-auto order-1 w-max max-w-[min(150px,calc(100vw-12.5rem))] rounded-xl border border-stone-200/80 bg-white/92 p-2 shadow-md backdrop-blur sm:order-2 sm:absolute sm:right-0 sm:top-full sm:z-10 sm:mt-2 sm:max-w-[200px] sm:p-2.5"
                 >
                   <p className="text-[9.5px] font-bold uppercase tracking-wider text-stone-500 sm:text-[10px]">
                     Ürün Lejandı
@@ -1622,7 +1622,7 @@ export function FarmMap({
               {/* 4 Kontrol Butonu: Mobilde sağa yaslı alt alta (flex-col, order-2), masaüstünde yatay (sm:flex-row, sm:order-1) */}
               <div
                 data-testid="map-right-toolbar"
-                className="order-2 flex flex-col items-end gap-1.5 sm:order-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-2"
+                className="pointer-events-auto order-2 flex flex-col items-end gap-1.5 sm:order-1 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end sm:gap-2"
               >
                 <button
                   type="button"
@@ -1699,7 +1699,7 @@ export function FarmMap({
 
               {/* Uydu NDVI Kontrol Paneli: Mobilde 4 dikey butonun solunda ve üst satırın altında, masaüstünde 4 yatay butonun altında */}
               {ndviEnabled && (
-                <div className="absolute right-11 top-11 z-20 sm:right-0 sm:top-full sm:z-10 sm:mt-2">
+                <div className="pointer-events-auto absolute right-11 top-11 z-20 sm:right-0 sm:top-full sm:z-10 sm:mt-2">
                   <NdviOverlayControl
                     scenes={ndviScenes}
                     selectedSceneId={selectedNdviSceneId}
@@ -1717,8 +1717,8 @@ export function FarmMap({
           </div>
 
       {/* Sağ Orta / Alt: Yakınlaştır, Uzaklaştır, Pusula, Türkiye Görünümü & Canlı GPS (Mavi Nokta) */}
-      <div className="absolute bottom-12 right-3 z-20 flex flex-col items-end gap-2.5 sm:bottom-10">
-        <div className="flex flex-col overflow-hidden rounded-xl border border-stone-200/90 bg-white/95 shadow-md backdrop-blur">
+      <div className="pointer-events-none absolute bottom-12 right-3 z-20 flex flex-col items-end gap-2.5 sm:bottom-10">
+        <div className="pointer-events-auto flex flex-col overflow-hidden rounded-xl border border-stone-200/90 bg-white/95 shadow-md backdrop-blur">
           <button
             type="button"
             onClick={handleZoomIn}
