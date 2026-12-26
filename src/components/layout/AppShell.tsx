@@ -58,46 +58,48 @@ export function AppShell({
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden safe-area-bottom">
         {/* Üst Çubuk (Header) */}
-        <header className="safe-area-top z-20 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-3 backdrop-blur sm:px-5">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <header className="safe-area-top z-20 shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur">
+          <div className="flex h-16 items-center justify-between gap-3 px-3 sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Sol menüyü aç"
+                aria-expanded={mobileMenuOpen}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-stone-100 lg:hidden"
+              >
+                <Menu className="h-5 w-5" />
+              </button>
+
+              <div className="min-w-0">
+                <h1 className="truncate text-base font-bold tracking-tight text-stone-900 sm:text-lg">
+                  {currentNav.label}
+                </h1>
+                <p className="hidden truncate text-xs text-stone-500 sm:block">
+                  {currentNav.description}
+                </p>
+              </div>
+            </div>
+
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Sol menüyü aç"
-              aria-expanded={mobileMenuOpen}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-stone-100 lg:hidden"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'Aydınlık moda geç' : 'Karanlık moda geç'}
+              aria-pressed={isDark}
+              title={isDark ? 'Aydınlık Moda Geç' : 'Karanlık Moda Geç'}
+              data-testid="theme-toggle-button"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-700 shadow-2xs transition hover:bg-stone-100 active:scale-[0.98]"
             >
-              <Menu className="h-5 w-5" />
+              {isDark ? (
+                <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
+              ) : (
+                <Moon className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {isDark ? 'Aydınlık' : 'Karanlık'}
+              </span>
             </button>
-
-            <div className="min-w-0">
-              <h1 className="truncate text-base font-bold tracking-tight text-stone-900 sm:text-lg">
-                {currentNav.label}
-              </h1>
-              <p className="hidden truncate text-xs text-stone-500 sm:block">
-                {currentNav.description}
-              </p>
-            </div>
           </div>
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={isDark ? 'Aydınlık moda geç' : 'Karanlık moda geç'}
-            aria-pressed={isDark}
-            title={isDark ? 'Aydınlık Moda Geç' : 'Karanlık Moda Geç'}
-            data-testid="theme-toggle-button"
-            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-700 shadow-2xs transition hover:bg-stone-100 active:scale-[0.98]"
-          >
-            {isDark ? (
-              <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
-            ) : (
-              <Moon className="h-4 w-4 text-emerald-700" aria-hidden="true" />
-            )}
-            <span className="hidden sm:inline">
-              {isDark ? 'Aydınlık' : 'Karanlık'}
-            </span>
-          </button>
         </header>
 
         {/* Ana İçerik Alanı */}
