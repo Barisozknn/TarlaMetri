@@ -59,20 +59,20 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden safe-area-bottom">
         {/* Üst Çubuk (Header) */}
         <header className="safe-area-top z-20 shrink-0 border-b border-stone-200 bg-white/95 backdrop-blur">
-          <div className="flex h-16 items-center justify-between gap-3 px-3 sm:px-5">
-            <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex h-11 items-center justify-between gap-2.5 px-3 pb-1.5 pt-0.5 sm:h-16 sm:gap-3 sm:px-5 sm:py-0">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
                 aria-label="Sol menüyü aç"
                 aria-expanded={mobileMenuOpen}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-stone-100 lg:hidden"
+                className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-stone-200 bg-white text-stone-700 transition hover:bg-stone-100 sm:h-10 sm:w-10 lg:hidden"
               >
-                <Menu className="h-5 w-5" />
+                <Menu className="h-[18px] w-[18px] sm:h-5 sm:w-5" />
               </button>
 
               <div className="min-w-0">
-                <h1 className="truncate text-base font-bold tracking-tight text-stone-900 sm:text-lg">
+                <h1 className="truncate text-[15px] font-bold tracking-tight text-stone-900 sm:text-lg">
                   {currentNav.label}
                 </h1>
                 <p className="hidden truncate text-xs text-stone-500 sm:block">
@@ -88,7 +88,7 @@ export function AppShell({
               aria-pressed={isDark}
               title={isDark ? 'Aydınlık Moda Geç' : 'Karanlık Moda Geç'}
               data-testid="theme-toggle-button"
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 text-xs font-semibold text-stone-700 shadow-2xs transition hover:bg-stone-100 active:scale-[0.98]"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-2.5 text-xs font-semibold text-stone-700 shadow-2xs transition hover:bg-stone-100 active:scale-[0.98] sm:h-10 sm:px-3"
             >
               {isDark ? (
                 <Sun className="h-4 w-4 text-amber-400" aria-hidden="true" />
