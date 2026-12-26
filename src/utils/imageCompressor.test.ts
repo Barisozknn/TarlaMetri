@@ -23,9 +23,21 @@ describe('imageCompressor — Tarla Fotoğrafı Sıkıştırma Yardımcıları',
     });
   });
 
-  it('görsel olmayan dosyaları anlaşılır Türkçe hata ile reddeder', async () => {
+  it('görsel olmayan, SVG veya boş MIME li güvensiz dosyaları anlaşılır Türkçe hata ile reddeder', async () => {
     const textFile = new File(['hello'], 'notlar.txt', { type: 'text/plain' });
     await expect(compressImageFile(textFile)).rejects.toThrow(
+      /geçerli bir fotoğraf dosyası/i,
+    );
+
+    const svgFile = new File(['<svg><script>alert(1)</script></svg>'], 'zararli.svg', {
+      type: 'image/svg+xml',
+    });
+    await expect(compressImageFile(svgFile)).rejects.toThrow(
+      /geçerli bir fotoğraf dosyası/i,
+    );
+
+    const unknownFile = new File(['<html></html>'], 'sayfa.html', { type: '' });
+    await expect(compressImageFile(unknownFile)).rejects.toThrow(
       /geçerli bir fotoğraf dosyası/i,
     );
   });

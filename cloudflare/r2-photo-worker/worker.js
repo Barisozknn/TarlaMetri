@@ -7,7 +7,11 @@ const GOOGLE_JWKS_URL =
 const JWKS_REFRESH_COOLDOWN_URL = 'https://tarlametri.internal/jwks-force-cooldown';
 const MAX_REQUEST_BYTES = 1_200_000;
 const MAX_IMAGE_BINARY_BYTES = 800_000;
+const DEFAULT_MAX_PHOTOS_PER_USER = 250;
+const DEFAULT_MAX_BYTES_PER_USER = 50 * 1024 * 1024; // 50 MB
 const SAFE_SEGMENT_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const STRICT_PHOTO_KEY_RE =
+  /^users\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\/([A-Za-z0-9_-]{1,128})\.(jpg|png|webp)$/;
 const DATA_URL_RE = /^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=\s]+)$/;
 const VERCEL_PREVIEW_ORIGIN_RE =
   /^https:\/\/tarla-metri(?:-[a-z0-9-]+)?-obaris2222-sketchs-projects\.vercel\.app$/;
@@ -18,6 +22,129 @@ function safeDecodeObjectKey(rawSuffix) {
   } catch {
     return null;
   }
+}
+
+export function parseStrictPhotoKey(rawSuffix) {
+  if (typeof rawSuffix !== 'string' || rawSuffix.length === 0 || rawSuffix.length > 420) {
+    return null;
+  }
+  // Çift kodlanmış veya kaçışlı dizin ayırıcılarını reddet
+  if (/%2f|%5c|\.\./i.test(rawSuffix)) {
+    return null;
+  }
+  const decoded = safeDecodeObjectKey(rawSuffix);
+  if (!decoded || decoded.length > 360) {
+    return null;
+  }
+  const match = STRICT_PHOTO_KEY_RE.exec(decoded);
+  if (!match) return null;
+  return {
+    key: decoded,
+    uid: match[1],
+    activityId: match[2],
+    photoId: match[3],
+    ext: match[4],
+  };
+}
+
+export function detectImageMagicMime(bytes) {
+  if (!(bytes instanceof Uint8Array)) return null;
+  // JPEG: FF D8 FF
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function resolveQuotaLimits(env) {
+  const rawMaxPhotos = Number(env?.MAX_PHOTOS_PER_USER);
+  const rawMaxBytes = Number(env?.MAX_BYTES_PER_USER);
+  return {
+    maxPhotos:
+      Number.isFinite(rawMaxPhotos) && rawMaxPhotos > 0
+        ? Math.floor(rawMaxPhotos)
+        : DEFAULT_MAX_PHOTOS_PER_USER,
+    maxBytes:
+      Number.isFinite(rawMaxBytes) && rawMaxBytes > 0
+        ? Math.floor(rawMaxBytes)
+        : DEFAULT_MAX_BYTES_PER_USER,
+  };
+}
+
+async function checkUserQuota(bucket, uid, incomingKey, incomingBytes, env) {
+  const { maxPhotos, maxBytes } = resolveQuotaLimits(env);
+  const prefix = `users/${uid}/`;
+  let cursor;
+  let existingCount = 0;
+  let existingBytes = 0;
+
+  do {
+    const listed = await bucket.list({ prefix, cursor, limit: 500 });
+    const objects = Array.isArray(listed?.objects) ? listed.objects : [];
+    for (const obj of objects) {
+      // Aynı anahtarın üzerine yazma işleminde mevcut boyutu/adedi çift sayma
+      if (obj.key === incomingKey) continue;
+      existingCount += 1;
+      const objSize = typeof obj.size === 'number' && Number.isFinite(obj.size) ? obj.size : 0;
+      existingBytes += objSize;
+      if (existingCount + 1 > maxPhotos || existingBytes + incomingBytes > maxBytes) {
+        return {
+          allowed: false,
+          existingCount,
+          existingBytes,
+          maxPhotos,
+          maxBytes,
+        };
+      }
+    }
+    cursor = listed?.truncated ? listed.cursor : undefined;
+  } while (cursor);
+
+  const allowed = existingCount + 1 <= maxPhotos && existingBytes + incomingBytes <= maxBytes;
+  return {
+    allowed,
+    existingCount,
+    existingBytes,
+    maxPhotos,
+    maxBytes,
+  };
+}
+
+function rejectDisallowedOrigin(request, env) {
+  const origin = request.headers.get('Origin');
+  if (!origin) return null;
+  if (!resolveAllowedOrigin(request, env)) {
+    return jsonResponse({ error: 'İzin verilmeyen kaynak (Origin).' }, 403, request, env);
+  }
+  return null;
 }
 
 async function readJsonBodyWithLimit(request, maxBytes) {
@@ -302,51 +429,15 @@ export default {
       );
     }
 
-    // 1) Fotoğraf okuma (GET /photos/users/{uid}/{activityId}/{fileName})
+    // 1) Fotoğraf okuma — Yalnızca geçerli Firebase JWT taşıyan hesap sahibi kendi fotoğraflarını okuyabilir
     if (request.method === 'GET' && url.pathname.startsWith('/photos/')) {
-      const objectKey = safeDecodeObjectKey(url.pathname.slice('/photos/'.length));
-      if (
-        !objectKey ||
-        !objectKey.startsWith('users/') ||
-        objectKey.includes('..') ||
-        objectKey.length > 360
-      ) {
+      const parsedKey = parseStrictPhotoKey(url.pathname.slice('/photos/'.length));
+      if (!parsedKey) {
         return jsonResponse({ error: 'Geçersiz fotoğraf yolu.' }, 400, request, env);
       }
 
-      const object = await env.PHOTOS_BUCKET.get(objectKey);
-      if (!object) {
-        return jsonResponse({ error: 'Fotoğraf bulunamadı.' }, 404, request, env);
-      }
-
-      const headers = buildCorsHeaders(request, env);
-      object.writeHttpMetadata(headers);
-      if (!headers.get('Content-Type')) {
-        headers.set('Content-Type', 'image/jpeg');
-      }
-      headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-      headers.set('X-Content-Type-Options', 'nosniff');
-      headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
-      headers.set('ETag', object.httpEtag);
-
-      if (request.headers.get('If-None-Match') === object.httpEtag) {
-        return new Response(null, { status: 304, headers });
-      }
-
-      return new Response(object.body, { status: 200, headers });
-    }
-
-    // 1b) Tekil fotoğraf silme (DELETE /photos/users/{uid}/{activityId}/{fileName})
-    if (request.method === 'DELETE' && url.pathname.startsWith('/photos/')) {
-      const objectKey = safeDecodeObjectKey(url.pathname.slice('/photos/'.length));
-      if (
-        !objectKey ||
-        !objectKey.startsWith('users/') ||
-        objectKey.includes('..') ||
-        objectKey.length > 360
-      ) {
-        return jsonResponse({ error: 'Geçersiz fotoğraf yolu.' }, 400, request, env);
-      }
+      const originRejection = rejectDisallowedOrigin(request, env);
+      if (originRejection) return originRejection;
 
       let verifiedUid;
       try {
@@ -363,7 +454,64 @@ export default {
         );
       }
 
-      if (!objectKey.startsWith(`users/${verifiedUid}/`)) {
+      if (parsedKey.uid !== verifiedUid) {
+        return jsonResponse(
+          { error: 'Yalnızca kendi hesabınıza ait fotoğrafları görüntüleyebilirsiniz.' },
+          403,
+          request,
+          env,
+        );
+      }
+
+      const object = await env.PHOTOS_BUCKET.get(parsedKey.key);
+      if (!object) {
+        return jsonResponse({ error: 'Fotoğraf bulunamadı.' }, 404, request, env);
+      }
+
+      const headers = buildCorsHeaders(request, env);
+      object.writeHttpMetadata(headers);
+      if (!headers.get('Content-Type')) {
+        headers.set('Content-Type', 'image/jpeg');
+      }
+      headers.set('Cache-Control', 'private, no-store');
+      headers.set('Vary', 'Origin, Authorization');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      headers.set('ETag', object.httpEtag);
+
+      if (request.headers.get('If-None-Match') === object.httpEtag) {
+        return new Response(null, { status: 304, headers });
+      }
+
+      return new Response(object.body, { status: 200, headers });
+    }
+
+    // 1b) Tekil fotoğraf silme (DELETE /photos/users/{uid}/{activityId}/{fileName})
+    if (request.method === 'DELETE' && url.pathname.startsWith('/photos/')) {
+      const parsedKey = parseStrictPhotoKey(url.pathname.slice('/photos/'.length));
+      if (!parsedKey) {
+        return jsonResponse({ error: 'Geçersiz fotoğraf yolu.' }, 400, request, env);
+      }
+
+      const originRejection = rejectDisallowedOrigin(request, env);
+      if (originRejection) return originRejection;
+
+      let verifiedUid;
+      try {
+        verifiedUid = await verifyFirebaseIdToken(
+          request.headers.get('Authorization'),
+          env.FIREBASE_PROJECT_ID,
+        );
+      } catch (err) {
+        return jsonResponse(
+          { error: err instanceof Error ? err.message : 'Yetkisiz istek.' },
+          401,
+          request,
+          env,
+        );
+      }
+
+      if (parsedKey.uid !== verifiedUid) {
         return jsonResponse(
           { error: 'Yalnızca kendi hesabınıza ait fotoğrafları silebilirsiniz.' },
           403,
@@ -372,19 +520,22 @@ export default {
         );
       }
 
-      await env.PHOTOS_BUCKET.delete(objectKey);
+      await env.PHOTOS_BUCKET.delete(parsedKey.key);
       console.log(
         JSON.stringify({
           event: 'photo_deleted',
           uid: verifiedUid,
-          key: objectKey,
+          key: parsedKey.key,
         }),
       );
-      return jsonResponse({ ok: true, deletedKey: objectKey }, 200, request, env);
+      return jsonResponse({ ok: true, deletedKey: parsedKey.key }, 200, request, env);
     }
 
     // 2) Fotoğraf yükleme (POST /upload)
     if (request.method === 'POST' && url.pathname === '/upload') {
+      const originRejection = rejectDisallowedOrigin(request, env);
+      if (originRejection) return originRejection;
+
       let verifiedUid;
       try {
         verifiedUid = await verifyFirebaseIdToken(
@@ -460,13 +611,46 @@ export default {
         );
       }
 
+      const detectedMime = detectImageMagicMime(bytes);
+      if (!detectedMime || detectedMime !== contentType) {
+        return jsonResponse(
+          { error: 'Dosya içeriği geçerli bir JPG, PNG veya WebP görseli değil.' },
+          400,
+          request,
+          env,
+        );
+      }
+
       const ext = mimeToExt(contentType);
       const objectKey = `users/${verifiedUid}/${activityId}/${photoId}.${ext}`;
+
+      const quota = await checkUserQuota(
+        env.PHOTOS_BUCKET,
+        verifiedUid,
+        objectKey,
+        bytes.byteLength,
+        env,
+      );
+      if (!quota.allowed) {
+        const maxMb = Math.round(quota.maxBytes / (1024 * 1024));
+        return jsonResponse(
+          {
+            error: `Hesap fotoğraf depolama kotasına ulaşıldı (maks. ${quota.maxPhotos} fotoğraf / ${maxMb} MB). Eski fotoğrafları silerek yer açabilirsiniz.`,
+            quota: {
+              maxPhotos: quota.maxPhotos,
+              maxBytes: quota.maxBytes,
+            },
+          },
+          413,
+          request,
+          env,
+        );
+      }
 
       await env.PHOTOS_BUCKET.put(objectKey, bytes, {
         httpMetadata: {
           contentType,
-          cacheControl: 'public, max-age=31536000, immutable',
+          cacheControl: 'private, no-store',
         },
         customMetadata: {
           uid: verifiedUid,
@@ -499,6 +683,8 @@ export default {
 
     // 3) Kullanıcının tüm R2 fotoğraflarını temizleme (DELETE /user-photos)
     if (request.method === 'DELETE' && url.pathname === '/user-photos') {
+      const originRejection = rejectDisallowedOrigin(request, env);
+      if (originRejection) return originRejection;
       let verifiedUid;
       try {
         verifiedUid = await verifyFirebaseIdToken(

@@ -18,6 +18,10 @@ import type {
   TkgmInfo,
 } from '../types';
 import type { Geometry, Position } from '../types/geojson';
+import {
+  getPhotoUploadEndpoint,
+  isConfiguredWorkerPhotoUrl,
+} from '../services/photoStorageService';
 
 /**
  * Canlı `firebase/firestore.rules` şema sınırlarıyla birebir eşleşen tek doğruluk kaynağı.
@@ -143,6 +147,23 @@ const ALLOWED_MICRO_ELEMENT_KEYS = new Set([
 const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})?$/;
+export const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+export const SAFE_PHOTO_DATA_URL_RE =
+  /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=_\-\s]+$/i;
+export const MAX_PHOTO_DATA_URL_LENGTH = 300_000;
+
+export function sanitizeHexColor(
+  val: string | undefined | null,
+  fallback = '#eab308',
+): string {
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (SAFE_HEX_COLOR_RE.test(trimmed)) {
+      return trimmed;
+    }
+  }
+  return fallback;
+}
 
 export function clampOptionalString(
   val: string | undefined | null,
@@ -525,7 +546,6 @@ export function sanitizeFieldRecord(field: Field): Field {
   }
 
   return {
-    ...field,
     id: clampRequiredString(field.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'field'),
     customName: clampRequiredString(
       field.customName,
@@ -536,7 +556,7 @@ export function sanitizeFieldRecord(field: Field): Field {
     landUseType: safeLandUse,
     leaseInfo: safeOwnership === 'rented' ? sanitizeLeaseInfo(field.leaseInfo) : undefined,
     currentCrop: clampOptionalString(field.currentCrop, CLOUD_SCHEMA_LIMITS.CROP_NAME_MAX),
-    color: clampRequiredString(field.color, CLOUD_SCHEMA_LIMITS.COLOR_MAX, '#eab308'),
+    color: sanitizeHexColor(field.color, '#eab308'),
     tkgmInfo: sanitizeTkgmInfo(field.tkgmInfo),
     calculatedAreaDekar: clampRequiredNumber(
       field.calculatedAreaDekar,
@@ -555,7 +575,6 @@ export function sanitizeFieldRecord(field: Field): Field {
 
 export function sanitizeCropSeasonRecord(season: CropSeason): CropSeason {
   return {
-    ...season,
     id: clampRequiredString(season.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'season'),
     fieldId: clampRequiredString(season.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX, 'field'),
     seasonLabel: clampRequiredString(
@@ -639,6 +658,7 @@ export function sanitizeCropSeasonRecord(season: CropSeason): CropSeason {
 
 export function sanitizeFieldPhotos(photos?: FieldPhoto[]): FieldPhoto[] | undefined {
   if (!Array.isArray(photos) || photos.length === 0) return undefined;
+  const configuredEndpoint = getPhotoUploadEndpoint();
   const cleaned: FieldPhoto[] = [];
   for (const p of photos.slice(0, 3)) {
     if (!p || typeof p !== 'object') continue;
@@ -646,16 +666,29 @@ export function sanitizeFieldPhotos(photos?: FieldPhoto[]): FieldPhoto[] | undef
       p.tag && (ALLOWED_PHOTO_TAGS as readonly string[]).includes(p.tag)
         ? p.tag
         : undefined;
+    const rawStorageUrl = typeof p.storageUrl === 'string' ? p.storageUrl.trim() : '';
+    const isHttpsUrl =
+      rawStorageUrl.length >= 10 &&
+      rawStorageUrl.length <= CLOUD_SCHEMA_LIMITS.PHOTO_URL_MAX &&
+      /^https:\/\/.+/i.test(rawStorageUrl);
     const storageUrl =
-      typeof p.storageUrl === 'string' &&
-      p.storageUrl.length >= 10 &&
-      p.storageUrl.length <= CLOUD_SCHEMA_LIMITS.PHOTO_URL_MAX &&
-      /^https?:\/\/.+/i.test(p.storageUrl)
-        ? p.storageUrl
+      isHttpsUrl &&
+      (!configuredEndpoint ||
+        isConfiguredWorkerPhotoUrl(rawStorageUrl, configuredEndpoint))
+        ? rawStorageUrl
         : undefined;
+
+    const rawDataUrl = typeof p.dataUrl === 'string' ? p.dataUrl.trim() : '';
+    const safeDataUrl =
+      rawDataUrl.length > 0 &&
+      rawDataUrl.length <= MAX_PHOTO_DATA_URL_LENGTH &&
+      SAFE_PHOTO_DATA_URL_RE.test(rawDataUrl)
+        ? rawDataUrl
+        : '';
+
     cleaned.push({
       id: clampRequiredString(p.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'photo'),
-      dataUrl: typeof p.dataUrl === 'string' ? p.dataUrl : '',
+      dataUrl: safeDataUrl,
       storageUrl,
       tag,
       caption: clampOptionalString(p.caption, CLOUD_SCHEMA_LIMITS.PHOTO_CAPTION_MAX),
@@ -673,7 +706,6 @@ export function sanitizeActivityRecord(act: FieldActivity): FieldActivity {
     : 'observation';
 
   return {
-    ...act,
     id: clampRequiredString(act.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'act'),
     fieldId: clampRequiredString(act.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX, 'field'),
     seasonId: clampOptionalString(act.seasonId, CLOUD_SCHEMA_LIMITS.ID_MAX),
@@ -833,7 +865,6 @@ export function sanitizeSoilAnalysisRecord(soil: SoilAnalysis): SoilAnalysis {
   }
 
   return {
-    ...soil,
     id: clampRequiredString(soil.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'soil'),
     fieldId: clampRequiredString(soil.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX, 'field'),
     analysisDate: normalizeDateOnlyString(soil.analysisDate),
@@ -914,7 +945,6 @@ export function sanitizeSoilAnalysisRecord(soil: SoilAnalysis): SoilAnalysis {
 
 export function sanitizeFinancialRecord(rec: FinancialRecord): FinancialRecord {
   return {
-    ...rec,
     id: clampRequiredString(rec.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'fin'),
     fieldId: clampOptionalString(rec.fieldId, CLOUD_SCHEMA_LIMITS.ID_MAX),
     seasonId: clampOptionalString(rec.seasonId, CLOUD_SCHEMA_LIMITS.ID_MAX),

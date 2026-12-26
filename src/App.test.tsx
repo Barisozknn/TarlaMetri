@@ -3,6 +3,14 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { db } from './db/database';
 import App from './App';
 
+vi.mock('virtual:pwa-register/react', () => ({
+  useRegisterSW: () => ({
+    needRefresh: [false, vi.fn()],
+    offlineReady: [false, vi.fn()],
+    updateServiceWorker: vi.fn(),
+  }),
+}));
+
 vi.mock('maplibre-gl', () => {
   class MockMap {
     on() {

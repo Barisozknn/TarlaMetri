@@ -151,6 +151,7 @@ import type {
 } from './types';
 import type { PolygonGeometry } from './types/geojson';
 import { clearAllLocalData } from './utils/backupService';
+import { hasAcceptedKvkkConsent } from './utils/kvkkConsent';
 import {
   formatStorageErrorTR,
   requestPersistentStorage,
@@ -396,8 +397,10 @@ export function App() {
         setSyncState('idle');
         setLastSyncedAt(null);
 
-        if (isInitialCallback && !hasSeenFirstLaunchAuth()) {
-          markFirstLaunchAuthSeen();
+        if (
+          isInitialCallback &&
+          (!hasSeenFirstLaunchAuth() || !hasAcceptedKvkkConsent())
+        ) {
           setAuthIsFirstLaunch(true);
           setAuthModalOpen(true);
         }

@@ -19,6 +19,7 @@ import {
 import { useTheme } from '../../hooks/useTheme';
 import type { SyncState } from '../../services/syncService';
 import {
+  MAX_BACKUP_FILE_BYTES,
   clearAllLocalData,
   downloadBackupFile,
   restoreDatabaseBackup,
@@ -122,6 +123,14 @@ export function BackupManager({
   const handleRestoreFile = async (file: File) => {
     setErrorMessage(null);
     setStatusMessage(null);
+    if (typeof file.size === 'number' && file.size > MAX_BACKUP_FILE_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(1);
+      const maxMb = Math.round(MAX_BACKUP_FILE_BYTES / (1024 * 1024));
+      setErrorMessage(
+        `"${file.name}" yedek dosyası çok büyük (${sizeMb} MB). Maksimum yedek dosya boyutu ${maxMb} MB'dır.`,
+      );
+      return;
+    }
     try {
       const text = await file.text();
       const summary: RestoreSummary = await restoreDatabaseBackup(text, restoreMode);

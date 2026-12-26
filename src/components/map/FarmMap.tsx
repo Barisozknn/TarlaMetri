@@ -32,6 +32,11 @@ import {
   formatCoordinatesTR,
   splitPolygonByLine,
 } from '../../utils/geoCalculations';
+import {
+  normalizeDegrees,
+  shouldRecenterFollowCamera,
+  unwrapVisualAngle,
+} from '../../utils/gpsTracking';
 import type { ParsedParcel } from '../../utils/tkgmParser';
 import { FieldDetailSheet } from '../fields/FieldDetailSheet';
 import { LayerSwitcher } from './LayerSwitcher';
@@ -160,20 +165,43 @@ interface FarmMapProps {
   onOpenImport?: () => void;
 }
 
-function createBlueDotElement(): HTMLDivElement {
+interface BlueDotElements {
+  wrapper: HTMLDivElement;
+  headingEl: HTMLDivElement;
+}
+
+function createBlueDotElement(): BlueDotElements {
   const wrapper = document.createElement('div');
   wrapper.className = 'gps-blue-dot-wrapper';
+  wrapper.dataset.testid = 'gps-blue-dot';
+  wrapper.dataset.moving = 'false';
   wrapper.setAttribute('aria-label', 'Anlık konumunuz');
 
   const pulse = document.createElement('div');
   pulse.className = 'gps-blue-dot-pulse';
 
+  // Hareket hâlindeyken mavi noktanın ucunda beliren mavi yön oku + hafif yön hüzmesi
+  const headingEl = document.createElement('div');
+  headingEl.className = 'gps-blue-dot-heading';
+  headingEl.dataset.testid = 'gps-heading-arrow';
+  headingEl.setAttribute('aria-hidden', 'true');
+  headingEl.innerHTML =
+    '<svg viewBox="0 0 52 52" width="52" height="52" xmlns="http://www.w3.org/2000/svg">' +
+    '<defs><radialGradient id="tm-gps-cone" cx="50%" cy="50%" r="50%">' +
+    '<stop offset="15%" stop-color="#2563eb" stop-opacity="0.34"/>' +
+    '<stop offset="100%" stop-color="#2563eb" stop-opacity="0"/>' +
+    '</radialGradient></defs>' +
+    '<path d="M26 26 L13 5 A24 24 0 0 1 39 5 Z" fill="url(#tm-gps-cone)"/>' +
+    '<path d="M26 2.5 L32.5 13.5 L26 11 L19.5 13.5 Z" fill="#2563eb" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '</svg>';
+
   const core = document.createElement('div');
   core.className = 'gps-blue-dot-core';
 
   wrapper.appendChild(pulse);
+  wrapper.appendChild(headingEl);
   wrapper.appendChild(core);
-  return wrapper;
+  return { wrapper, headingEl };
 }
 
 function createFieldLabelElement(
@@ -337,6 +365,17 @@ export function FarmMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const blueDotMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const blueDotElementsRef = useRef<BlueDotElements | null>(null);
+  const blueDotHeadingStateRef = useRef<{
+    isMoving: boolean;
+    heading: number | null;
+    continuousVisualAngle: number | null;
+  }>({
+    isMoving: false,
+    heading: null,
+    continuousVisualAngle: null,
+  });
+  const lastFollowedCenterRef = useRef<[number, number] | null>(null);
   const fieldLabelMarkersMapRef = useRef<
     Map<
       string,
@@ -416,8 +455,34 @@ export function FarmMap({
 
   const { position, status, error, startTracking, clearError } = useGeolocation();
 
+  const syncBlueDotHeadingVisual = useCallback((mapBearing: number) => {
+    const els = blueDotElementsRef.current;
+    const hState = blueDotHeadingStateRef.current;
+    if (!els) return;
+
+    if (hState.isMoving && hState.heading !== null) {
+      const targetVisual = normalizeDegrees(hState.heading - mapBearing);
+      const unwrapped = unwrapVisualAngle(
+        hState.continuousVisualAngle,
+        targetVisual,
+      );
+      hState.continuousVisualAngle = unwrapped;
+      els.wrapper.dataset.moving = 'true';
+      els.wrapper.dataset.heading = String(Math.round(hState.heading));
+      els.headingEl.style.setProperty('--gps-heading-deg', `${unwrapped.toFixed(1)}deg`);
+      els.headingEl.classList.add('is-visible');
+    } else {
+      els.wrapper.dataset.moving = 'false';
+      delete els.wrapper.dataset.heading;
+      els.headingEl.classList.remove('is-visible');
+    }
+  }, []);
+
   useEffect(() => {
     followUserRef.current = followUser;
+    if (!followUser) {
+      lastFollowedCenterRef.current = null;
+    }
   }, [followUser]);
 
   // Dışarıdan "Haritada Elle Çiz" tetiklendiğinde çizim modunu aç
@@ -850,6 +915,7 @@ export function FarmMap({
       if (compassIconRef.current) {
         compassIconRef.current.style.transform = `rotate(${-currentBearing}deg)`;
       }
+      syncBlueDotHeadingVisual(currentBearing);
     };
 
     const handleMoveEnd = () => {
@@ -956,6 +1022,8 @@ export function FarmMap({
       drawEdgeMarkersRef.current = [];
       blueDotMarkerRef.current?.remove();
       blueDotMarkerRef.current = null;
+      blueDotElementsRef.current = null;
+      lastFollowedCenterRef.current = null;
       mapLoadedRef.current = false;
       map.remove();
       mapRef.current = null;
@@ -1276,7 +1344,7 @@ export function FarmMap({
     });
   }, [drawPoints, drawEdgeStats, interactionMode, mapReadyTick]);
 
-  // Canlı GPS Mavi Nokta ve Hassasiyet Halkası güncellemesi
+  // Canlı GPS Mavi Nokta, Hareket Yön Oku ve Hassasiyet Halkası güncellemesi
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !position) return;
@@ -1284,8 +1352,10 @@ export function FarmMap({
     const lngLat: [number, number] = [position.lng, position.lat];
 
     if (!blueDotMarkerRef.current) {
+      const elements = createBlueDotElement();
+      blueDotElementsRef.current = elements;
       blueDotMarkerRef.current = new maplibregl.Marker({
-        element: createBlueDotElement(),
+        element: elements.wrapper,
         anchor: 'center',
       })
         .setLngLat(lngLat)
@@ -1293,6 +1363,14 @@ export function FarmMap({
     } else {
       blueDotMarkerRef.current.setLngLat(lngLat);
     }
+
+    // Hareket yön okunu güncelle (dururken gizli, hareket hâlindeyken harita dönüş telafisiyle döner)
+    blueDotHeadingStateRef.current.isMoving = position.isMoving;
+    blueDotHeadingStateRef.current.heading = position.resolvedHeading;
+    if (!position.isMoving) {
+      blueDotHeadingStateRef.current.continuousVisualAngle = null;
+    }
+    syncBlueDotHeadingVisual(lastViewRef.current.bearing);
 
     if (mapLoadedRef.current) {
       const accuracySource = map.getSource(GPS_ACCURACY_SOURCE_ID) as
@@ -1313,21 +1391,29 @@ export function FarmMap({
       }
     }
 
-    if (followUser) {
+    // Takip modunda kamera yalnızca anlamlı yer değiştirmede (≥ 8 m) kayar; 1–3 m GPS gürültüsünde harita oynamaz
+    if (
+      followUser &&
+      shouldRecenterFollowCamera(lastFollowedCenterRef.current, lngLat, 8)
+    ) {
+      lastFollowedCenterRef.current = lngLat;
       const targetZoom = Math.max(map.getZoom(), 16);
       map.easeTo({
         center: lngLat,
         zoom: targetZoom,
-        duration: 750,
+        duration: 600,
       });
     }
-  }, [position, followUser]);
+  }, [position, followUser, syncBlueDotHeadingVisual]);
 
   const handleLocateClick = useCallback(() => {
     setFollowUser(true);
+    lastFollowedCenterRef.current = null;
     if (status === 'watching' && position && mapRef.current) {
+      const lngLat: [number, number] = [position.lng, position.lat];
+      lastFollowedCenterRef.current = lngLat;
       mapRef.current.flyTo({
-        center: [position.lng, position.lat],
+        center: lngLat,
         zoom: Math.max(mapRef.current.getZoom(), 16.5),
         duration: 900,
       });

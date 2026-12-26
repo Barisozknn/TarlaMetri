@@ -1,5 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createHttpPhotoUploader } from './photoStorageService';
+import {
+  createHttpPhotoUploader,
+  isConfiguredWorkerPhotoUrl,
+} from './photoStorageService';
 
 describe('photoStorageService — Cloudflare R2 Worker Adaptörü', () => {
   it('Firebase Auth Bearer token ile POST /upload çağrısı yapar ve storageUrl döndürür', async () => {
@@ -180,5 +183,80 @@ describe('photoStorageService — Cloudflare R2 Worker Adaptörü', () => {
         headers: { Authorization: 'Bearer jwt-del' },
       }),
     );
+  });
+
+  it('Faz 1 (Y-1): fetchPhotoDataUrl yalnızca yapılandırılmış Worker kökenine Bearer token gönderir, 401 de yeniler ve SVG/HTML yanıtlarını reddeder', async () => {
+    expect(
+      isConfiguredWorkerPhotoUrl(
+        'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+        'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      ),
+    ).toBe(true);
+    expect(
+      isConfiguredWorkerPhotoUrl(
+        'https://evil.example.com/photos/users/u1/a1/p1.jpg',
+        'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      ),
+    ).toBe(false);
+
+    const sampleBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer;
+    const getTokenSpy = vi.fn(async (forceRefresh?: boolean) =>
+      forceRefresh ? 'fresh-read-jwt' : 'stale-read-jwt',
+    );
+    const fetchSpy = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        headers: new Headers(),
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Type': 'image/jpeg' }),
+        arrayBuffer: async () => sampleBytes,
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'Content-Type': 'image/svg+xml' }),
+        arrayBuffer: async () => sampleBytes,
+      } as Response);
+
+    const uploader = createHttpPhotoUploader(
+      'https://tarlametri-photos.obaris2222.workers.dev/upload',
+      fetchSpy,
+      getTokenSpy,
+    );
+
+    // Yabancı köken reddedilmeli (Bearer token sızmamalı)
+    const foreignResult = await uploader.fetchPhotoDataUrl?.(
+      'https://evil.example.com/photos/users/u1/a1/p1.jpg',
+    );
+    expect(foreignResult).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Kendi kökeninde 401 -> token yenileme -> geçerli dataUrl
+    const dataUrl = await uploader.fetchPhotoDataUrl?.(
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+    );
+    expect(dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    expect(getTokenSpy).toHaveBeenNthCalledWith(1, false);
+    expect(getTokenSpy).toHaveBeenNthCalledWith(2, true);
+    expect(fetchSpy).toHaveBeenNthCalledWith(
+      2,
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+      expect.objectContaining({
+        method: 'GET',
+        headers: { Authorization: 'Bearer fresh-read-jwt' },
+        cache: 'no-store',
+      }),
+    );
+
+    // SVG Content-Type döndüren yanıt güvenlik gereği reddedilmeli
+    const svgResult = await uploader.fetchPhotoDataUrl?.(
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p2.jpg',
+    );
+    expect(svgResult).toBeNull();
   });
 });

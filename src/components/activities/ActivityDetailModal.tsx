@@ -55,7 +55,11 @@ export function ActivityDetailModal({
   const detailPhotoRefs = useMemo<PhotoRefItem[]>(() => {
     const rawAct = entry?.rawActivity;
     if (!rawAct?.photos || rawAct.photos.length === 0) return [];
-    return rawAct.photos.map((photo) => ({ activityId: rawAct.id, photo }));
+    return rawAct.photos.map((photo) => ({
+      activityId: rawAct.id,
+      fieldId: rawAct.fieldId,
+      photo,
+    }));
   }, [entry?.rawActivity]);
 
   const loadedPhotoUrls = useActivityPhotoUrls(detailPhotoRefs);
@@ -657,16 +661,23 @@ export function ActivityDetailModal({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
-            src={
-              activity
-                ? resolvePhotoSrc(activity.id, zoomedPhoto, loadedPhotoUrls)
-                : zoomedPhoto.dataUrl
-            }
-            alt={zoomedPhoto.caption || zoomedPhoto.tag || 'Tarla fotoğrafı'}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[82dvh] max-w-full rounded-2xl object-contain shadow-2xl"
-          />
+          {(() => {
+            const zoomedSrc = activity
+              ? resolvePhotoSrc(activity.id, zoomedPhoto, loadedPhotoUrls)
+              : zoomedPhoto.dataUrl;
+            return zoomedSrc ? (
+              <img
+                src={zoomedSrc}
+                alt={zoomedPhoto.caption || zoomedPhoto.tag || 'Tarla fotoğrafı'}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[82dvh] max-w-full rounded-2xl object-contain shadow-2xl"
+              />
+            ) : (
+              <div className="flex h-48 w-64 items-center justify-center rounded-2xl bg-stone-800 text-xs text-stone-300">
+                Fotoğraf yükleniyor...
+              </div>
+            );
+          })()}
           {(zoomedPhoto.tag || zoomedPhoto.caption) && (
             <p className="mt-3 text-xs text-white">
               <strong>{zoomedPhoto.tag}</strong>

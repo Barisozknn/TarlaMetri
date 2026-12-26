@@ -299,6 +299,8 @@ describe('exportReports — Türkçe Karakter Destekli CSV & Yazdırılabilir PD
     });
 
     expect(html).toContain('Özkan Çiftliği');
+    expect(html).toContain('Content-Security-Policy');
+    expect(html).toContain("default-src 'none'");
     expect(html).toContain('<svg');
     expect(html).toContain('Aylık Nakit Akışı');
     expect(html).toContain('Mar 2026');

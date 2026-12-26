@@ -165,14 +165,34 @@ export function PhotoCompareModal({
     const refs: PhotoRefItem[] = [];
     if (viewMode === 'gallery') {
       for (const item of visibleGalleryPhotos) {
-        refs.push({ activityId: item.activity.id, photo: item.photo });
+        refs.push({
+          activityId: item.activity.id,
+          fieldId: item.activity.fieldId,
+          photo: item.photo,
+        });
       }
     } else {
-      if (leftPhoto) refs.push({ activityId: leftPhoto.activity.id, photo: leftPhoto.photo });
-      if (rightPhoto) refs.push({ activityId: rightPhoto.activity.id, photo: rightPhoto.photo });
+      if (leftPhoto) {
+        refs.push({
+          activityId: leftPhoto.activity.id,
+          fieldId: leftPhoto.activity.fieldId,
+          photo: leftPhoto.photo,
+        });
+      }
+      if (rightPhoto) {
+        refs.push({
+          activityId: rightPhoto.activity.id,
+          fieldId: rightPhoto.activity.fieldId,
+          photo: rightPhoto.photo,
+        });
+      }
     }
     if (lightboxPhoto) {
-      refs.push({ activityId: lightboxPhoto.activity.id, photo: lightboxPhoto.photo });
+      refs.push({
+        activityId: lightboxPhoto.activity.id,
+        fieldId: lightboxPhoto.activity.fieldId,
+        photo: lightboxPhoto.photo,
+      });
     }
     return refs;
   }, [open, viewMode, visibleGalleryPhotos, leftPhoto, rightPhoto, lightboxPhoto]);
@@ -459,20 +479,28 @@ export function PhotoCompareModal({
                       ))}
                     </select>
                   </div>
-                  {slot.selected && (
-                    <>
-                      <img
-                        src={resolvePhotoSrc(
-                          slot.selected.activity.id,
-                          slot.selected.photo,
-                          loadedPhotoUrls,
+                  {slot.selected && (() => {
+                    const compareImgSrc = resolvePhotoSrc(
+                      slot.selected.activity.id,
+                      slot.selected.photo,
+                      loadedPhotoUrls,
+                    );
+                    return (
+                      <>
+                        {compareImgSrc ? (
+                          <img
+                            src={compareImgSrc}
+                            alt={slot.selected.photo.caption || slot.selected.fieldName}
+                            loading="lazy"
+                            decoding="async"
+                            onClick={() => setLightboxPhoto(slot.selected!)}
+                            className="h-64 w-full cursor-pointer bg-stone-200 object-cover sm:h-72"
+                          />
+                        ) : (
+                          <div className="flex h-64 w-full items-center justify-center bg-stone-200 text-xs text-stone-500 sm:h-72">
+                            Fotoğraf yükleniyor...
+                          </div>
                         )}
-                        alt={slot.selected.photo.caption || slot.selected.fieldName}
-                        loading="lazy"
-                        decoding="async"
-                        onClick={() => setLightboxPhoto(slot.selected!)}
-                        className="h-64 w-full cursor-pointer bg-stone-200 object-cover sm:h-72"
-                      />
                       <div className="p-3 text-xs">
                         <p className="font-bold text-stone-900">
                           {slot.selected.fieldName} • {slot.selected.seasonLabel}
@@ -488,8 +516,9 @@ export function PhotoCompareModal({
                           </p>
                         )}
                       </div>
-                    </>
-                  )}
+                      </>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
@@ -514,16 +543,25 @@ export function PhotoCompareModal({
           >
             <X className="h-5 w-5" />
           </button>
-          <img
-            src={resolvePhotoSrc(
+          {(() => {
+            const lightboxImgSrc = resolvePhotoSrc(
               lightboxPhoto.activity.id,
               lightboxPhoto.photo,
               loadedPhotoUrls,
-            )}
-            alt={lightboxPhoto.photo.caption || lightboxPhoto.fieldName}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[80dvh] max-w-full rounded-2xl object-contain shadow-2xl"
-          />
+            );
+            return lightboxImgSrc ? (
+              <img
+                src={lightboxImgSrc}
+                alt={lightboxPhoto.photo.caption || lightboxPhoto.fieldName}
+                onClick={(e) => e.stopPropagation()}
+                className="max-h-[80dvh] max-w-full rounded-2xl object-contain shadow-2xl"
+              />
+            ) : (
+              <div className="flex h-48 w-64 items-center justify-center rounded-2xl bg-stone-800 text-xs text-stone-300">
+                Fotoğraf yükleniyor...
+              </div>
+            );
+          })()}
           <div className="mt-3 text-center text-xs text-white">
             <p className="font-bold">
               {lightboxPhoto.fieldName} — {lightboxPhoto.seasonLabel} (

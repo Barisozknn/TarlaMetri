@@ -1,4 +1,5 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { CROP_SIM_OVERRIDES_STORAGE_KEY } from '../constants/cropEconomicsDefaults';
 import {
   TarlaMetriDatabase,
   addFields,
@@ -13,11 +14,13 @@ import {
   type FirestoreCollectionName,
 } from '../services/syncService';
 import {
+  LEGACY_R2_PHOTO_CACHE_NAME,
   clearAllLocalData,
   exportDatabaseBackup,
   parseAndValidateBackup,
   restoreDatabaseBackup,
 } from './backupService';
+import { REPORT_FARM_NAME_STORAGE_KEY } from './reportExportTypes';
 
 function sampleField(id: string, name: string): Field {
   return {
@@ -296,5 +299,62 @@ describe('backupService — .tarlametri.json Yedekleme ve Geri Yükleme Bütünl
     expect(await testDb.fields.get('f-keep')).toBeDefined();
     expect(await testDb.fields.get('f-extra')).toBeUndefined();
     expect(getCol('fields').get('f-extra')?._deleted).toBe(true);
+  });
+
+  it('Faz 1 (O-1): clearAllLocalData(purgeBrowserCaches) eski R2 Cache Storage ve kullanıcı localStorage kalıntılarını temizler, tema/KVKK yı korur', async () => {
+    window.localStorage.setItem(REPORT_FARM_NAME_STORAGE_KEY, 'Özkan Çiftliği');
+    window.localStorage.setItem(CROP_SIM_OVERRIDES_STORAGE_KEY, '{"sharedPricesByCropId":{}}');
+    window.localStorage.setItem('tarlametri-theme-v1', 'dark');
+    window.localStorage.setItem('tarlametri_kvkk_consent_v1', '{"version":"2026.1"}');
+
+    const deleteCacheSpy = vi.fn().mockResolvedValue(true);
+    const originalCaches = (globalThis as { caches?: CacheStorage }).caches;
+    Object.defineProperty(globalThis, 'caches', {
+      value: { delete: deleteCacheSpy },
+      configurable: true,
+    });
+
+    try {
+      await clearAllLocalData(testDb, { purgeBrowserCaches: true });
+      expect(deleteCacheSpy).toHaveBeenCalledWith(LEGACY_R2_PHOTO_CACHE_NAME);
+      expect(window.localStorage.getItem(REPORT_FARM_NAME_STORAGE_KEY)).toBeNull();
+      expect(window.localStorage.getItem(CROP_SIM_OVERRIDES_STORAGE_KEY)).toBeNull();
+      // Cihaz tercihleri (tema & KVKK bilgilendirme onayı) korunmalı
+      expect(window.localStorage.getItem('tarlametri-theme-v1')).toBe('dark');
+      expect(window.localStorage.getItem('tarlametri_kvkk_consent_v1')).toBe(
+        '{"version":"2026.1"}',
+      );
+    } finally {
+      Object.defineProperty(globalThis, 'caches', {
+        value: originalCaches,
+        configurable: true,
+      });
+    }
+  });
+
+  it('Faz 2 (O-3): yedek dosyası __proto__/ekstra alanları temizler ve 25 MB üstünü reddeder', () => {
+    const maliciousJson = JSON.stringify({
+      format: 'tarlametri-backup',
+      version: 3,
+      exportedAt: '2026-05-01T00:00:00Z',
+      data: {
+        fields: [
+          {
+            ...sampleField('f-sec', 'Güvenli Parsel'),
+            extraUnknownField: 'strip-me',
+          },
+        ],
+        crop_seasons: [],
+        field_activities: [],
+        soil_analyses: [],
+      },
+    }).replace('"extraUnknownField"', '"__proto__":{"polluted":true},"extraUnknownField"');
+
+    const validated = parseAndValidateBackup(maliciousJson);
+    expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
+    expect('extraUnknownField' in validated.data.fields[0]).toBe(false);
+
+    const oversized = ' '.repeat(25 * 1024 * 1024 + 16);
+    expect(() => parseAndValidateBackup(oversized)).toThrow(/maksimum boyutu/i);
   });
 });

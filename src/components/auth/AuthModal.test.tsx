@@ -8,7 +8,7 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
     clearKvkkConsent();
   });
 
-  it('ilk giriş modunda hoş geldiniz başlığını ve Kayıt Olmadan Devam Et butonunu gösterir', () => {
+  it('ilk giriş modunda KVKK onaylanmadan Kayıt Olmadan Devam Et ve kapatma devre dışıdır; onaylanınca aktif olur', () => {
     const onClose = vi.fn();
     render(
       <AuthModal
@@ -21,9 +21,22 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
 
     expect(screen.getByText("TarlaMetri'ye Hoş Geldiniz")).toBeInTheDocument();
     const skipBtn = screen.getByRole('button', { name: 'Kayıt Olmadan Devam Et' });
-    expect(skipBtn).toBeInTheDocument();
+    const closeBtn = screen.getByRole('button', { name: 'Giriş penceresini kapat' });
+    expect(skipBtn).toBeDisabled();
+    expect(closeBtn).toBeDisabled();
+
+    // KVKK onaylanmadan tıklama ve Escape pencereyi kapatmamalı
+    fireEvent.click(skipBtn);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+
+    // KVKK onay kutusu işaretlenince buton aktifleşmeli, tıklandığında onayı kaydedip kapatmalı
+    fireEvent.click(screen.getByLabelText('KVKK Aydınlatma Metnini onaylıyorum'));
+    expect(skipBtn).not.toBeDisabled();
+    expect(closeBtn).not.toBeDisabled();
 
     fireEvent.click(skipBtn);
+    expect(hasAcceptedKvkkConsent()).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -64,6 +77,8 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
     const kvkkDialog = screen.getByTestId('kvkk-info-modal');
     expect(kvkkDialog).toHaveTextContent(/6698 Sayılı Kanun/i);
     expect(kvkkDialog).toHaveTextContent(/Cloudflare R2/i);
+    expect(kvkkDialog).toHaveTextContent(/Microsoft Planetary Computer/i);
+    expect(kvkkDialog).toHaveTextContent(/Esri ArcGIS/i);
 
     // "Okudum, Onaylıyorum" tıklanınca onay kaydedilmeli ve KVKK kutusu bir daha çıkmamalı
     fireEvent.click(screen.getByRole('button', { name: /Okudum, Onaylıyorum/i }));

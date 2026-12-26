@@ -158,7 +158,11 @@ export function ActivityTimeline({
     for (const entry of visibleEntries) {
       if (!entry.rawActivity?.photos) continue;
       for (const photo of entry.rawActivity.photos) {
-        refs.push({ activityId: entry.rawActivity.id, photo });
+        refs.push({
+          activityId: entry.rawActivity.id,
+          fieldId: entry.rawActivity.fieldId,
+          photo,
+        });
       }
     }
     return refs;

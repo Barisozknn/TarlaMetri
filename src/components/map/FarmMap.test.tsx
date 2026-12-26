@@ -733,4 +733,110 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
 
     fetchSpy.mockRestore();
   });
+
+  it('sabit dururken GPS titremesini filtreler; hareket hâlindeyken mavi yön okunu açıp durunca gizler', () => {
+    render(<FarmMap fields={[testField]} />);
+    act(() => {
+      loadCallback?.();
+    });
+
+    fireEvent.click(
+      screen.getByRole('button', { name: /Canlı konum takibini başlat/i }),
+    );
+
+    const t0 = 1_700_000_000_000;
+    // 1. İlk sabit GPS kilidi
+    act(() => {
+      watchSuccessCb?.({
+        coords: {
+          latitude: 37.871,
+          longitude: 32.501,
+          accuracy: 8,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: 0,
+          toJSON: () => ({}),
+        },
+        timestamp: t0,
+        toJSON: () => ({}),
+      });
+    });
+
+    const blueDotMarker = createdMarkers.find(
+      (m) => m.element?.dataset.testid === 'gps-blue-dot',
+    );
+    expect(blueDotMarker?.element).toBeDefined();
+    const arrowEl = blueDotMarker!.element!.querySelector(
+      '[data-testid="gps-heading-arrow"]',
+    ) as HTMLDivElement;
+    expect(arrowEl).not.toBeNull();
+    expect(blueDotMarker!.element!.dataset.moving).toBe('false');
+    expect(arrowEl.classList.contains('is-visible')).toBe(false);
+
+    const callsAfterInitialFix = mockMarkerSetLngLat.mock.calls.length;
+    const easeCallsAfterInitialFix = mockEaseTo.mock.calls.length;
+
+    // 2. Dururken ~2 m GPS gürültüsü -> mavi nokta ve kamera HİÇ kıpırdamamalı
+    act(() => {
+      watchSuccessCb?.({
+        coords: {
+          latitude: 37.871018,
+          longitude: 32.50101,
+          accuracy: 9,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: 0.1,
+          toJSON: () => ({}),
+        },
+        timestamp: t0 + 1000,
+        toJSON: () => ({}),
+      });
+    });
+    expect(mockMarkerSetLngLat.mock.calls.length).toBe(callsAfterInitialFix);
+    expect(mockEaseTo.mock.calls.length).toBe(easeCallsAfterInitialFix);
+
+    // 3. Doğuya ~15 m hareket (3.5 m/s, heading 90°) -> mavi yön oku görünür ve 90° döner
+    act(() => {
+      watchSuccessCb?.({
+        coords: {
+          latitude: 37.871,
+          longitude: 32.50117,
+          accuracy: 7,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: 90,
+          speed: 3.5,
+          toJSON: () => ({}),
+        },
+        timestamp: t0 + 4000,
+        toJSON: () => ({}),
+      });
+    });
+    expect(blueDotMarker!.element!.dataset.moving).toBe('true');
+    expect(blueDotMarker!.element!.dataset.heading).toBe('90');
+    expect(arrowEl.classList.contains('is-visible')).toBe(true);
+    expect(arrowEl.style.getPropertyValue('--gps-heading-deg')).toBe('90.0deg');
+
+    // 4. Durduğunda mavi yön oku gizlenmeli
+    act(() => {
+      watchSuccessCb?.({
+        coords: {
+          latitude: 37.871,
+          longitude: 32.50117,
+          accuracy: 7,
+          altitude: null,
+          altitudeAccuracy: null,
+          heading: null,
+          speed: 0.1,
+          toJSON: () => ({}),
+        },
+        timestamp: t0 + 7000,
+        toJSON: () => ({}),
+      });
+    });
+    expect(blueDotMarker!.element!.dataset.moving).toBe('false');
+    expect(arrowEl.classList.contains('is-visible')).toBe(false);
+  });
 });

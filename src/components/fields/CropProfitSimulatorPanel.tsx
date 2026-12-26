@@ -121,6 +121,7 @@ export function buildPrintableSimulationHtml(
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;" />
   <title>TarlaMetri — Ne Eksem? Kârlılık Simülasyonu</title>
   <style>
     @page { size: A4 landscape; margin: 12mm; }

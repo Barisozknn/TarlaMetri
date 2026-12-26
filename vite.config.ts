@@ -42,6 +42,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       includeAssets: [
+        'theme-init.js',
         'icons/icon-192.svg',
         'icons/icon-512.svg',
         'icons/icon-192.png',
@@ -122,20 +123,6 @@ export default defineConfig({
               expiration: {
                 maxEntries: 400,
                 maxAgeSeconds: 60 * 60 * 24 * 14, // 14 gün
-              },
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-            },
-          },
-          {
-            urlPattern: /^https:\/\/tarlametri-photos\.[^/]+\.workers\.dev\/photos\/.*/i,
-            handler: 'CacheFirst',
-            options: {
-              cacheName: 'tarlametri-r2-photos',
-              expiration: {
-                maxEntries: 300,
-                maxAgeSeconds: 60 * 60 * 24 * 90, // 90 gün
               },
               cacheableResponse: {
                 statuses: [0, 200],

@@ -32,7 +32,7 @@ rules_version = '2';
 //   - landUseType: string (optional, 'cropland' | 'meadow' | 'pasture')
 //   - leaseInfo: map (optional: leaseType, annualRentTry?, rentPerDekarTry?, landlordSharePercent?, landlordName?)
 //   - currentCrop: string (optional, 0..120)
-//   - color: string (required, 1..32)
+//   - color: string (required, hex color '#RGB'.. '#RRGGBBAA', 4..9)
 //   - tkgmInfo: map (optional: il?, ilce?, mahalle?, ada?, parsel?, mevkii?, nitelik?, tapuAlanM2?)
 //   - calculatedAreaDekar: number (required, 0..100000000)
 //   - geometryJson: string (required, GeoJSON string, 20..400000)
@@ -78,8 +78,8 @@ rules_version = '2';
 //   - tillageDetails: map (optional)
 //   - cost: number (optional, 0..1000000000)
 //   - notes: string (optional, 0..5000)
-//   - photos: list<map> (optional, 0..3 items; each has id, dataUrl ('' or non-SVG data:image/* <= 300KB),
-//       optional storageUrl (http/https <= 2048), optional tag, optional caption (<= 300), takenAt)
+//   - photos: list<map> (optional, 0..3 items; each has id, dataUrl ('' or base64 JPEG/JPG/PNG/WebP <= 300KB),
+//       optional storageUrl (https <= 2048), optional tag, optional caption (<= 300), takenAt)
 //   - createdAt: string (required, ISO-8601 timestamp, immutable on active->active update)
 //   - updatedAt: string (required, ISO-8601 timestamp)
 //
@@ -241,7 +241,14 @@ service cloud.firestore {
       return url is string
         && url.size() >= 10
         && url.size() <= 2048
-        && (url.lower().matches('^https://.+') || url.lower().matches('^http://.+'));
+        && url.lower().matches('^https://.+');
+    }
+
+    function isValidHexColor(val) {
+      return val is string
+        && val.size() >= 4
+        && val.size() <= 9
+        && val.matches('^#[0-9a-fA-F]{3,8}$');
     }
 
     function isValidGeometryJson(val) {
@@ -252,16 +259,20 @@ service cloud.firestore {
         && val[val.size() - 1:val.size()] == '}';
     }
 
-    // Base64 image dataUrl (empty string when offloaded to storageUrl, or non-SVG data:image/* <= 300 KB)
+    // Base64 image dataUrl (empty string when offloaded to storageUrl, or base64 JPEG/JPG/PNG/WebP <= 300 KB)
     function isValidPhotoDataUrl(val) {
       return val is string
         && val.size() <= 300000
         && (
           val == ''
           || (
-            val.size() >= 18
-            && val[0:11].lower() == 'data:image/'
-            && val[0:14].lower() != 'data:image/svg'
+            val.size() >= 26
+            && (
+              val[0:23].lower() == 'data:image/jpeg;base64,'
+              || val[0:22].lower() == 'data:image/jpg;base64,'
+              || val[0:22].lower() == 'data:image/png;base64,'
+              || val[0:23].lower() == 'data:image/webp;base64,'
+            )
           )
         );
     }
@@ -409,7 +420,7 @@ service cloud.firestore {
         && (!('landUseType' in d) || d.landUseType in ['cropland', 'meadow', 'pasture'])
         && (!('leaseInfo' in d) || isValidLeaseInfo(d.leaseInfo))
         && isOptionalString(d, 'currentCrop', 120)
-        && isNonEmptyString(d.color, 32)
+        && isValidHexColor(d.color)
         && (!('tkgmInfo' in d) || isValidTkgmInfo(d.tkgmInfo))
         && isNumberInRange(d.calculatedAreaDekar, 0, 100000000)
         && isValidGeometryJson(d.geometryJson)

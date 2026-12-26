@@ -120,4 +120,59 @@ describe('cloudSchemaLimits — Firestore Rules Sınır Koruması ve Poligon Sad
       CLOUD_SCHEMA_LIMITS.PHOTO_CAPTION_MAX,
     );
   });
+
+  it('Faz 2 (O-2 / O-3 / O-5): bilinmeyen ekstra alanları temizler, hex dışı rengi sıfırlar ve http:// ile SVG dataUrl yi reddeder', () => {
+    const fieldWithExtra = {
+      id: 'f-extra',
+      customName: 'Güvenli Tarla',
+      ownershipType: 'own' as const,
+      color: 'red; background:url(javascript:alert(1))',
+      calculatedAreaDekar: 12,
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [[[26.5, 41.2], [26.51, 41.2], [26.51, 41.21], [26.5, 41.2]]],
+      },
+      center: [26.505, 41.205] as [number, number],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+      rogueInjectedKey: 'should-be-stripped',
+    } as unknown as Field;
+
+    const cleanField = sanitizeFieldRecord(fieldWithExtra);
+    expect(cleanField.color).toBe('#eab308');
+    expect('rogueInjectedKey' in cleanField).toBe(false);
+
+    const actWithUnsafePhotos = {
+      id: 'a-unsafe',
+      fieldId: 'f-extra',
+      activityType: 'observation' as const,
+      date: '2026-05-01',
+      photos: [
+        {
+          id: 'p-svg',
+          dataUrl: 'data:image/svg+xml;base64,PHN2Zz48c2NyaXB0Pjwvc2NyaXB0Pjwvc3ZnPg==',
+          storageUrl: 'http://insecure.example.com/photo.jpg',
+          takenAt: '2026-05-01T10:00:00Z',
+        },
+        {
+          id: 'p-ok',
+          dataUrl: 'data:image/jpeg;base64,/9j/4AAQSkZJRg==',
+          storageUrl: 'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+          takenAt: '2026-05-01T10:00:00Z',
+        },
+      ],
+      createdAt: '2026-05-01T00:00:00Z',
+      updatedAt: '2026-05-01T00:00:00Z',
+      unknownExtraProp: 123,
+    } as unknown as FieldActivity;
+
+    const cleanAct = sanitizeActivityRecord(actWithUnsafePhotos);
+    expect('unknownExtraProp' in cleanAct).toBe(false);
+    expect(cleanAct.photos?.[0].dataUrl).toBe('');
+    expect(cleanAct.photos?.[0].storageUrl).toBeUndefined();
+    expect(cleanAct.photos?.[1].dataUrl).toBe('data:image/jpeg;base64,/9j/4AAQSkZJRg==');
+    expect(cleanAct.photos?.[1].storageUrl).toBe(
+      'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
+    );
+  });
 });

@@ -3,8 +3,7 @@ import { getAuth, type Auth } from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   type Firestore,
 } from 'firebase/firestore';
 
@@ -73,13 +72,13 @@ export function getFirebaseServices(): {
     cachedApp = existing.length > 0 ? existing[0] : initializeApp(config);
     cachedAuth = getAuth(cachedApp);
     try {
+      // Çevrimdışı kalıcılık zaten Dexie (TarlaMetriDB) tarafından yönetildiği için Firestore SDK
+      // bellek içi önbellek kullanır; böylece çıkış/hesap silme sonrası ikinci bir IndexedDB kalıntısı kalmaz.
       cachedDb = initializeFirestore(cachedApp, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
+        localCache: memoryLocalCache(),
       });
     } catch {
-      // Örn. gizli sekme (IndexedDB kısıtlı) veya HMR yeniden başlatmada mevcut örneğe düş
+      // HMR yeniden başlatmada mevcut örneğe düş
       cachedDb = getFirestore(cachedApp);
     }
   }

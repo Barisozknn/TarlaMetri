@@ -1528,6 +1528,7 @@ export function ActivityFormModal({
 
             {/* Tarla Fotoğrafı / Gözlem Görseli Ekleme */}
             <PhotoPickerField
+              activityId={editingActivity?.id}
               photos={photos}
               onChange={setPhotos}
               defaultTag={

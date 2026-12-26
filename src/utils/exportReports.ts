@@ -65,6 +65,9 @@ const BRAND_LOGO_SVG = `<svg width="28" height="28" viewBox="0 0 32 32" xmlns="h
   <path d="M8 22C12 19 16 16 21 13" stroke="#14532d" stroke-width="1.8" stroke-linecap="round"/>
 </svg>`;
 
+const PRINT_HTML_CSP_META =
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src data:;" />';
+
 /**
  * Tarayıcı pop-up engelleyicisine takılmadan gizli <iframe> üzerinden doğrudan
  * A4 yazdırma / PDF olarak kaydetme penceresini açar.
@@ -452,6 +455,7 @@ export function buildPrintableReportHtml(
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  ${PRINT_HTML_CSP_META}
   <title>${farmName ? `${escapeHtml(farmName)} — ` : ''}TarlaMetri Tarla Geçmişi ve İstatistik Raporu</title>
   <style>
     @page { size: A4; margin: 12mm; }
@@ -641,6 +645,7 @@ export function buildPrintableFertilizerPrescriptionHtml(params: {
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  ${PRINT_HTML_CSP_META}
   <title>TarlaMetri Gübre Reçetesi — ${escapeHtml(field.customName)} (${escapeHtml(report.cropName)})</title>
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1c1917; margin: 22px; font-size: 12px; }
@@ -910,6 +915,7 @@ export function buildPrintableFinanceHtml(
 <html lang="tr">
 <head>
   <meta charset="UTF-8" />
+  ${PRINT_HTML_CSP_META}
   <title>${farmName ? `${escapeHtml(farmName)} — ` : ''}TarlaMetri Gelir, Gider ve Kârlılık Raporu</title>
   <style>
     @page { size: A4; margin: 12mm; }

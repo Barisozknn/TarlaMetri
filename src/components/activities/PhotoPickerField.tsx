@@ -1,6 +1,10 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Camera, ImagePlus, Trash2, Loader2, AlertCircle } from 'lucide-react';
 import { PHOTO_TAG_OPTIONS } from '../../constants/fertilizers';
+import {
+  resolvePhotoSrc,
+  useActivityPhotoUrls,
+} from '../../hooks/useActivityPhotoUrls';
 import type { FieldPhoto, PhotoTag } from '../../types';
 import {
   MAX_PHOTOS_PER_ACTIVITY,
@@ -14,6 +18,7 @@ interface PhotoPickerFieldProps {
   photos: FieldPhoto[];
   onChange: (next: FieldPhoto[]) => void;
   defaultTag?: PhotoTag;
+  activityId?: string;
 }
 
 function createPhotoId(): string {
@@ -27,11 +32,22 @@ export function PhotoPickerField({
   photos,
   onChange,
   defaultTag = 'Genel Gözlem',
+  activityId,
 }: PhotoPickerFieldProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const [processing, setProcessing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const effectiveActivityId = activityId ?? '__draft__';
+  const photoRefs = useMemo(
+    () =>
+      photos
+        .filter((p) => !p.dataUrl && Boolean(p.storageUrl))
+        .map((photo) => ({ activityId: effectiveActivityId, photo })),
+    [effectiveActivityId, photos],
+  );
+  const loadedPhotoUrls = useActivityPhotoUrls(photoRefs);
 
   const remainingSlots = Math.max(0, MAX_PHOTOS_PER_ACTIVITY - photos.length);
 
@@ -173,13 +189,26 @@ export function PhotoPickerField({
               className="overflow-hidden rounded-xl border border-stone-200 bg-white shadow-xs"
             >
               <div className="relative h-28 w-full bg-stone-100">
-                <img
-                  src={photo.dataUrl || photo.storageUrl || ''}
-                  alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-full w-full object-cover"
-                />
+                {(() => {
+                  const imgSrc = resolvePhotoSrc(
+                    effectiveActivityId,
+                    photo,
+                    loadedPhotoUrls,
+                  );
+                  return imgSrc ? (
+                    <img
+                      src={imgSrc}
+                      alt={photo.caption || photo.tag || 'Tarla fotoğrafı'}
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[11px] text-stone-400">
+                      Yükleniyor...
+                    </div>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => removePhoto(photo.id)}

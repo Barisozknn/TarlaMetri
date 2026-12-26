@@ -1,4 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  filterGpsPosition,
+  type StabilizedGpsState,
+} from '../utils/gpsTracking';
 
 export interface LiveGeoPosition {
   lng: number;
@@ -7,6 +11,10 @@ export interface LiveGeoPosition {
   heading: number | null;
   speed: number | null;
   timestamp: number;
+  /** Hareket hâlinde mi? (Sabit dururken GPS gürültüsü filtrelenir) */
+  isMoving: boolean;
+  /** Hareket hâlindeyken gösterilecek yumuşatılmış yön açısı (0–360°, Kuzey = 0°); dururken null */
+  resolvedHeading: number | null;
 }
 
 export type GeolocationStatus = 'idle' | 'locating' | 'watching' | 'error';
@@ -29,6 +37,7 @@ export function useGeolocation() {
   const [status, setStatus] = useState<GeolocationStatus>('idle');
   const [error, setError] = useState<string | null>(null);
   const watchIdRef = useRef<number | null>(null);
+  const stabilizedRef = useRef<StabilizedGpsState | null>(null);
 
   const stopTracking = useCallback(() => {
     if (
@@ -39,6 +48,7 @@ export function useGeolocation() {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
+    stabilizedRef.current = null;
     setStatus('idle');
   }, []);
 
@@ -51,6 +61,7 @@ export function useGeolocation() {
 
     setError(null);
     setStatus('locating');
+    stabilizedRef.current = null;
 
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
@@ -58,7 +69,8 @@ export function useGeolocation() {
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (geoPos) => {
-        setPosition({
+        const prev = stabilizedRef.current;
+        const next = filterGpsPosition(prev, {
           lng: geoPos.coords.longitude,
           lat: geoPos.coords.latitude,
           accuracy: geoPos.coords.accuracy,
@@ -66,6 +78,20 @@ export function useGeolocation() {
           speed: geoPos.coords.speed,
           timestamp: geoPos.timestamp,
         });
+        stabilizedRef.current = next;
+
+        if (next !== prev) {
+          setPosition({
+            lng: next.lng,
+            lat: next.lat,
+            accuracy: next.accuracy,
+            heading: next.heading,
+            speed: next.speed,
+            timestamp: next.timestamp,
+            isMoving: next.isMoving,
+            resolvedHeading: next.resolvedHeading,
+          });
+        }
         setStatus('watching');
         setError(null);
       },
@@ -76,7 +102,7 @@ export function useGeolocation() {
       {
         enableHighAccuracy: true,
         timeout: 15000,
-        maximumAge: 2000,
+        maximumAge: 1000,
       },
     );
   }, []);

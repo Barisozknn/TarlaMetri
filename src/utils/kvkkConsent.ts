@@ -1,5 +1,5 @@
 export const KVKK_CONSENT_STORAGE_KEY = 'tarlametri_kvkk_consent_v1';
-export const KVKK_POLICY_VERSION = '2026.1';
+export const KVKK_POLICY_VERSION = '2026.2';
 
 export interface KvkkConsentRecord {
   version: string;
@@ -34,6 +34,7 @@ export const KVKK_DISCLOSURE_SECTIONS: KvkkSection[] = [
       'Kayıt olmadan kullanımda tüm verileriniz yalnızca kendi cihazınızda (tarayıcı IndexedDB alanında) saklanır.',
       'Hesap bağladığınızda cihazlar arası yedekleme ve eşitleme amacıyla metin/sayısal kayıtlarınız Google Firebase (Authentication ve Cloud Firestore), eklediğiniz fotoğraflar ise Cloudflare R2 bulut altyapısında (yurt dışı sunucularda) şifreli bağlantı (HTTPS/TLS) üzerinden saklanır.',
       'Hava durumu ve köy/ilçe adı çözümlemesi için yalnızca tarla merkez koordinatı Open-Meteo ve OpenStreetMap Nominatim / BigDataCloud servislerine kimlik bilginiz olmadan iletilir.',
+      'Uydu Bitki Sağlığı (NDVI) katmanı veya parsel sağlık analizi açıldığında, seçili tarlanın sınır geometrisi/kapsam alanı kimlik bilginiz olmadan Microsoft Planetary Computer (Sentinel-2) servisine iletilir; harita altlıkları Esri ArcGIS ve OpenStreetMap sunucularından yüklenir.',
     ],
   },
   {

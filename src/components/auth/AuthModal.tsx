@@ -89,24 +89,54 @@ export function AuthModal({
     setSubmitting(false);
   }, [open, mode]);
 
+  const isKvkkPending = !kvkkAlreadyAccepted && !kvkkChecked;
+  const blockFirstLaunchDismiss = isFirstLaunch && isKvkkPending;
+
   useEffect(() => {
-    if (!open || showKvkkModal) return;
+    if (!open || showKvkkModal || blockFirstLaunchDismiss) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        if (isFirstLaunch && !kvkkAlreadyAccepted) {
+          saveKvkkConsent();
+          setKvkkAlreadyAccepted(true);
+        }
+        onClose();
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [open, showKvkkModal, onClose]);
+  }, [
+    open,
+    showKvkkModal,
+    blockFirstLaunchDismiss,
+    isFirstLaunch,
+    kvkkAlreadyAccepted,
+    onClose,
+  ]);
 
   if (!open) return null;
 
-  const needsKvkkConsent = mode !== 'reset' && !kvkkAlreadyAccepted;
+  const needsKvkkConsent = !kvkkAlreadyAccepted && (mode !== 'reset' || isFirstLaunch);
 
   const handleAcceptKvkkDirectly = () => {
     saveKvkkConsent();
     setKvkkAlreadyAccepted(true);
     setKvkkChecked(true);
     setErrorMsg(null);
+  };
+
+  const handleContinueWithoutAccount = () => {
+    if (isKvkkPending) {
+      setErrorMsg(
+        'Devam etmek için lütfen KVKK Aydınlatma Metnini okuyup onaylayın.',
+      );
+      return;
+    }
+    if (!kvkkAlreadyAccepted) {
+      saveKvkkConsent();
+      setKvkkAlreadyAccepted(true);
+    }
+    onClose();
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -199,9 +229,15 @@ export function AuthModal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            disabled={blockFirstLaunchDismiss}
+            onClick={isFirstLaunch ? handleContinueWithoutAccount : onClose}
             aria-label="Giriş penceresini kapat"
-            className="rounded-xl p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-700"
+            title={
+              blockFirstLaunchDismiss
+                ? 'Devam etmek için KVKK onayını işaretleyin'
+                : 'Giriş penceresini kapat'
+            }
+            className="rounded-xl p-2 text-stone-400 hover:bg-stone-100 hover:text-stone-700 disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-stone-400"
           >
             <X className="h-5 w-5" />
           </button>
@@ -369,13 +405,16 @@ export function AuthModal({
             <div className="border-t border-stone-200 pt-3.5 text-center">
               <button
                 type="button"
-                onClick={onClose}
-                className="flex h-10 w-full items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+                disabled={submitting || isKvkkPending}
+                onClick={handleContinueWithoutAccount}
+                className="flex h-10 w-full items-center justify-center rounded-xl border border-stone-300 bg-stone-50 text-xs font-semibold text-stone-700 transition hover:bg-stone-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Kayıt Olmadan Devam Et
               </button>
               <p className="mt-1.5 text-[11px] text-stone-400">
-                Dilediğiniz zaman Ayarlar &amp; Bulut sekmesinden giriş yapabilirsiniz.
+                {isKvkkPending
+                  ? 'Devam etmek için yukarıdaki KVKK onay kutusunu işaretleyin.'
+                  : 'Dilediğiniz zaman Ayarlar & Bulut sekmesinden giriş yapabilirsiniz.'}
               </p>
             </div>
           )}

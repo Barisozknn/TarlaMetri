@@ -52,7 +52,7 @@ export interface CropSimulatorOverridesStore {
 }
 
 export const CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v2';
-const LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v1';
+export const LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY = 'tarlametri_crop_sim_overrides_v1';
 
 export function buildCropSimOverrideKey(
   fieldId: string,

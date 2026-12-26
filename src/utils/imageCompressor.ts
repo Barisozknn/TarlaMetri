@@ -7,6 +7,17 @@ export const MAX_SINGLE_PHOTO_DATA_URL_BYTES = 220_000;
 export const MAX_TOTAL_ACTIVITY_PHOTOS_BYTES = 660_000;
 export const DEFAULT_IMAGE_DECODE_TIMEOUT_MS = 8_000;
 
+const ALLOWED_IMAGE_UPLOAD_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+const ALLOWED_IMAGE_UPLOAD_EXT_RE = /\.(jpe?g|png|webp)$/i;
+const SAFE_RASTER_DATA_URL_PREFIX_RE = /^data:image\/(?:jpeg|jpg|png|webp);base64,/i;
+const INVALID_IMAGE_TYPE_ERROR =
+  'Lütfen yalnızca geçerli bir fotoğraf dosyası (JPG, PNG, WebP) seçin.';
+
 /**
  * Bir Data URL string'inin yaklaşık bayt boyutunu hesaplar (ASCII/Base64 = 1 bayt/karakter).
  */
@@ -103,8 +114,13 @@ export async function compressImageFile(
     decodeTimeoutMs?: number;
   },
 ): Promise<string> {
-  if (file.type && !file.type.startsWith('image/')) {
-    throw new Error('Lütfen yalnızca geçerli bir fotoğraf dosyası (JPG, PNG, WebP) seçin.');
+  const normalizedMime = (file.type || '').trim().toLowerCase();
+  if (normalizedMime) {
+    if (!ALLOWED_IMAGE_UPLOAD_MIMES.has(normalizedMime)) {
+      throw new Error(INVALID_IMAGE_TYPE_ERROR);
+    }
+  } else if (!ALLOWED_IMAGE_UPLOAD_EXT_RE.test(file.name || '')) {
+    throw new Error(INVALID_IMAGE_TYPE_ERROR);
   }
 
   const rawDataUrl = await readFileAsDataUrl(file);
@@ -113,11 +129,18 @@ export async function compressImageFile(
   const maxBytes = options?.maxBytes ?? MAX_SINGLE_PHOTO_DATA_URL_BYTES;
   const decodeTimeoutMs = options?.decodeTimeoutMs ?? DEFAULT_IMAGE_DECODE_TIMEOUT_MS;
 
-  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+  const returnSafeRawFallback = (): string => {
+    if (!SAFE_RASTER_DATA_URL_PREFIX_RE.test(rawDataUrl)) {
+      throw new Error(INVALID_IMAGE_TYPE_ERROR);
+    }
     if (estimateDataUrlBytes(rawDataUrl) <= maxBytes) {
       return rawDataUrl;
     }
     throw buildOversizedPhotoError(estimateDataUrlBytes(rawDataUrl), maxBytes);
+  };
+
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return returnSafeRawFallback();
   }
 
   try {
@@ -161,7 +184,10 @@ export async function compressImageFile(
     if (bestResult && estimateDataUrlBytes(bestResult) <= maxBytes) {
       return bestResult;
     }
-    if (estimateDataUrlBytes(rawDataUrl) <= maxBytes) {
+    if (
+      SAFE_RASTER_DATA_URL_PREFIX_RE.test(rawDataUrl) &&
+      estimateDataUrlBytes(rawDataUrl) <= maxBytes
+    ) {
       return rawDataUrl;
     }
     throw buildOversizedPhotoError(
@@ -169,13 +195,14 @@ export async function compressImageFile(
       maxBytes,
     );
   } catch (err) {
-    if (err instanceof Error && err.message.includes('boyut sınırını aşıyor')) {
+    if (
+      err instanceof Error &&
+      (err.message.includes('boyut sınırını aşıyor') ||
+        err.message === INVALID_IMAGE_TYPE_ERROR)
+    ) {
       throw err;
     }
-    // Canvas veya görsel çözme desteklenmiyorsa yalnızca güvenli boyuttaki ham veriye izin ver
-    if (estimateDataUrlBytes(rawDataUrl) <= maxBytes) {
-      return rawDataUrl;
-    }
-    throw buildOversizedPhotoError(estimateDataUrlBytes(rawDataUrl), maxBytes);
+    // Canvas veya görsel çözme desteklenmiyorsa yalnızca güvenli MIME + boyuttaki ham veriye izin ver
+    return returnSafeRawFallback();
   }
 }

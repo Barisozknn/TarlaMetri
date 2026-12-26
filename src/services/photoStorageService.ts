@@ -18,9 +18,13 @@ export interface PhotoUploadRequest {
 
 export interface PhotoCloudUploader {
   uploadPhoto: (req: PhotoUploadRequest) => Promise<string>;
+  fetchPhotoDataUrl?: (storageUrl: string) => Promise<string | null>;
   deletePhoto?: (storageUrl: string) => Promise<void>;
   deleteAllUserPhotos?: () => Promise<void>;
 }
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const MAX_FETCHED_PHOTO_BYTES = 1_000_000;
 
 export function getPhotoUploadEndpoint(): string | null {
   const raw = (import.meta.env.VITE_PHOTO_UPLOAD_ENDPOINT as string | undefined)?.trim();
@@ -28,6 +32,40 @@ export function getPhotoUploadEndpoint(): string | null {
     return null;
   }
   return raw;
+}
+
+/**
+ * Verilen `storageUrl` adresinin uygulamanın yapılandırılmış Cloudflare R2 Worker
+ * kökenindeki korumalı `/photos/` uç noktasına ait olup olmadığını doğrular.
+ */
+export function isConfiguredWorkerPhotoUrl(
+  storageUrl?: string | null,
+  endpointOverride?: string | null,
+): boolean {
+  if (!storageUrl || typeof storageUrl !== 'string') return false;
+  const endpoint =
+    endpointOverride !== undefined ? endpointOverride : getPhotoUploadEndpoint();
+  if (!endpoint) return false;
+  try {
+    const targetUrl = new URL(storageUrl);
+    const endpointUrl = new URL(endpoint);
+    return (
+      targetUrl.origin === endpointUrl.origin &&
+      targetUrl.pathname.startsWith('/photos/')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...sub);
+  }
+  return btoa(binary);
 }
 
 export const PHOTO_UPLOAD_TIMEOUT_MS = 20_000;
@@ -135,6 +173,52 @@ export function createHttpPhotoUploader(
       return resolvedUrl;
     },
 
+    async fetchPhotoDataUrl(storageUrl) {
+      if (!isConfiguredWorkerPhotoUrl(storageUrl, endpoint)) {
+        return null;
+      }
+
+      const initialToken = await getIdToken(false);
+      if (!initialToken) return null;
+
+      const sendGet = (token: string) =>
+        fetchWithTimeout(
+          fetchImpl,
+          storageUrl,
+          {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${token}` },
+            cache: 'no-store',
+          },
+          timeoutMs,
+          `Bulut fotoğrafı indirme isteği zaman aşımına uğradı (${Math.round(timeoutMs / 1000)} sn).`,
+        );
+
+      let response = await sendGet(initialToken);
+      if (response.status === 401) {
+        const refreshedToken = await getIdToken(true);
+        if (refreshedToken && refreshedToken !== initialToken) {
+          response = await sendGet(refreshedToken);
+        }
+      }
+      if (!response.ok) return null;
+
+      const rawContentType = (response.headers?.get('Content-Type') ?? 'image/jpeg')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const mime = rawContentType === 'image/jpg' ? 'image/jpeg' : rawContentType;
+      if (!ALLOWED_IMAGE_MIMES.has(mime)) {
+        return null;
+      }
+
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength === 0 || buffer.byteLength > MAX_FETCHED_PHOTO_BYTES) {
+        return null;
+      }
+      return `data:${mime};base64,${uint8ArrayToBase64(new Uint8Array(buffer))}`;
+    },
+
     async deletePhoto(storageUrl) {
       let targetUrl: URL;
       let endpointUrl: URL;
@@ -217,6 +301,28 @@ export function createHttpPhotoUploader(
 export function getConfiguredPhotoUploader(): PhotoCloudUploader | null {
   const endpoint = getPhotoUploadEndpoint();
   return endpoint ? createHttpPhotoUploader(endpoint) : null;
+}
+
+/**
+ * Korumalı Cloudflare R2 fotoğrafını Firebase Auth Bearer token ile indirip
+ * güvenli `data:image/...;base64,...` biçiminde döndürür.
+ */
+export async function fetchAuthorizedPhotoDataUrl(
+  storageUrl: string,
+  uploaderOverride?: PhotoCloudUploader | null,
+): Promise<string | null> {
+  if (!storageUrl || typeof storageUrl !== 'string') return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  const uploader =
+    uploaderOverride !== undefined ? uploaderOverride : getConfiguredPhotoUploader();
+  if (!uploader?.fetchPhotoDataUrl) return null;
+
+  try {
+    return await uploader.fetchPhotoDataUrl(storageUrl);
+  } catch {
+    return null;
+  }
 }
 
 /**

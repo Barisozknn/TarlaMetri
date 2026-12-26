@@ -1,4 +1,8 @@
 import {
+  CROP_SIM_OVERRIDES_STORAGE_KEY,
+  LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY,
+} from '../constants/cropEconomicsDefaults';
+import {
   db,
   dehydrateActivityPhotos,
   hydrateActivityPhotos,
@@ -32,9 +36,22 @@ import {
   sanitizeSubsidyRecord,
 } from './cloudSchemaLimits';
 import { calculateAreaDekar, calculateCenter } from './geoCalculations';
+import { REPORT_FARM_NAME_STORAGE_KEY } from './reportExportTypes';
+
+export const LEGACY_R2_PHOTO_CACHE_NAME = 'tarlametri-r2-photos';
 
 export const BACKUP_FORMAT_SIGNATURE = 'tarlametri-backup';
 export const BACKUP_SCHEMA_VERSION = 3;
+/** Yedek dosyası üst boyut sınırı (25 MB) — tarayıcı sekme bellek taşması (DoS) koruması */
+export const MAX_BACKUP_FILE_BYTES = 25 * 1024 * 1024;
+/** Her veri tablosu için güvenli maksimum kayıt adedi */
+export const MAX_BACKUP_RECORDS_PER_TABLE = 10_000;
+
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function safeJsonParseBackup(raw: string): unknown {
+  return JSON.parse(raw, (key, value) => (FORBIDDEN_JSON_KEYS.has(key) ? undefined : value));
+}
 
 export interface TarlaMetriBackupFile {
   format: typeof BACKUP_FORMAT_SIGNATURE;
@@ -167,6 +184,13 @@ function isValidFieldGeometry(geom: unknown): geom is Geometry {
  * Geçersiz veya bozuk dosyada anlaşılır Türkçe hata fırlatır (veritabanına dokunmaz).
  */
 export function parseAndValidateBackup(rawText: string): TarlaMetriBackupFile {
+  if (rawText.length > MAX_BACKUP_FILE_BYTES) {
+    const maxMb = Math.round(MAX_BACKUP_FILE_BYTES / (1024 * 1024));
+    throw new Error(
+      `Yedek dosyası izin verilen maksimum boyutu (${maxMb} MB) aşıyor. Mevcut verileriniz korundu.`,
+    );
+  }
+
   const trimmed = rawText.trim();
   if (!trimmed) {
     throw new Error('Yedek dosyası boş.');
@@ -174,7 +198,7 @@ export function parseAndValidateBackup(rawText: string): TarlaMetriBackupFile {
 
   let parsed: unknown;
   try {
-    parsed = JSON.parse(trimmed);
+    parsed = safeJsonParseBackup(trimmed);
   } catch {
     throw new Error(
       'Yedek dosyası bozuk veya geçerli bir JSON formatında değil. Mevcut verileriniz korundu.',
@@ -207,6 +231,24 @@ export function parseAndValidateBackup(rawText: string): TarlaMetriBackupFile {
     throw new Error(
       'Yedek dosyasında zorunlu veri tabloları eksik veya bozuk. Mevcut verileriniz korundu.',
     );
+  }
+
+  const tableArrays: [string, unknown[] | undefined][] = [
+    ['Tarlalar', data.fields],
+    ['Ekim sezonları', data.crop_seasons],
+    ['İşlem kayıtları', data.field_activities],
+    ['Toprak analizleri', data.soil_analyses],
+    ['Finans kayıtları', Array.isArray(data.financial_records) ? data.financial_records : undefined],
+    ['Tarım destekleri', Array.isArray(data.subsidy_records) ? data.subsidy_records : undefined],
+    ['Makineler', Array.isArray(data.machines) ? data.machines : undefined],
+    ['Makine kayıtları', Array.isArray(data.machine_logs) ? data.machine_logs : undefined],
+  ];
+  for (const [label, arr] of tableArrays) {
+    if (arr && arr.length > MAX_BACKUP_RECORDS_PER_TABLE) {
+      throw new Error(
+        `Yedek dosyasındaki "${label}" tablosu güvenli kayıt sınırını (${MAX_BACKUP_RECORDS_PER_TABLE.toLocaleString('tr-TR')}) aşıyor. Mevcut verileriniz korundu.`,
+      );
+    }
   }
 
   const validatedFields: Field[] = [];
@@ -628,8 +670,34 @@ export async function restoreDatabaseBackup(
   };
 }
 
+/**
+ * Paylaşımlı cihazda çıkış, önbellek temizliği veya hesap silme sonrası kalıntı
+ * bırakabilecek tarayıcı önbelleklerini (eski Service Worker fotoğraf önbelleği +
+ * hesap/çiftlik bazlı localStorage kayıtları) temizler; tema ve KVKK onayı korunur.
+ */
+export async function purgeResidualUserBrowserCaches(): Promise<void> {
+  if (typeof caches !== 'undefined' && typeof caches.delete === 'function') {
+    try {
+      await caches.delete(LEGACY_R2_PHOTO_CACHE_NAME);
+    } catch {
+      // Cache Storage kısıtlı ortamlarda sessiz geç
+    }
+  }
+
+  if (typeof window !== 'undefined' && window.localStorage) {
+    try {
+      window.localStorage.removeItem(REPORT_FARM_NAME_STORAGE_KEY);
+      window.localStorage.removeItem(CROP_SIM_OVERRIDES_STORAGE_KEY);
+      window.localStorage.removeItem(LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY);
+    } catch {
+      // Depolama erişilemiyorsa sessiz geç
+    }
+  }
+}
+
 export async function clearAllLocalData(
   targetDb: TarlaMetriDatabase = db,
+  options?: { purgeBrowserCaches?: boolean },
 ): Promise<void> {
   await targetDb.transaction(
     'rw',
@@ -662,6 +730,10 @@ export async function clearAllLocalData(
       await targetDb.sync_meta.clear();
     },
   );
+
+  if (options?.purgeBrowserCaches ?? targetDb === db) {
+    await purgeResidualUserBrowserCaches();
+  }
 }
 
 export async function downloadBackupFile(): Promise<TarlaMetriBackupFile> {
