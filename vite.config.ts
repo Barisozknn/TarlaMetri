@@ -11,7 +11,7 @@ function resolveBundleVersion(): string {
   const pkg = JSON.parse(
     readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
   ) as { version?: string };
-  const baseVersion = pkg.version || '0.1.0';
+  const baseVersion = pkg.version || '1.0.0';
   const sha =
     process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
     process.env.GITHUB_SHA?.trim() ||

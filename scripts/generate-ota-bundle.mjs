@@ -49,7 +49,7 @@ function resolveBundleVersion() {
   if (fromEnv) return fromEnv;
 
   const pkg = JSON.parse(readFileSync(join(ROOT_DIR, 'package.json'), 'utf8'));
-  const baseVersion = pkg.version || '0.1.0';
+  const baseVersion = pkg.version || '1.0.0';
   const sha =
     process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
     process.env.GITHUB_SHA?.trim() ||
