@@ -19,6 +19,16 @@
   }
 }
 
+/* Mobil çentik (notch / status bar) ve alt gezinme çubuğu güvenli alanları.
+   Masaüstü ve standart web tarayıcılarında env(..., 0px) sıfır döner. */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
 /* İnce ve modern kaydırma çubuğu */
 ::-webkit-scrollbar {
   width: 6px;

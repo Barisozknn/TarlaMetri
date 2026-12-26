@@ -56,9 +56,9 @@ export function AppShell({
         userEmail={userEmail}
       />
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden safe-area-bottom">
         {/* Üst Çubuk (Header) */}
-        <header className="z-20 flex h-16 shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-3 backdrop-blur sm:px-5">
+        <header className="safe-area-top z-20 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-stone-200 bg-white/95 px-3 backdrop-blur sm:px-5">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <button
               type="button"

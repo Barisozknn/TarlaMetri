@@ -13,6 +13,10 @@ import {
   estimatePhotosTotalBytes,
 } from '../../utils/imageCompressor';
 import { CLOUD_SCHEMA_LIMITS } from '../../utils/cloudSchemaLimits';
+import {
+  captureNativePhotoFiles,
+  isNativeApp,
+} from '../../utils/nativePlatform';
 
 interface PhotoPickerFieldProps {
   photos: FieldPhoto[];
@@ -51,8 +55,8 @@ export function PhotoPickerField({
 
   const remainingSlots = Math.max(0, MAX_PHOTOS_PER_ACTIVITY - photos.length);
 
-  const handleFilesSelected = async (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
+  const handleFilesArray = async (inputFiles: File[]) => {
+    if (inputFiles.length === 0) return;
     setErrorMsg(null);
 
     if (remainingSlots <= 0) {
@@ -60,7 +64,7 @@ export function PhotoPickerField({
       return;
     }
 
-    const files = Array.from(fileList).slice(0, remainingSlots);
+    const files = inputFiles.slice(0, remainingSlots);
     setProcessing(true);
     try {
       const added: FieldPhoto[] = [];
@@ -89,6 +93,37 @@ export function PhotoPickerField({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Fotoğraf işlenirken hata oluştu.',
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleFilesSelected = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    await handleFilesArray(Array.from(fileList));
+  };
+
+  const handlePickTrigger = async (source: 'camera' | 'gallery') => {
+    if (!isNativeApp()) {
+      if (source === 'camera') {
+        cameraInputRef.current?.click();
+      } else {
+        galleryInputRef.current?.click();
+      }
+      return;
+    }
+
+    setErrorMsg(null);
+    setProcessing(true);
+    try {
+      const nativeFiles = await captureNativePhotoFiles(source, remainingSlots);
+      if (nativeFiles && nativeFiles.length > 0) {
+        await handleFilesArray(nativeFiles);
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Fotoğraf alınırken hata oluştu.',
       );
     } finally {
       setProcessing(false);
@@ -147,7 +182,7 @@ export function PhotoPickerField({
             <button
               type="button"
               disabled={processing}
-              onClick={() => cameraInputRef.current?.click()}
+              onClick={() => void handlePickTrigger('camera')}
               className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-teal-800 disabled:opacity-50"
             >
               {processing ? (
@@ -160,7 +195,7 @@ export function PhotoPickerField({
             <button
               type="button"
               disabled={processing}
-              onClick={() => galleryInputRef.current?.click()}
+              onClick={() => void handlePickTrigger('gallery')}
               className="inline-flex items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3 py-1.5 text-xs font-semibold text-teal-900 transition hover:bg-teal-50 disabled:opacity-50"
             >
               <ImagePlus className="h-3.5 w-3.5" />

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { syncNativeStatusBar } from '../utils/nativePlatform';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -31,6 +32,7 @@ export function applyThemeToDocument(theme: ThemeMode): void {
       theme === 'dark' ? '#0c1110' : '#14532d',
     );
   }
+  void syncNativeStatusBar(theme === 'dark');
 }
 
 export function useTheme() {

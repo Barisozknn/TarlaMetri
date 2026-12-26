@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
+import { isNativeApp } from '../../utils/nativePlatform';
 
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000; // 5 dakika
 
@@ -23,6 +24,7 @@ export function PwaUpdatePrompt() {
   });
 
   useEffect(() => {
+    if (isNativeApp()) return;
     const checkForUpdates = () => {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       void registrationRef.current?.update();
@@ -47,7 +49,7 @@ export function PwaUpdatePrompt() {
     };
   }, []);
 
-  if (!needRefresh) return null;
+  if (isNativeApp() || !needRefresh) return null;
 
   const handleRefreshClick = async () => {
     setUpdating(true);

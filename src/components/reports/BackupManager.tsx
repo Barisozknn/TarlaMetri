@@ -15,9 +15,17 @@ import {
   Moon,
   HardDrive,
   ShieldCheck,
+  Smartphone,
 } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
+import {
+  applyDownloadedNativeOtaUpdate,
+  checkAndDownloadNativeOtaUpdate,
+  getAndroidApkDownloadUrl,
+  getNativeAppVersionInfo,
+} from '../../services/nativeOtaUpdater';
 import type { SyncState } from '../../services/syncService';
+import { isNativeApp } from '../../utils/nativePlatform';
 import {
   MAX_BACKUP_FILE_BYTES,
   clearAllLocalData,
@@ -84,7 +92,53 @@ export function BackupManager({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [storageInfo, setStorageInfo] = useState<StorageHealthInfo | null>(null);
   const [showKvkkModal, setShowKvkkModal] = useState(false);
+  const [nativeVersionInfo, setNativeVersionInfo] = useState<{
+    nativeVersion: string;
+    webVersion: string;
+  } | null>(null);
+  const [otaCheckMessage, setOtaCheckMessage] = useState<string | null>(null);
+  const [readyOtaBundleId, setReadyOtaBundleId] = useState<string | null>(null);
+  const [checkingOta, setCheckingOta] = useState(false);
   const { isDark, setTheme } = useTheme();
+  const runningNative = isNativeApp();
+
+  useEffect(() => {
+    if (!runningNative) return;
+    let active = true;
+    void getNativeAppVersionInfo().then((info) => {
+      if (active && info) setNativeVersionInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, [runningNative]);
+
+  const handleManualOtaCheck = async () => {
+    setCheckingOta(true);
+    setOtaCheckMessage(null);
+    setReadyOtaBundleId(null);
+    try {
+      const res = await checkAndDownloadNativeOtaUpdate();
+      if (res.status === 'ota-ready') {
+        setReadyOtaBundleId(res.bundleId);
+        setOtaCheckMessage(
+          `Yeni sürüm (${res.version}) indirildi. Uygulamak için Yenile butonuna dokunun.`,
+        );
+      } else if (res.status === 'up-to-date') {
+        setOtaCheckMessage(`Uygulamanız güncel (${res.currentVersion}).`);
+      } else if (res.status === 'native-apk-required') {
+        setOtaCheckMessage(
+          `Yeni Android kurulum paketi gerekiyor (v${res.minNativeVersion}+). Güncel APK dosyasını indirip üzerine kurun.`,
+        );
+      } else if (res.status === 'skipped') {
+        setOtaCheckMessage('Güncelleme kontrolü için internet bağlantısı gerekiyor.');
+      } else {
+        setOtaCheckMessage(res.message);
+      }
+    } finally {
+      setCheckingOta(false);
+    }
+  };
 
   useEffect(() => {
     setConfirmClear(false);
@@ -825,6 +879,85 @@ export function BackupManager({
             </div>
           </div>
         )}
+      </section>
+
+      {/* Android Mobil Uygulama (Web'de APK indirme, APK içinde sürüm/güncelleme) */}
+      <section
+        data-testid="android-app-settings-section"
+        className="flex flex-col gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/40 px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-2.5">
+          <Smartphone
+            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
+            aria-hidden="true"
+          />
+          <div>
+            <h3 className="text-xs font-bold text-stone-900">
+              Android Mobil Uygulaması (APK)
+            </h3>
+            {runningNative ? (
+              <>
+                <p className="mt-0.5 text-[11px] text-stone-600">
+                  TarlaMetri Android uygulaması aktif
+                  {nativeVersionInfo
+                    ? ` · Paket v${nativeVersionInfo.nativeVersion} · Web v${nativeVersionInfo.webVersion}`
+                    : ''}
+                  . Yeni sürümler otomatik indirilir.
+                </p>
+                {otaCheckMessage && (
+                  <p className="mt-1 text-[11px] font-medium text-emerald-800">
+                    {otaCheckMessage}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="mt-0.5 text-[11px] text-stone-600">
+                Chrome&apos;a bağlı olmadan tam ekran çalışır; yerel GPS, kamera ve
+                WhatsApp rapor paylaşımı destekler. Yeni güncellemeleri otomatik alır.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {runningNative ? (
+            <>
+              {readyOtaBundleId && (
+                <button
+                  type="button"
+                  onClick={() => void applyDownloadedNativeOtaUpdate(readyOtaBundleId)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-emerald-950 shadow-xs transition hover:bg-amber-300"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Şimdi Yenile
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={checkingOta}
+                onClick={() => void handleManualOtaCheck()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-xs font-semibold text-emerald-900 transition hover:bg-emerald-50 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={['h-3.5 w-3.5', checkingOta ? 'animate-spin' : ''].join(' ')}
+                  aria-hidden="true"
+                />
+                {checkingOta ? 'Denetleniyor...' : 'Güncellemeleri Denetle'}
+              </button>
+            </>
+          ) : (
+            <a
+              href={getAndroidApkDownloadUrl()}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="settings-apk-download-link"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              TarlaMetri.apk İndir
+            </a>
+          )}
+        </div>
       </section>
 
       {/* KVKK & Gizlilik Bilgilendirmesi (Her zaman erişilebilir) */}

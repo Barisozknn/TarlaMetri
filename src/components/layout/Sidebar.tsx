@@ -7,10 +7,13 @@ import {
   WifiOff,
   Cloud,
   RefreshCw,
+  Smartphone,
 } from 'lucide-react';
 import { NAV_ITEMS } from '../../constants/navigation';
+import { getAndroidApkDownloadUrl } from '../../services/nativeOtaUpdater';
 import type { SyncState } from '../../services/syncService';
 import type { TabId } from '../../types';
+import { isNativeApp } from '../../utils/nativePlatform';
 
 interface SidebarProps {
   activeTab: TabId;
@@ -104,9 +107,37 @@ export function Sidebar({
         : 'Çevrimiçi Hazır';
 
     const syncSubLabel = userEmail ? userEmail : 'Yerel Depolama';
+    const showApkLink = !isNativeApp();
+    const apkUrl = getAndroidApkDownloadUrl();
 
     return (
-      <div className="border-t border-emerald-900/80 p-3">
+      <div className="space-y-2 border-t border-emerald-900/80 p-3">
+        {showApkLink && (
+          <a
+            href={apkUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="sidebar-apk-download-link"
+            title="Android Uygulamasını İndir (APK)"
+            className={[
+              'flex w-full items-center rounded-xl border border-emerald-700/70 bg-emerald-900/60 px-2.5 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-800 hover:text-white',
+              isCompact ? 'justify-center' : 'gap-2.5',
+            ].join(' ')}
+          >
+            <Smartphone
+              className="h-4 w-4 shrink-0 text-amber-300"
+              aria-hidden="true"
+            />
+            {!isCompact && (
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-semibold text-white">Android APK İndir</p>
+                <p className="truncate text-[10px] text-emerald-300/80">
+                  Otomatik güncellenen mobil uygulama
+                </p>
+              </div>
+            )}
+          </a>
+        )}
         <div
           className={[
             'flex items-center rounded-xl bg-emerald-950/70 px-2.5 py-2 text-xs',
@@ -231,7 +262,7 @@ export function Sidebar({
         aria-label="Mobil yan menü"
         aria-hidden={!mobileOpen}
         className={[
-          'fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col bg-emerald-950 text-white shadow-2xl transition-transform duration-200 ease-out lg:hidden',
+          'safe-area-top safe-area-bottom fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col bg-emerald-950 text-white shadow-2xl transition-transform duration-200 ease-out lg:hidden',
           mobileOpen ? 'translate-x-0' : '-translate-x-full',
         ].join(' ')}
       >

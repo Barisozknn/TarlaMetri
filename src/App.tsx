@@ -23,6 +23,7 @@ import { GeoJsonImportModal } from './components/fields/GeoJsonImportModal';
 import type { IrrigationMode } from './constants/agronomicStandards';
 import { FinanceTabContainer } from './components/finance/FinanceTabContainer';
 import { AppShell } from './components/layout/AppShell';
+import { NativeUpdatePrompt } from './components/layout/NativeUpdatePrompt';
 import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
 import { FarmMap } from './components/map/FarmMap';
 import { BackupManager } from './components/reports/BackupManager';
@@ -152,6 +153,7 @@ import type {
 import type { PolygonGeometry } from './types/geojson';
 import { clearAllLocalData } from './utils/backupService';
 import { hasAcceptedKvkkConsent } from './utils/kvkkConsent';
+import { registerNativeBackButtonHandler } from './utils/nativePlatform';
 import {
   formatStorageErrorTR,
   requestPersistentStorage,
@@ -245,6 +247,60 @@ export function App() {
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const firebaseConfigured = isFirebaseConfigured();
+
+  // Android donanım/kaydırma Geri tuşunu yakala: önce açık modalları kapat, sonra Harita sekmesine dön
+  useEffect(() => {
+    return registerNativeBackButtonHandler(() => {
+      if (photoJournalOpen) {
+        setPhotoJournalOpen(false);
+        setPhotoJournalFieldId(null);
+        return true;
+      }
+      if (authModalOpen && !authIsFirstLaunch) {
+        setAuthModalOpen(false);
+        return true;
+      }
+      if (financeModalOpen) {
+        setFinanceModalOpen(false);
+        return true;
+      }
+      if (soilFormOpen) {
+        setSoilFormOpen(false);
+        setEditingSoilAnalysis(null);
+        return true;
+      }
+      if (activityModalOpen) {
+        setActivityModalOpen(false);
+        setEditingActivity(null);
+        return true;
+      }
+      if (seasonModalOpen) {
+        setSeasonModalOpen(false);
+        setSeasonModalField(null);
+        return true;
+      }
+      if (importModalOpen) {
+        setImportModalOpen(false);
+        setManualDrawDraft(undefined);
+        return true;
+      }
+      if (activeTab !== 'map') {
+        setActiveTab('map');
+        return true;
+      }
+      return false;
+    });
+  }, [
+    activeTab,
+    activityModalOpen,
+    authIsFirstLaunch,
+    authModalOpen,
+    financeModalOpen,
+    importModalOpen,
+    photoJournalOpen,
+    seasonModalOpen,
+    soilFormOpen,
+  ]);
 
   // İlk açılışta eski localStorage kayıtlarını aktar, gömülü fotoğrafları ayır, bütünlüğü onar ve kalıcı depolama iste
   useEffect(() => {
@@ -1266,6 +1322,7 @@ export function App() {
       </AppErrorBoundary>
 
       <PwaUpdatePrompt />
+      <NativeUpdatePrompt />
     </>
   );
 }

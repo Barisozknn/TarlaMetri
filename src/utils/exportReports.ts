@@ -1,5 +1,10 @@
 import { ACTIVITY_TYPE_META } from '../constants/fertilizers';
 import type { Field, FinancialRecord, SoilAnalysis } from '../types';
+import {
+  isNativeApp,
+  saveOrShareBlobNative,
+  sharePrintableHtmlNative,
+} from './nativePlatform';
 import type { FertilizerAdviceReport } from './fertilizerAdvisor';
 import type {
   HistoryFilterCriteria,
@@ -73,6 +78,10 @@ const PRINT_HTML_CSP_META =
  * A4 yazdırma / PDF olarak kaydetme penceresini açar.
  */
 export function printHtmlViaHiddenIframe(html: string): boolean {
+  if (isNativeApp()) {
+    void sharePrintableHtmlNative(html);
+    return true;
+  }
   if (typeof document === 'undefined' || !document.body) return false;
   const iframe = document.createElement('iframe');
   iframe.setAttribute('aria-hidden', 'true');
@@ -165,6 +174,10 @@ export function downloadHistoryCsv(
 ): void {
   const csvContent = buildHistoryCsv(entries);
   const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  if (isNativeApp()) {
+    void saveOrShareBlobNative(blob, fileName, 'CSV Raporunu Paylaş veya Kaydet');
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -768,6 +781,10 @@ export function downloadFinanceCsv(
 ): void {
   const csv = buildFinanceCsv(records, fields);
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  if (isNativeApp()) {
+    void saveOrShareBlobNative(blob, fileName, 'Gelir/Gider CSV Dosyasını Paylaş');
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

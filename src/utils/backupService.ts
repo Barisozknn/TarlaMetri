@@ -2,6 +2,7 @@ import {
   CROP_SIM_OVERRIDES_STORAGE_KEY,
   LEGACY_CROP_SIM_OVERRIDES_STORAGE_KEY,
 } from '../constants/cropEconomicsDefaults';
+import { isNativeApp, saveOrShareBlobNative } from './nativePlatform';
 import {
   db,
   dehydrateActivityPhotos,
@@ -740,11 +741,20 @@ export async function downloadBackupFile(): Promise<TarlaMetriBackupFile> {
   const backup = await exportDatabaseBackup();
   const json = JSON.stringify(backup, null, 2);
   const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
   const dateStamp = new Date().toISOString().slice(0, 10);
+  const fileName = `tarlametri-yedek-${dateStamp}.tarlametri.json`;
+  if (isNativeApp()) {
+    await saveOrShareBlobNative(
+      blob,
+      fileName,
+      'TarlaMetri Yedeğini Paylaş veya Kaydet',
+    );
+    return backup;
+  }
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = `tarlametri-yedek-${dateStamp}.tarlametri.json`;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);

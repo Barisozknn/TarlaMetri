@@ -1,0 +1,134 @@
+name: Android APK Derle ve Yayınla
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'APK sürüm adı (örn. 1.0.0)'
+        required: false
+        default: '1.0.0'
+      publish_release:
+        description: 'GitHub Releases üzerinde yayınla (kalıcı imza anahtarı gerektirir)'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu indir
+        uses: actions/checkout@v4
+
+      - name: Node.js kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: JDK 21 kur
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Android SDK kur
+        uses: android-actions/setup-android@v3
+
+      - name: Android SDK lisanslarını onayla
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+
+      - name: Bağımlılıkları kur
+        run: npm ci
+
+      - name: Web paketini derle ve Capacitor Android ile eşitle
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_PHOTO_UPLOAD_ENDPOINT: ${{ secrets.VITE_PHOTO_UPLOAD_ENDPOINT }}
+        run: |
+          npm run build
+          npx cap sync android
+
+      - name: Sürüm bilgilerini ve imza anahtarını hazırla
+        id: meta
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW_TAG="${GITHUB_REF#refs/tags/}"
+            VERSION_NAME="${RAW_TAG#v}"
+            TAG_NAME="${RAW_TAG}"
+          else
+            VERSION_NAME="${{ inputs.version_name || '1.0.0' }}"
+            TAG_NAME="v${VERSION_NAME}"
+          fi
+
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "${KEYSTORE_B64}" | base64 --decode > "${RUNNER_TEMP}/tarlametri-release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${RUNNER_TEMP}/tarlametri-release.jks" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret tanımlı değil; test amaçlı debug APK derlenecek ve GitHub Releases güncellenmeyecek."
+          fi
+
+      - name: İmzalı Release APK derle
+        if: steps.meta.outputs.signed == 'true'
+        working-directory: android
+        env:
+          TARLAMETRI_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TARLAMETRI_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          TARLAMETRI_KEYSTORE_PATH: ${{ steps.meta.outputs.keystore_path }}
+          TARLAMETRI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TARLAMETRI_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TARLAMETRI_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "${RUNNER_TEMP}/TarlaMetri.apk"
+
+      - name: Test (Debug) APK derle (Keystore henüz tanımlanmadıysa)
+        if: steps.meta.outputs.signed != 'true'
+        working-directory: android
+        env:
+          TARLAMETRI_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          TARLAMETRI_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk "${RUNNER_TEMP}/TarlaMetri-test-debug.apk"
+
+      - name: APK dosyasını Actions çıktısı olarak yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: TarlaMetri-APK-${{ steps.meta.outputs.version_name }}
+          path: ${{ steps.meta.outputs.signed == 'true' && format('{0}/TarlaMetri.apk', runner.temp) || format('{0}/TarlaMetri-test-debug.apk', runner.temp) }}
+          retention-days: 30
+
+      - name: İmzalı APK dosyasını GitHub Releases üzerinde yayınla
+        if: steps.meta.outputs.signed == 'true' && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_release == true)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: TarlaMetri Android v${{ steps.meta.outputs.version_name }}
+          make_latest: true
+          generate_release_notes: true
+          files: ${{ runner.temp }}/TarlaMetri.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

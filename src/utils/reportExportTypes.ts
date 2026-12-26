@@ -1,4 +1,5 @@
 import type { Field, FinancialRecord } from '../types';
+import { isNativeApp, saveOrShareBlobNative } from './nativePlatform';
 import type {
   HistoryFilterCriteria,
   ReportAnalyticsSummary,
@@ -140,6 +141,10 @@ export function sanitizeSpreadsheetText(value: string | undefined | null): strin
 }
 
 export function triggerBlobDownload(blob: Blob, fileName: string): void {
+  if (isNativeApp()) {
+    void saveOrShareBlobNative(blob, fileName);
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

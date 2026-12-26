@@ -1,9 +1,38 @@
+import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function resolveBundleVersion(): string {
+  const fromEnv = process.env.TARLAMETRI_BUNDLE_VERSION?.trim();
+  if (fromEnv) return fromEnv;
+  const pkg = JSON.parse(
+    readFileSync(new URL('./package.json', import.meta.url), 'utf8'),
+  ) as { version?: string };
+  const baseVersion = pkg.version || '0.1.0';
+  const sha =
+    process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
+    process.env.GITHUB_SHA?.trim() ||
+    (() => {
+      try {
+        return execSync('git rev-parse --short HEAD', {
+          stdio: ['ignore', 'pipe', 'ignore'],
+        })
+          .toString()
+          .trim();
+      } catch {
+        return 'local';
+      }
+    })();
+  return `${baseVersion}-${sha.slice(0, 7)}`;
+}
+
 export default defineConfig({
+  define: {
+    __TARLAMETRI_BUNDLE_VERSION__: JSON.stringify(resolveBundleVersion()),
+  },
   build: {
     rollupOptions: {
       output: {
@@ -98,7 +127,12 @@ export default defineConfig({
       workbox: {
         cleanupOutdatedCaches: true,
         globPatterns: ['**/*.{js,css,html,svg,png,ico,geojson}'],
-        globIgnores: ['**/vendor-excel-*.js', '**/vendor-pdf-*.js'],
+        globIgnores: [
+          '**/vendor-excel-*.js',
+          '**/vendor-pdf-*.js',
+          '**/location-button-*.js',
+          '**/ota/**',
+        ],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         runtimeCaching: [
           {
