@@ -1,14 +1,19 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
-import { clearKvkkConsent, hasAcceptedKvkkConsent } from '../../utils/kvkkConsent';
+import {
+  clearKvkkConsent,
+  DATA_CONTROLLER_NAME,
+  hasAcceptedKvkkConsent,
+  SUPPORT_CONTACT_EMAIL,
+} from '../../utils/kvkkConsent';
 import { AuthModal } from './AuthModal';
 
-describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik KVKK Onayı', () => {
+describe('AuthModal — İlk Giriş Karşılama, KVKK Aydınlatma ve Kullanım Koşulları Ayrımı', () => {
   beforeEach(() => {
     clearKvkkConsent();
   });
 
-  it('ilk giriş modunda KVKK onaylanmadan Kayıt Olmadan Devam Et ve kapatma devre dışıdır; onaylanınca aktif olur', () => {
+  it('ilk giriş modunda Kayıt Olmadan Devam Et (bulutsuz yerel kullanım) zorunlu rıza olmadan serbesttir', () => {
     const onClose = vi.fn();
     render(
       <AuthModal
@@ -20,23 +25,18 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
     );
 
     expect(screen.getByText("TarlaMetri'ye Hoş Geldiniz")).toBeInTheDocument();
+    expect(screen.getByTestId('kvkk-disclosure-notice')).toBeInTheDocument();
+
     const skipBtn = screen.getByRole('button', { name: 'Kayıt Olmadan Devam Et' });
     const closeBtn = screen.getByRole('button', { name: 'Giriş penceresini kapat' });
-    expect(skipBtn).toBeDisabled();
-    expect(closeBtn).toBeDisabled();
+    const loginBtn = screen.getByRole('button', { name: /Giriş Yap ve Eşitle/i });
 
-    // KVKK onaylanmadan tıklama ve Escape pencereyi kapatmamalı
-    fireEvent.click(skipBtn);
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(onClose).not.toHaveBeenCalled();
-
-    // KVKK onay kutusu işaretlenince buton aktifleşmeli, tıklandığında onayı kaydedip kapatmalı
-    fireEvent.click(screen.getByLabelText('KVKK Aydınlatma Metnini onaylıyorum'));
+    // Yerel (kayıtsız) devam serbest; bulut hesap girişi ise Kullanım Koşulları onayı ister
     expect(skipBtn).not.toBeDisabled();
     expect(closeBtn).not.toBeDisabled();
+    expect(loginBtn).toBeDisabled();
 
     fireEvent.click(skipBtn);
-    expect(hasAcceptedKvkkConsent()).toBe(true);
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -56,7 +56,7 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
     ).not.toBeInTheDocument();
   });
 
-  it('KVKK onayını tek sefer gösterir; onaylandıktan sonra bir daha çıkmaz', () => {
+  it('KVKK Aydınlatma Metni ve Kullanım Koşulları ayrı sekmelerde açılır; onay tek sefer alınır', () => {
     const { unmount } = render(
       <AuthModal
         open={true}
@@ -66,22 +66,31 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
       />,
     );
 
-    // İlk açılışta KVKK kutusu görünmeli ve giriş butonu onaylanmadan devre dışı olmalı
     expect(screen.getByTestId('kvkk-consent-box')).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /Giriş Yap ve Eşitle/i }),
     ).toBeDisabled();
 
-    // "Metni Oku" tıklanınca tam KVKK penceresi açılmalı
-    fireEvent.click(screen.getByRole('button', { name: /Metni Oku/i }));
-    const kvkkDialog = screen.getByTestId('kvkk-info-modal');
-    expect(kvkkDialog).toHaveTextContent(/6698 Sayılı Kanun/i);
-    expect(kvkkDialog).toHaveTextContent(/Cloudflare R2/i);
-    expect(kvkkDialog).toHaveTextContent(/Microsoft Planetary Computer/i);
-    expect(kvkkDialog).toHaveTextContent(/Esri ArcGIS/i);
+    // KVKK Aydınlatma linki Veri Sorumlusu ve iletişim bilgilerini içermeli
+    fireEvent.click(
+      screen.getByRole('button', { name: /KVKK & Çerez Aydınlatma Metni/i }),
+    );
+    const modal = screen.getByTestId('kvkk-info-modal');
+    expect(modal).toHaveTextContent(DATA_CONTROLLER_NAME);
+    expect(modal).toHaveTextContent(SUPPORT_CONTACT_EMAIL);
+    expect(modal).toHaveTextContent(/Cloudflare R2/i);
+    expect(modal).toHaveTextContent(/Microsoft Planetary Computer/i);
+    expect(modal).toHaveTextContent(/Esri ArcGIS/i);
 
-    // "Okudum, Onaylıyorum" tıklanınca onay kaydedilmeli ve KVKK kutusu bir daha çıkmamalı
-    fireEvent.click(screen.getByRole('button', { name: /Okudum, Onaylıyorum/i }));
+    // Kullanım Koşulları sekmesine geçilebilmeli
+    fireEvent.click(screen.getByRole('button', { name: /^Kullanım Koşulları$/i }));
+    expect(modal).toHaveTextContent(/Tarımsal Danışmanlık Değildir/i);
+    expect(modal).toHaveTextContent(/Resmi Tapu, Kadastro/i);
+
+    // "Koşulları Kabul Ediyorum" tıklanınca onay kaydedilmeli ve kutu bir daha çıkmamalı
+    fireEvent.click(
+      screen.getByRole('button', { name: /Koşulları Kabul Ediyorum/i }),
+    );
     expect(hasAcceptedKvkkConsent()).toBe(true);
     expect(screen.queryByTestId('kvkk-info-modal')).not.toBeInTheDocument();
     expect(screen.queryByTestId('kvkk-consent-box')).not.toBeInTheDocument();
@@ -89,7 +98,7 @@ describe('AuthModal — İlk Giriş Karşılama, Hesap Ekranı ve Tek Seferlik K
       screen.getByRole('button', { name: /Giriş Yap ve Eşitle/i }),
     ).not.toBeDisabled();
 
-    // Pencere kapatılıp yeniden açıldığında (ve Kayıt Ol sekmesine geçildiğinde) artık hiç çıkmamalı
+    // Pencere yeniden açıldığında ve Kayıt Ol sekmesinde onay kutusu bir daha çıkmamalı
     unmount();
     render(
       <AuthModal

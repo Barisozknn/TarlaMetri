@@ -16,6 +16,10 @@ import {
   HardDrive,
   ShieldCheck,
   Smartphone,
+  Mail,
+  FileText,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useTheme } from '../../hooks/useTheme';
 import {
@@ -33,14 +37,18 @@ import {
   restoreDatabaseBackup,
   type RestoreSummary,
 } from '../../utils/backupService';
-import { readKvkkConsent } from '../../utils/kvkkConsent';
+import {
+  DATA_CONTROLLER_NAME,
+  readKvkkConsent,
+  SUPPORT_CONTACT_EMAIL,
+} from '../../utils/kvkkConsent';
 import {
   formatBytesTR,
   formatStorageErrorTR,
   getStorageHealthEstimate,
   type StorageHealthInfo,
 } from '../../utils/storageHealth';
-import { KvkkInfoModal } from '../common/KvkkInfoModal';
+import { KvkkInfoModal, type LegalModalTab } from '../common/KvkkInfoModal';
 
 interface BackupManagerProps {
   counts: {
@@ -91,7 +99,9 @@ export function BackupManager({
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [storageInfo, setStorageInfo] = useState<StorageHealthInfo | null>(null);
-  const [showKvkkModal, setShowKvkkModal] = useState(false);
+  const [showLegalModal, setShowLegalModal] = useState(false);
+  const [legalModalTab, setLegalModalTab] = useState<LegalModalTab>('kvkk');
+  const [emailCopied, setEmailCopied] = useState(false);
   const [nativeVersionInfo, setNativeVersionInfo] = useState<{
     nativeVersion: string;
     webVersion: string;
@@ -113,6 +123,21 @@ export function BackupManager({
       active = false;
     };
   }, [runningNative]);
+
+  const handleCopySupportEmail = async () => {
+    try {
+      await navigator.clipboard.writeText(SUPPORT_CONTACT_EMAIL);
+      setEmailCopied(true);
+      window.setTimeout(() => setEmailCopied(false), 2000);
+    } catch {
+      // Pano erişilemezse mailto linki yine çalışır
+    }
+  };
+
+  const openLegalTab = (tab: LegalModalTab) => {
+    setLegalModalTab(tab);
+    setShowLegalModal(true);
+  };
 
   const handleManualOtaCheck = async () => {
     setCheckingOta(true);
@@ -963,10 +988,63 @@ export function BackupManager({
         </section>
       )}
 
-      {/* KVKK & Gizlilik Bilgilendirmesi (Her zaman erişilebilir) */}
+      {/* İletişim & Destek */}
+      <section
+        data-testid="contact-settings-section"
+        className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+      >
+        <div className="flex items-start gap-2.5">
+          <Mail
+            className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700"
+            aria-hidden="true"
+          />
+          <div>
+            <h3 className="text-xs font-bold text-stone-900">
+              İletişim &amp; Destek
+            </h3>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              Teknik destek, öneri, hata bildirimi ve KVKK (m. 11) başvuruları için
+              geliştirici ve veri sorumlusu <strong className="text-stone-700">{DATA_CONTROLLER_NAME}</strong>{' '}
+              ile iletişime geçebilirsiniz.
+            </p>
+            <p className="mt-1 text-xs font-semibold text-emerald-800">
+              {SUPPORT_CONTACT_EMAIL}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <a
+            href={`mailto:${SUPPORT_CONTACT_EMAIL}?subject=TarlaMetri%20Destek`}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-emerald-800"
+          >
+            <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+            E-posta Gönder
+          </a>
+          <button
+            type="button"
+            onClick={() => void handleCopySupportEmail()}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+          >
+            {emailCopied ? (
+              <>
+                <Check className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                Kopyalandı
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
+                Kopyala
+              </>
+            )}
+          </button>
+        </div>
+      </section>
+
+      {/* KVKK, Çerez & Kullanım Koşulları (Her zaman erişilebilir) */}
       <section
         data-testid="kvkk-settings-section"
-        className="flex flex-col gap-2.5 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
+        className="flex flex-col gap-3 rounded-2xl border border-stone-200 bg-white px-5 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between"
       >
         <div className="flex items-start gap-2.5">
           <ShieldCheck
@@ -975,26 +1053,39 @@ export function BackupManager({
           />
           <div>
             <h3 className="text-xs font-bold text-stone-900">
-              KVKK Aydınlatma Metni &amp; Kullanım Bilgilendirmesi
+              KVKK Aydınlatma Metni, Çerez &amp; Kullanım Koşulları
             </h3>
             <p className="mt-0.5 text-[11px] text-stone-500">
-              Verilerinizin nasıl saklandığını, yurt dışı bulut eşitlemesini ve KVKK haklarınızı dilediğiniz zaman inceleyebilirsiniz.
+              Verilerinizin nasıl saklandığını, zorunlu yerel depolama bilgilerini,
+              KVKK haklarınızı ve tarımsal sorumluluk reddini dilediğiniz zaman
+              inceleyebilirsiniz.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowKvkkModal(true)}
-          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
-        >
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
-          KVKK Metnini Görüntüle
-        </button>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openLegalTab('kvkk')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+          >
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            KVKK &amp; Çerez
+          </button>
+          <button
+            type="button"
+            onClick={() => openLegalTab('terms')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 transition hover:bg-stone-100"
+          >
+            <FileText className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+            Kullanım Koşulları
+          </button>
+        </div>
       </section>
 
       <KvkkInfoModal
-        open={showKvkkModal}
-        onClose={() => setShowKvkkModal(false)}
+        open={showLegalModal}
+        initialTab={legalModalTab}
+        onClose={() => setShowLegalModal(false)}
         acceptedAt={readKvkkConsent()?.acceptedAt ?? null}
       />
     </div>

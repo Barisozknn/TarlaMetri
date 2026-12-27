@@ -31,7 +31,7 @@
       ]
     },
     {
-      "source": "/(sw\\.js|registerSW\\.js|manifest\\.webmanifest|index\\.html|theme-init\\.js)",
+      "source": "/(sw\\.js|registerSW\\.js|manifest\\.webmanifest|index\\.html|gizlilik\\.html|kullanim-kosullari\\.html|theme-init\\.js)",
       "headers": [
         {
           "key": "Cache-Control",

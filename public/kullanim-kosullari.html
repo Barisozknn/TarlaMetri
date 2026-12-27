@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#14532d" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon-192.svg" />
+    <title>TarlaMetri — Kullanım Koşulları &amp; Sorumluluk Reddi</title>
+    <style>
+      :root {
+        --bg: #fafaf9;
+        --card: #ffffff;
+        --text: #1c1917;
+        --muted: #57534e;
+        --border: #e7e5e4;
+        --accent: #15803d;
+        --warn-bg: #fffbeb;
+        --warn-border: #fde68a;
+        --warn-text: #92400e;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c1110;
+          --card: #141c1a;
+          --text: #f1f5f3;
+          --muted: #a3b3ac;
+          --border: #273631;
+          --accent: #34d399;
+          --warn-bg: rgba(245, 158, 11, 0.14);
+          --warn-border: rgba(251, 191, 36, 0.35);
+          --warn-text: #fde68a;
+        }
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.65;
+        padding: 24px 16px 48px;
+      }
+      .wrap {
+        max-width: 780px;
+        margin: 0 auto;
+      }
+      .top-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+      .nav-link {
+        color: var(--accent);
+        text-decoration: none;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .nav-link:hover { text-decoration: underline; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 28px 24px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.04);
+      }
+      h1 {
+        margin: 0 0 6px;
+        font-size: 24px;
+        letter-spacing: -0.02em;
+      }
+      .meta {
+        margin: 0 0 20px;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .notice-box {
+        background: var(--warn-bg);
+        border: 1px solid var(--warn-border);
+        color: var(--warn-text);
+        border-radius: 14px;
+        padding: 14px 16px;
+        margin-bottom: 24px;
+        font-size: 13.5px;
+      }
+      h2 {
+        margin: 24px 0 10px;
+        font-size: 16px;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 6px;
+      }
+      ul {
+        margin: 0;
+        padding-left: 20px;
+        color: var(--muted);
+        font-size: 14px;
+      }
+      li { margin-bottom: 8px; }
+      footer {
+        margin-top: 28px;
+        padding-top: 16px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 13px;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="wrap">
+      <div class="top-bar">
+        <a class="nav-link" href="/">&larr; TarlaMetri Uygulamasına Dön</a>
+        <a class="nav-link" href="/gizlilik.html">KVKK &amp; Çerez Aydınlatma Metni &rarr;</a>
+      </div>
+
+      <article class="card">
+        <h1>Kullanım Koşulları &amp; Tarımsal Sorumluluk Reddi</h1>
+        <p class="meta">TarlaMetri Web, PWA ve Android Uygulaması &bull; Sürüm 2026.3</p>
+
+        <div class="notice-box">
+          <strong>Önemli Bilgilendirme:</strong> TarlaMetri ücretsiz, bilgilendirme amaçlı bir tarımsal takip aracıdır. Gübreleme, ilaçlama, toprak değerlendirmesi, harita alanı ve kârlılık çıktıları resmi ziraat mühendisliği danışmanlığı, resmi kadastro ölçümü veya resmi mali/ÇKS beyanı yerine geçmez.
+        </div>
+
+        <h2>1. Taraflar ve Hizmetin Niteliği</h2>
+        <ul>
+          <li>TarlaMetri web sitesi, PWA ve Android uygulaması <strong>Barış Özkan</strong> (TarlaMetri Bireysel Geliştiricisi — Türkiye) tarafından çiftçilerin parsel ve tarımsal faaliyet kayıtlarını kişisel olarak takip edebilmesi amacıyla ücretsiz sunulan dijital bir yardımcı araçtır.</li>
+          <li>Uygulamayı kullanarak veya hesap oluşturarak işbu Kullanım Koşulları ve Sorumluluk Reddi metnini kabul etmiş sayılırsınız.</li>
+        </ul>
+
+        <h2>2. Tarımsal Danışmanlık Değildir (Zirai Sorumluluk Reddi)</h2>
+        <ul>
+          <li>Uygulamadaki toprak değerlendirmesi, ürün uygunluğu, gübreleme reçetesi, saf NPK hesabı, ilaçlama hava penceresi, zirai don uyarısı, GDD fenoloji tahmini, uydu NDVI bitki sağlığı analizi ve hasat bekleme süresi (PHI) uyarıları akademik kaynaklara dayalı <strong>yalnızca bilgilendirme amaçlı</strong> hesaplamalardır.</li>
+          <li>Hiçbir çıktı yetkili Ziraat Mühendisliği danışmanlığı, tarım il/ilçe müdürlüğü görüşü veya resmi reçete yerine geçmez. Tüm ekim, gübreleme ve bitki koruma uygulamalarında yetkili bir Ziraat Mühendisinin tavsiyesi ile kullanılan ürünün resmi etiket talimatları esas alınmalıdır.</li>
+          <li>Yalnızca uygulama çıktılarına dayanılarak yapılan tarımsal uygulamalardan doğabilecek verim düşüşü, ürün kaybı, zirai ilaç kalıntısı veya doğrudan/dolaylı maddi zararlardan geliştirici sorumlu tutulamaz.</li>
+        </ul>
+
+        <h2>3. Resmi Tapu, Kadastro ve Mali Beyan Değildir</h2>
+        <ul>
+          <li>Harita üzerindeki dekar/alan/kenar uzunluğu ölçümleri, TKGM dosya aktarımları ve parsel bölme/birleştirme çizimleri yaklaşıktır; resmi tapu, kadastro veya harita mühendisliği ölçümü yerine geçmez.</li>
+          <li>Gelir-gider defteri, icar/ortakçılık hesabı, "Ne Eksem?" kârlılık simülasyonu ve ÇKS destek tutarları tahmini takip araçlarıdır; resmi muhasebe kaydı, vergi beyanı veya Tarım ve Orman Bakanlığı resmi destek taahhüdü niteliği taşımaz.</li>
+        </ul>
+
+        <h2>4. "Olduğu Gibi" (AS-IS) Sunum ve Yedekleme Sorumluluğu</h2>
+        <ul>
+          <li>TarlaMetri ücretsiz olarak "olduğu gibi" (AS-IS) sunulur; kesintisiz çalışma, hatasızlık veya üçüncü taraf veri sağlayıcılarının (Open-Meteo, Microsoft Planetary Computer, Esri, OpenStreetMap, Firebase, Cloudflare, Vercel) sürekli erişilebilirliği garanti edilmez.</li>
+          <li>Cihaz arızası, uygulama silinmesi, tarayıcı önbelleği temizlenmesi veya olası teknik kesintilere karşı verilerinizi <strong>Ayarlar &amp; Bulut &rarr; "Yedeği İndir (.tarlametri.json)"</strong> üzerinden düzenli aralıklarla yedeklemek kullanıcının kendi sorumluluğundadır.</li>
+        </ul>
+
+        <h2>5. Kullanıcı İçerikleri ve Hesap Güvenliği</h2>
+        <ul>
+          <li>Uygulamaya eklediğiniz parsel bilgileri, notlar, finans kayıtları ve fotoğrafların doğruluğundan ve hukuka uygunluğundan yalnızca kullanıcı sorumludur.</li>
+          <li>Üçüncü kişilere ait kişisel verilerin (T.C. kimlik numarası, telefon, kimlik belgesi vb.), hukuka aykırı veya telif hakkı ihlali oluşturan içeriklerin yüklenmesi ve sistemin kötüye kullanılması (otomatik tarama, yetkisiz erişim denemesi vb.) yasaktır.</li>
+          <li>Hesap şifrenizin gizliliğini korumak sizin sorumluluğunuzdadır.</li>
+        </ul>
+
+        <h2>6. Fikri Mülkiyet ve Açık Veri / Harita Atıfları</h2>
+        <ul>
+          <li>TarlaMetri arayüz tasarımı, marka adı ve özgün yazılım kodları geliştiricisine aittir.</li>
+          <li>Harita, uydu ve meteoroloji verileri ilgili sağlayıcıların lisans ve atıflarıyla sunulur: &copy; OpenStreetMap contributors, Esri ArcGIS World Imagery, Microsoft Planetary Computer (Copernicus Sentinel-2), Open-Meteo (ECMWF / ICON / ERA5).</li>
+        </ul>
+
+        <h2>7. Koşulların Güncellenmesi, İletişim ve Uygulanacak Hukuk</h2>
+        <ul>
+          <li>Geliştirici, işbu Kullanım Koşulları metnini mevzuat veya teknik gereksinimler doğrultusunda güncelleyebilir; güncel sürüme uygulama içindeki <strong>Ayarlar &amp; Bulut</strong> ekranından ve bu sayfadan her zaman erişilebilir.</li>
+          <li>İşbu koşullar Türkiye Cumhuriyeti hukukuna tabidir. Her türlü soru, destek, hata bildirimi ve hukuki iletişim için: <a class="nav-link" href="mailto:tarlametri@gmail.com">tarlametri@gmail.com</a>.</li>
+        </ul>
+
+        <footer>
+          <span>&copy; TarlaMetri &mdash; Barış Özkan</span>
+          <a class="nav-link" href="/gizlilik.html">KVKK &amp; Çerez Aydınlatma Metni</a>
+        </footer>
+      </article>
+    </main>
+  </body>
+</html>
