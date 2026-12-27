@@ -38,7 +38,6 @@ import {
   type RestoreSummary,
 } from '../../utils/backupService';
 import {
-  DATA_CONTROLLER_NAME,
   readKvkkConsent,
   SUPPORT_CONTACT_EMAIL,
 } from '../../utils/kvkkConsent';
@@ -1004,8 +1003,7 @@ export function BackupManager({
             </h3>
             <p className="mt-0.5 text-[11px] text-stone-500">
               Teknik destek, öneri, hata bildirimi ve KVKK (m. 11) başvuruları için
-              geliştirici ve veri sorumlusu <strong className="text-stone-700">{DATA_CONTROLLER_NAME}</strong>{' '}
-              ile iletişime geçebilirsiniz.
+              bize e-posta ile ulaşabilirsiniz.
             </p>
             <p className="mt-1 text-xs font-semibold text-emerald-800">
               {SUPPORT_CONTACT_EMAIL}
