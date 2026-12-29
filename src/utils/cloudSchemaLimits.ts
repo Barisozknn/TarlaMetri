@@ -9,6 +9,7 @@ import type {
   Machine,
   MachineLog,
   MachineLogType,
+  MachineMeterUnit,
   MachineType,
   PhotoTag,
   SoilAnalysis,
@@ -1061,10 +1062,28 @@ export const ALLOWED_MACHINE_TYPES: readonly MachineType[] = [
   'other',
 ];
 
+export const ALLOWED_MACHINE_METER_UNITS: readonly MachineMeterUnit[] = [
+  'hours',
+  'km',
+  'years',
+];
+
 export function sanitizeMachineRecord(rec: Machine): Machine {
   const machineType: MachineType = ALLOWED_MACHINE_TYPES.includes(rec.machineType)
     ? rec.machineType
     : 'tractor';
+  const allowYears = machineType !== 'tractor' && machineType !== 'harvester';
+  const meterUnit: MachineMeterUnit =
+    rec.meterUnit === 'km'
+      ? 'km'
+      : rec.meterUnit === 'years' && allowYears
+        ? 'years'
+        : 'hours';
+  const rawColor = typeof rec.color === 'string' ? rec.color.trim() : '';
+  const color =
+    machineType === 'tractor' && rawColor && SAFE_HEX_COLOR_RE.test(rawColor)
+      ? rawColor
+      : undefined;
   return {
     id: clampRequiredString(rec.id, CLOUD_SCHEMA_LIMITS.ID_MAX, 'mch'),
     name: clampRequiredString(
@@ -1073,6 +1092,7 @@ export function sanitizeMachineRecord(rec: Machine): Machine {
       'Traktör / Makine',
     ),
     machineType,
+    color,
     brandModel: clampOptionalString(
       rec.brandModel,
       CLOUD_SCHEMA_LIMITS.MACHINE_MODEL_MAX,
@@ -1086,7 +1106,7 @@ export function sanitizeMachineRecord(rec: Machine): Machine {
       CLOUD_SCHEMA_LIMITS.MIN_YEAR,
       CLOUD_SCHEMA_LIMITS.MAX_YEAR,
     ),
-    meterUnit: rec.meterUnit === 'km' ? 'km' : 'hours',
+    meterUnit,
     currentMeter: clampRequiredNumber(
       rec.currentMeter,
       0,

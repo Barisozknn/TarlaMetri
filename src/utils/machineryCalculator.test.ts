@@ -150,4 +150,65 @@ describe('machineryCalculator — Bakım Hatırlatıcı ve Dekara Mazot (L/da) T
     expect(analytics.perFieldFuel).toHaveLength(2);
     expect(analytics.perFieldFuel[0].litresPerDekar).toBe(5);
   });
+
+  it('yıl sayaç birimli ekipmanların bakım durumlarını (iyi, yaklaşıyor, gecikmiş) doğru hesaplar', () => {
+    const implementOk: Machine = {
+      id: 'eq-1',
+      name: '5li Pulluk',
+      machineType: 'implement',
+      meterUnit: 'years',
+      currentMeter: 2026,
+      maintenanceInterval: 1,
+      lastMaintenanceMeter: 2026,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    const sprayerDueSoon: Machine = {
+      ...implementOk,
+      id: 'eq-2',
+      name: '1000 L Holder',
+      machineType: 'sprayer',
+      currentMeter: 1.8,
+      maintenanceInterval: 2,
+      lastMaintenanceMeter: 0,
+    };
+
+    const seederOverdue: Machine = {
+      ...implementOk,
+      id: 'eq-3',
+      name: 'Havalı Mibzer',
+      machineType: 'seeder',
+      currentMeter: 2027,
+      maintenanceInterval: 1,
+      lastMaintenanceMeter: 2025,
+    };
+
+    const ok = evaluateMachineMaintenance(implementOk);
+    expect(ok.status).toBe('ok');
+    expect(ok.unitLabel).toBe('yıl');
+    expect(ok.remainingToMaintenance).toBe(1);
+    expect(ok.label).toContain('1 yıl kaldı');
+
+    const soon = evaluateMachineMaintenance(sprayerDueSoon);
+    expect(soon.status).toBe('due_soon');
+    expect(soon.unitLabel).toBe('yıl');
+    expect(soon.remainingToMaintenance).toBe(0.2);
+    expect(soon.label).toContain('0,2 yıl kaldı');
+
+    const overdue = evaluateMachineMaintenance(seederOverdue);
+    expect(overdue.status).toBe('overdue');
+    expect(overdue.unitLabel).toBe('yıl');
+    expect(overdue.remainingToMaintenance).toBe(-1);
+    expect(overdue.label).toContain('1 yıl gecikti');
+
+    const analytics = computeMachineryAnalytics(
+      [implementOk, sprayerDueSoon, seederOverdue],
+      [],
+      fields,
+    );
+    expect(analytics.overdueCount).toBe(1);
+    expect(analytics.dueSoonCount).toBe(1);
+    expect(analytics.perMachine.every((p) => p.avgFuelPerHour === null)).toBe(true);
+  });
 });

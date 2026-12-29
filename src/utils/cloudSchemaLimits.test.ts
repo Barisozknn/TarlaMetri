@@ -5,12 +5,13 @@ import {
   normalizeDateOnlyString,
   sanitizeActivityRecord,
   sanitizeFieldRecord,
+  sanitizeMachineRecord,
   sanitizeSoilAnalysisRecord,
   simplifyGeometryToMaxBytes,
 } from './cloudSchemaLimits';
 import { calculateAreaDekar } from './geoCalculations';
 import { parseGeoJsonObject } from './tkgmParser';
-import type { Field, FieldActivity, SoilAnalysis } from '../types';
+import type { Field, FieldActivity, Machine, SoilAnalysis } from '../types';
 import type { PolygonGeometry } from '../types/geojson';
 
 describe('cloudSchemaLimits — Firestore Rules Sınır Koruması ve Poligon Sadeleştirme (P0-6)', () => {
@@ -174,5 +175,52 @@ describe('cloudSchemaLimits — Firestore Rules Sınır Koruması ve Poligon Sad
     expect(cleanAct.photos?.[1].storageUrl).toBe(
       'https://tarlametri-photos.obaris2222.workers.dev/photos/users/u1/a1/p1.jpg',
     );
+  });
+
+  it('makine kayıtlarında yalnızca traktör için geçerli hex rengi ve traktör/biçerdöver harici ekipmanlar için yıl birimini korur', () => {
+    const baseMachine: Machine = {
+      id: 'm-1',
+      name: 'Traktör',
+      machineType: 'tractor',
+      color: '#1d4ed8',
+      meterUnit: 'years',
+      currentMeter: 100,
+      maintenanceInterval: 250,
+      lastMaintenanceMeter: 0,
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    const cleanTractor = sanitizeMachineRecord(baseMachine);
+    expect(cleanTractor.color).toBe('#1d4ed8');
+    // Traktörde yıl birimi saate döndürülmeli
+    expect(cleanTractor.meterUnit).toBe('hours');
+
+    const badColorTractor = sanitizeMachineRecord({
+      ...baseMachine,
+      color: 'javascript:alert(1)',
+    });
+    expect(badColorTractor.color).toBeUndefined();
+
+    const cleanHarvester = sanitizeMachineRecord({
+      ...baseMachine,
+      machineType: 'harvester',
+      color: '#dc2626',
+      meterUnit: 'years',
+    });
+    expect(cleanHarvester.color).toBeUndefined();
+    expect(cleanHarvester.meterUnit).toBe('hours');
+
+    const cleanSprayer = sanitizeMachineRecord({
+      ...baseMachine,
+      name: 'Holder 1000L',
+      machineType: 'sprayer',
+      color: '#15803d',
+      meterUnit: 'years',
+      maintenanceInterval: 1,
+    });
+    expect(cleanSprayer.color).toBeUndefined();
+    expect(cleanSprayer.meterUnit).toBe('years');
+    expect(cleanSprayer.maintenanceInterval).toBe(1);
   });
 });

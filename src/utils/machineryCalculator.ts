@@ -80,7 +80,10 @@ export function evaluateMachineMaintenance(
     Math.max(0, Math.round((usedSinceMaintenance / interval) * 100)),
   );
 
-  const dueSoonThreshold = Math.max(30, interval * 0.15);
+  const dueSoonThreshold =
+    machine.meterUnit === 'years'
+      ? round1(Math.max(0.2, Math.min(0.5, interval * 0.25)))
+      : Math.max(30, interval * 0.15);
 
   if (remaining <= 0) {
     const overdueBy = round1(Math.abs(remaining));

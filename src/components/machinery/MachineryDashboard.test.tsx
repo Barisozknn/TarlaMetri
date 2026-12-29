@@ -117,6 +117,128 @@ describe('MachineryDashboard — Faz 5 Traktör & Makine Bakım / Yakıt Arayüz
         expect.objectContaining({
           name: 'Tümosan 8095',
           machineType: 'tractor',
+          color: undefined,
+        }),
+      );
+    });
+  });
+
+  it('traktör seçildiğinde opsiyonel renk seçiciyi gösterir, seçilen renkle kaydeder ve kartı o renkte gösterir', async () => {
+    const onSaveMachine = vi.fn().mockResolvedValue(undefined);
+    const coloredTractor: Machine = {
+      ...sampleMachines[0],
+      color: '#1d4ed8',
+    };
+
+    render(
+      <MachineryDashboard
+        machines={[coloredTractor]}
+        logs={sampleLogs}
+        fields={sampleFields}
+        onSaveMachine={onSaveMachine}
+        onDeleteMachine={vi.fn().mockResolvedValue(undefined)}
+        onSaveLog={vi.fn().mockResolvedValue(undefined)}
+        onDeleteLog={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    // Eklenen traktör kartı seçilen renkle görüntülenmeli
+    const card = screen.getByTestId('machine-card');
+    expect(card).toHaveAttribute('data-tractor-color', '#1d4ed8');
+    expect(screen.getByTestId('machine-color-bar')).toHaveStyle({
+      backgroundColor: '#1d4ed8',
+    });
+    expect(screen.getByTestId('machine-tractor-color-badge')).toHaveStyle({
+      backgroundColor: '#1d4ed8',
+    });
+
+    // Yeni traktör ekle modalında renk seçici açık olmalı, yıl seçeneği olmamalı
+    fireEvent.click(screen.getByTestId('machinery-add-machine-btn'));
+    expect(screen.getByTestId('tractor-color-picker')).toBeInTheDocument();
+
+    const unitSelect = screen.getByLabelText('Sayaç birimi');
+    expect(unitSelect).not.toHaveTextContent('Yıl (yıl)');
+
+    fireEvent.change(screen.getByLabelText('Makine adı'), {
+      target: { value: 'Massey Ferguson 5455' },
+    });
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: /Traktör rengi: Kırmızı/i,
+      }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSaveMachine).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: 'Massey Ferguson 5455',
+          machineType: 'tractor',
+          color: '#dc2626',
+          meterUnit: 'hours',
+        }),
+      );
+    });
+  });
+
+  it('traktör ve biçerdöver dışındaki ekipmanlarda yıl sayaç birimini sunar ve renk seçiciyi gizler', async () => {
+    const onSaveMachine = vi.fn().mockResolvedValue(undefined);
+
+    render(
+      <MachineryDashboard
+        machines={sampleMachines}
+        logs={[]}
+        fields={sampleFields}
+        onSaveMachine={onSaveMachine}
+        onDeleteMachine={vi.fn().mockResolvedValue(undefined)}
+        onSaveLog={vi.fn().mockResolvedValue(undefined)}
+        onDeleteLog={vi.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('machinery-add-machine-btn'));
+
+    // Biçerdöver seçilince renk seçici gizlenmeli ve yıl seçeneği çıkmamalı
+    fireEvent.change(screen.getByLabelText('Makine türü'), {
+      target: { value: 'harvester' },
+    });
+    expect(screen.queryByTestId('tractor-color-picker')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Sayaç birimi')).not.toHaveTextContent(
+      'Yıl (yıl)',
+    );
+
+    // Toprak işleme ekipmanı seçilince yıl seçeneği görünmeli
+    fireEvent.change(screen.getByLabelText('Makine türü'), {
+      target: { value: 'implement' },
+    });
+    expect(screen.queryByTestId('tractor-color-picker')).not.toBeInTheDocument();
+    const unitSelect = screen.getByLabelText('Sayaç birimi');
+    expect(unitSelect).toHaveTextContent('Yıl (yıl)');
+
+    fireEvent.change(unitSelect, { target: { value: 'years' } });
+    expect(screen.getByLabelText('Bakım periyodu')).toHaveValue(1);
+
+    fireEvent.change(screen.getByLabelText('Makine adı'), {
+      target: { value: '5li Pulluk' },
+    });
+    fireEvent.change(screen.getByLabelText('Güncel sayaç'), {
+      target: { value: '2026' },
+    });
+    fireEvent.change(screen.getByLabelText('Son bakım sayacı'), {
+      target: { value: '2025' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Kaydet' }));
+
+    await waitFor(() => {
+      expect(onSaveMachine).toHaveBeenCalledWith(
+        expect.objectContaining({
+          name: '5li Pulluk',
+          machineType: 'implement',
+          color: undefined,
+          meterUnit: 'years',
+          currentMeter: 2026,
+          lastMaintenanceMeter: 2025,
+          maintenanceInterval: 1,
         }),
       );
     });

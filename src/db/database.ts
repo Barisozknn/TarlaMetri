@@ -2757,6 +2757,7 @@ export interface SaveMachineInput {
   id?: string;
   name: string;
   machineType: MachineType;
+  color?: string;
   brandModel?: string;
   plateOrSerial?: string;
   year?: number;
@@ -2778,6 +2779,7 @@ export async function saveMachine(
     id: existing?.id ?? input.id ?? createUuid(),
     name: input.name,
     machineType: input.machineType,
+    color: input.color,
     brandModel: input.brandModel,
     plateOrSerial: input.plateOrSerial,
     year: input.year,

@@ -243,7 +243,7 @@ export function MachineLogModal({
                 type="number"
                 aria-label="Kayıt sayacı"
                 min={0}
-                step="1"
+                step={selectedMachine?.meterUnit === 'years' ? 'any' : '1'}
                 value={meterReading}
                 onChange={(e) => setMeterReading(e.target.value)}
                 className="mt-1 h-9 w-full rounded-xl border border-stone-300 bg-white px-3 text-xs font-bold text-stone-900"

@@ -267,12 +267,13 @@ export type MachineType =
   | 'implement'
   | 'other';
 
-export type MachineMeterUnit = 'hours' | 'km';
+export type MachineMeterUnit = 'hours' | 'km' | 'years';
 
 export interface Machine {
   id: string;
   name: string;
   machineType: MachineType;
+  color?: string;
   brandModel?: string;
   plateOrSerial?: string;
   year?: number;

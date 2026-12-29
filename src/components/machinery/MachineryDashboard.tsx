@@ -12,6 +12,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import {
+  getContrastTextColor,
   MACHINE_LOG_TYPE_META,
   MACHINE_LOG_TYPE_OPTIONS,
   MACHINE_TYPE_META,
@@ -294,6 +295,13 @@ export function MachineryDashboard({
             {analytics.perMachine.map((item) => {
               const { machine, maintenance } = item;
               const typeMeta = MACHINE_TYPE_META[machine.machineType];
+              const tractorColor =
+                machine.machineType === 'tractor' && machine.color
+                  ? machine.color
+                  : null;
+              const tractorContrast = tractorColor
+                ? getContrastTextColor(tractorColor)
+                : null;
               const barColor =
                 maintenance.status === 'overdue'
                   ? 'bg-red-600'
@@ -305,137 +313,194 @@ export function MachineryDashboard({
                 <article
                   key={machine.id}
                   data-testid="machine-card"
-                  className="flex flex-col rounded-2xl border border-stone-200 bg-white p-4 shadow-xs"
+                  data-tractor-color={tractorColor ?? undefined}
+                  className={[
+                    'relative flex flex-col overflow-hidden rounded-2xl border bg-white p-4 shadow-xs',
+                    tractorColor ? '' : 'border-stone-200',
+                  ].join(' ')}
+                  style={tractorColor ? { borderColor: tractorColor } : undefined}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-700">
-                          {typeMeta.label}
+                  {tractorColor && (
+                    <>
+                      <div
+                        aria-hidden="true"
+                        data-testid="machine-color-bar"
+                        className="absolute inset-x-0 top-0 h-1.5"
+                        style={{ backgroundColor: tractorColor }}
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 opacity-[0.07]"
+                        style={{ backgroundColor: tractorColor }}
+                      />
+                    </>
+                  )}
+
+                  <div
+                    className={[
+                      'relative flex flex-1 flex-col',
+                      tractorColor ? 'pt-1' : '',
+                    ].join(' ')}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex min-w-0 items-start gap-2.5">
+                        {tractorColor && (
+                          <span
+                            data-testid="machine-tractor-color-badge"
+                            aria-hidden="true"
+                            className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl shadow-xs"
+                            style={{
+                              backgroundColor: tractorColor,
+                              color: tractorContrast ?? '#ffffff',
+                            }}
+                          >
+                            <Tractor className="h-5 w-5" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={
+                                tractorColor
+                                  ? 'rounded-md px-2 py-0.5 text-[10px] font-bold shadow-2xs'
+                                  : 'rounded-md bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-700'
+                              }
+                              style={
+                                tractorColor
+                                  ? {
+                                      backgroundColor: tractorColor,
+                                      color: tractorContrast ?? '#ffffff',
+                                    }
+                                  : undefined
+                              }
+                            >
+                              {typeMeta.label}
+                            </span>
+                            <span
+                              data-testid="machine-maintenance-badge"
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${maintenance.badgeClass}`}
+                            >
+                              {maintenance.label}
+                            </span>
+                          </div>
+                          <h3 className="mt-1.5 truncate text-sm font-extrabold text-stone-900">
+                            {machine.name}
+                          </h3>
+                          {(machine.brandModel || machine.plateOrSerial || machine.year) && (
+                            <p className="text-[11px] text-stone-500">
+                              {[machine.brandModel, machine.plateOrSerial, machine.year]
+                                .filter(Boolean)
+                                .join(' • ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="shrink-0 rounded-xl bg-stone-50 px-2.5 py-1.5 text-right ring-1 ring-stone-200">
+                        <span className="flex items-center justify-end gap-1 text-[10px] font-semibold text-stone-500">
+                          <Gauge className="h-3 w-3" />
+                          Sayaç
                         </span>
-                        <span
-                          data-testid="machine-maintenance-badge"
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${maintenance.badgeClass}`}
-                        >
-                          {maintenance.label}
+                        <span className="text-sm font-extrabold text-stone-900">
+                          {machine.currentMeter.toLocaleString('tr-TR')}{' '}
+                          <span className="text-[10px] font-semibold text-stone-500">
+                            {maintenance.unitLabel}
+                          </span>
                         </span>
                       </div>
-                      <h3 className="mt-1.5 truncate text-sm font-extrabold text-stone-900">
-                        {machine.name}
-                      </h3>
-                      {(machine.brandModel || machine.plateOrSerial || machine.year) && (
-                        <p className="text-[11px] text-stone-500">
-                          {[machine.brandModel, machine.plateOrSerial, machine.year]
-                            .filter(Boolean)
-                            .join(' • ')}
-                        </p>
-                      )}
                     </div>
 
-                    <div className="shrink-0 rounded-xl bg-stone-50 px-2.5 py-1.5 text-right ring-1 ring-stone-200">
-                      <span className="flex items-center justify-end gap-1 text-[10px] font-semibold text-stone-500">
-                        <Gauge className="h-3 w-3" />
-                        Sayaç
-                      </span>
-                      <span className="text-sm font-extrabold text-stone-900">
-                        {machine.currentMeter.toLocaleString('tr-TR')}{' '}
-                        <span className="text-[10px] font-semibold text-stone-500">
+                    {/* Bakım İlerleme Çubuğu */}
+                    <div className="mt-3">
+                      <div className="flex items-center justify-between text-[11px] text-stone-600">
+                        <span>
+                          Son bakım: {machine.lastMaintenanceMeter.toLocaleString('tr-TR')}{' '}
                           {maintenance.unitLabel}
                         </span>
-                      </span>
+                        <span>
+                          Hedef: {maintenance.nextDueMeter.toLocaleString('tr-TR')}{' '}
+                          {maintenance.unitLabel} (periyot {machine.maintenanceInterval})
+                        </span>
+                      </div>
+                      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-stone-100">
+                        <div
+                          className={`h-full rounded-full transition-all ${barColor}`}
+                          style={{ width: `${Math.max(4, maintenance.progressPercent)}%` }}
+                        />
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Bakım İlerleme Çubuğu */}
-                  <div className="mt-3">
-                    <div className="flex items-center justify-between text-[11px] text-stone-600">
-                      <span>
-                        Son bakım: {machine.lastMaintenanceMeter.toLocaleString('tr-TR')}{' '}
-                        {maintenance.unitLabel}
-                      </span>
-                      <span>
-                        Hedef: {maintenance.nextDueMeter.toLocaleString('tr-TR')}{' '}
-                        {maintenance.unitLabel} (periyot {machine.maintenanceInterval})
-                      </span>
+                    {/* Özet Metrikler */}
+                    <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-stone-50 p-2.5 text-center text-[11px]">
+                      <div>
+                        <span className="block text-[10px] text-stone-500">Mazot</span>
+                        <strong className="text-stone-900">
+                          {item.totalFuelLitres.toLocaleString('tr-TR')} L
+                        </strong>
+                      </div>
+                      <div className="border-x border-stone-200">
+                        <span className="block text-[10px] text-stone-500">
+                          {item.avgFuelPerHour !== null ? 'Ort. Tüketim' : 'Bakım/Tamir'}
+                        </span>
+                        <strong className="text-stone-900">
+                          {item.avgFuelPerHour !== null
+                            ? `${item.avgFuelPerHour} L/saat`
+                            : `${(item.totalMaintenanceCostTry + item.totalRepairCostTry).toLocaleString('tr-TR')} TL`}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-stone-500">Toplam Gider</span>
+                        <strong className="text-stone-900">
+                          {item.totalCostTry.toLocaleString('tr-TR')} TL
+                        </strong>
+                      </div>
                     </div>
-                    <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-stone-100">
-                      <div
-                        className={`h-full rounded-full transition-all ${barColor}`}
-                        style={{ width: `${Math.max(4, maintenance.progressPercent)}%` }}
-                      />
-                    </div>
-                  </div>
 
-                  {/* Özet Metrikler */}
-                  <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-stone-50 p-2.5 text-center text-[11px]">
-                    <div>
-                      <span className="block text-[10px] text-stone-500">Mazot</span>
-                      <strong className="text-stone-900">
-                        {item.totalFuelLitres.toLocaleString('tr-TR')} L
-                      </strong>
-                    </div>
-                    <div className="border-x border-stone-200">
-                      <span className="block text-[10px] text-stone-500">
-                        {item.avgFuelPerHour !== null ? 'Ort. Tüketim' : 'Bakım/Tamir'}
-                      </span>
-                      <strong className="text-stone-900">
-                        {item.avgFuelPerHour !== null
-                          ? `${item.avgFuelPerHour} L/saat`
-                          : `${(item.totalMaintenanceCostTry + item.totalRepairCostTry).toLocaleString('tr-TR')} TL`}
-                      </strong>
-                    </div>
-                    <div>
-                      <span className="block text-[10px] text-stone-500">Toplam Gider</span>
-                      <strong className="text-stone-900">
-                        {item.totalCostTry.toLocaleString('tr-TR')} TL
-                      </strong>
-                    </div>
-                  </div>
-
-                  {/* Kart Aksiyonları */}
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openLogModal(machine.id, 'fuel')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-emerald-950 hover:bg-amber-400"
-                    >
-                      <Fuel className="h-3.5 w-3.5" />+ Yakıt
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openLogModal(machine.id, 'maintenance')}
-                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800"
-                    >
-                      <Wrench className="h-3.5 w-3.5 text-amber-300" />+ Bakım
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openLogModal(machine.id, 'repair')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
-                    >
-                      Tamir
-                    </button>
-
-                    <div className="ml-auto flex items-center gap-1">
+                    {/* Kart Aksiyonları */}
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        aria-label={`${machine.name} düzenle`}
-                        onClick={() => {
-                          setEditingMachine(machine);
-                          setMachineModalOpen(true);
-                        }}
-                        className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-100"
+                        onClick={() => openLogModal(machine.id, 'fuel')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-emerald-950 hover:bg-amber-400"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Fuel className="h-3.5 w-3.5" />+ Yakıt
                       </button>
                       <button
                         type="button"
-                        aria-label={`${machine.name} sil`}
-                        onClick={() => setPendingDeleteMachine(machine)}
-                        className="rounded-lg border border-stone-200 p-1.5 text-stone-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                        onClick={() => openLogModal(machine.id, 'maintenance')}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Wrench className="h-3.5 w-3.5 text-amber-300" />+ Bakım
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => openLogModal(machine.id, 'repair')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                      >
+                        Tamir
+                      </button>
+
+                      <div className="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          aria-label={`${machine.name} düzenle`}
+                          onClick={() => {
+                            setEditingMachine(machine);
+                            setMachineModalOpen(true);
+                          }}
+                          className="rounded-lg border border-stone-200 p-1.5 text-stone-500 hover:bg-stone-100"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`${machine.name} sil`}
+                          onClick={() => setPendingDeleteMachine(machine)}
+                          className="rounded-lg border border-stone-200 p-1.5 text-stone-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </article>
@@ -555,6 +620,13 @@ export function MachineryDashboard({
                           >
                             {meta.shortLabel}
                           </span>
+                          {machine?.machineType === 'tractor' && machine.color && (
+                            <span
+                              aria-hidden="true"
+                              className="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-black/15"
+                              style={{ backgroundColor: machine.color }}
+                            />
+                          )}
                           <span className="text-xs font-bold text-stone-900">
                             {machine?.name ?? 'Makine'}
                           </span>

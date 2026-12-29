@@ -150,10 +150,11 @@ rules_version = '2';
 //   - id: string (required, == docId, 1..128, immutable)
 //   - name: string (required, 1..160)
 //   - machineType: string (required, 'tractor'|'harvester'|'sprayer'|'seeder'|'pump'|'implement'|'other')
+//   - color: string (optional, tractor only, hex color '#RGB'..'#RRGGBBAA', 4..9)
 //   - brandModel: string (optional, 0..160)
 //   - plateOrSerial: string (optional, 0..64)
 //   - year: number (optional, 1900..2100)
-//   - meterUnit: string (required, 'hours'|'km')
+//   - meterUnit: string (required, 'hours'|'km', or 'years' when machineType not in ['tractor','harvester'])
 //   - currentMeter: number (required, 0..10000000)
 //   - maintenanceInterval: number (required, 1..10000000)
 //   - lastMaintenanceMeter: number (required, 0..10000000)
@@ -850,6 +851,7 @@ service cloud.firestore {
           'id',
           'name',
           'machineType',
+          'color',
           'brandModel',
           'plateOrSerial',
           'year',
@@ -883,10 +885,11 @@ service cloud.firestore {
           'implement',
           'other'
         ]
+        && (!('color' in d) || (d.machineType == 'tractor' && isValidHexColor(d.color)))
         && isOptionalString(d, 'brandModel', 160)
         && isOptionalString(d, 'plateOrSerial', 64)
         && isOptionalNumberInRange(d, 'year', 1900, 2100)
-        && d.meterUnit in ['hours', 'km']
+        && (d.meterUnit in ['hours', 'km'] || (d.meterUnit == 'years' && !(d.machineType in ['tractor', 'harvester'])))
         && isNumberInRange(d.currentMeter, 0, 10000000)
         && isNumberInRange(d.maintenanceInterval, 1, 10000000)
         && isNumberInRange(d.lastMaintenanceMeter, 0, 10000000)
