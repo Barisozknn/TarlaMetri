@@ -5,6 +5,9 @@ import {
   RefreshCw,
   AlertTriangle,
   Eye,
+  Cloud,
+  ShieldCheck,
+  ArrowUpRight,
 } from 'lucide-react';
 import {
   fetchFieldNdviTimeSeries,
@@ -16,6 +19,7 @@ import type { Field } from '../../types';
 interface FieldNdviCardProps {
   field: Field;
   onShowOnMap?: (sceneId: string) => void;
+  onOpenSatelliteTab?: () => void;
 }
 
 function NdviTrendSvg({ series }: { series: NdviParcelStats[] }) {
@@ -107,7 +111,11 @@ function NdviTrendSvg({ series }: { series: NdviParcelStats[] }) {
   );
 }
 
-export function FieldNdviCard({ field, onShowOnMap }: FieldNdviCardProps) {
+export function FieldNdviCard({
+  field,
+  onShowOnMap,
+  onOpenSatelliteTab,
+}: FieldNdviCardProps) {
   const [result, setResult] = useState<FieldNdviTimeSeriesResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -230,6 +238,12 @@ export function FieldNdviCard({ field, onShowOnMap }: FieldNdviCardProps) {
                 Min {result.latestStat.min.toFixed(2)} • Maks{' '}
                 {result.latestStat.max.toFixed(2)} • Std {result.latestStat.std.toFixed(2)}
               </p>
+              {result.edgeGuardApplied && (
+                <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-800">
+                  <ShieldCheck className="h-2.5 w-2.5" />
+                  -8m kenar koruması
+                </span>
+              )}
             </div>
             <span
               data-testid="field-ndvi-badge"
@@ -238,6 +252,13 @@ export function FieldNdviCard({ field, onShowOnMap }: FieldNdviCardProps) {
               {result.latestHealth.label}
             </span>
           </div>
+
+          {result.latestStat.cloudWarning && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-950">
+              <Cloud className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <span>{result.latestStat.cloudWarning}</span>
+            </p>
+          )}
 
           <p className="text-[11px] leading-snug text-stone-700">
             {result.latestHealth.summary}
@@ -272,6 +293,18 @@ export function FieldNdviCard({ field, onShowOnMap }: FieldNdviCardProps) {
             </button>
           )}
         </div>
+      )}
+
+      {onOpenSatelliteTab && (
+        <button
+          type="button"
+          data-testid="field-ndvi-open-tab-btn"
+          onClick={onOpenSatelliteTab}
+          className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-emerald-900 transition hover:bg-emerald-50"
+        >
+          Uydu &amp; Bitki Sağlığı Sekmesinde Aç (4 Katman &amp; Kıyasla)
+          <ArrowUpRight className="h-3.5 w-3.5 text-emerald-700" />
+        </button>
       )}
     </div>
   );

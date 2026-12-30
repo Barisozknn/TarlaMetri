@@ -15,10 +15,13 @@ import {
 import { useGeolocation } from '../../hooks/useGeolocation';
 import type { PlaceSearchResult } from '../../services/geocodingService';
 import {
-  buildNdviTileUrlTemplate,
+  buildSatelliteTileUrlTemplate,
+  MAX_NDVI_SATELLITE_PASSES,
   searchSentinel2Scenes,
   type NdviSceneItem,
+  type SatelliteIndexId,
 } from '../../services/ndviService';
+import type { SatelliteMapRequest } from '../satellite/SatelliteHealthDashboard';
 import type { CropSeason, Field, FieldActivity } from '../../types';
 import type { PolygonGeometry } from '../../types/geojson';
 import {
@@ -59,6 +62,8 @@ const GPS_ACCURACY_LINE_LAYER_ID = 'tarlametri-gps-accuracy-line';
 
 const NDVI_SOURCE_ID = 'tarlametri-ndvi-raster-source';
 const NDVI_LAYER_ID = 'tarlametri-ndvi-raster-layer';
+const NDVI_MASK_SOURCE_ID = 'tarlametri-ndvi-focus-mask-source';
+const NDVI_MASK_LAYER_ID = 'tarlametri-ndvi-focus-mask-layer';
 
 const FIELDS_SOURCE_ID = 'tarlametri-fields-source';
 const FIELDS_OWN_FILL_LAYER_ID = 'tarlametri-fields-own-fill';
@@ -152,6 +157,7 @@ interface FarmMapProps {
   focusNonce?: number;
   startDrawSignal?: number;
   isVisible?: boolean;
+  satelliteMapRequest?: SatelliteMapRequest | null;
   onSelectField?: (fieldId: string | null) => void;
   onUpdateField?: (updated: Field) => void;
   onDeleteField?: (fieldId: string) => void;
@@ -163,6 +169,7 @@ interface FarmMapProps {
   onQuickActionForField?: (field: Field) => void;
   onOpenPhotosForField?: (field: Field) => void;
   onOpenImport?: () => void;
+  onOpenSatelliteForField?: (field: Field) => void;
 }
 
 interface BlueDotElements {
@@ -342,6 +349,72 @@ function buildDrawPreviewGeoJson(
   };
 }
 
+/**
+ * Kendi ve kiralık parsellerin dışındaki alanı hafifçe karartmak için
+ * dünya poligonunun içine tarla sınırlarını delik (hole) olarak açan GeoJSON üretir.
+ */
+function buildParcelFocusMaskGeoJson(fields: Field[]) {
+  const holes: [number, number][][] = [];
+
+  const signedArea = (ring: [number, number][]) => {
+    let sum = 0;
+    for (let i = 0; i < ring.length - 1; i += 1) {
+      sum += ring[i][0] * ring[i + 1][1] - ring[i + 1][0] * ring[i][1];
+    }
+    return sum / 2;
+  };
+
+  const pushHole = (rawRing: number[][] | undefined) => {
+    if (!rawRing || rawRing.length < 4) return;
+    const pts: [number, number][] = rawRing.map((p) => [p[0], p[1]]);
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (first[0] !== last[0] || first[1] !== last[1]) {
+      pts.push([first[0], first[1]]);
+    }
+    // Dış halka CCW olduğu için iç delik halkaları CW (negatif alan) olmalı
+    holes.push(signedArea(pts) > 0 ? [...pts].reverse() : pts);
+  };
+
+  for (const field of fields) {
+    if (field.ownershipType === 'neighbor') continue;
+    if (field.geometry.type === 'Polygon') {
+      pushHole(field.geometry.coordinates[0]);
+    } else if (field.geometry.type === 'MultiPolygon') {
+      for (const poly of field.geometry.coordinates) {
+        pushHole(poly[0]);
+      }
+    }
+  }
+
+  if (holes.length === 0) {
+    return { type: 'FeatureCollection' as const, features: [] };
+  }
+
+  // Dünya sınırı (CCW)
+  const worldRing: [number, number][] = [
+    [-180, -85],
+    [180, -85],
+    [180, 85],
+    [-180, 85],
+    [-180, -85],
+  ];
+
+  return {
+    type: 'FeatureCollection' as const,
+    features: [
+      {
+        type: 'Feature' as const,
+        properties: {},
+        geometry: {
+          type: 'Polygon' as const,
+          coordinates: [worldRing, ...holes],
+        },
+      },
+    ],
+  };
+}
+
 export function FarmMap({
   fields = [],
   seasons = [],
@@ -349,6 +422,7 @@ export function FarmMap({
   selectedFieldId = null,
   focusNonce = 0,
   startDrawSignal = 0,
+  satelliteMapRequest = null,
   isVisible = true,
   onSelectField,
   onUpdateField,
@@ -361,6 +435,7 @@ export function FarmMap({
   onQuickActionForField,
   onOpenPhotosForField,
   onOpenImport,
+  onOpenSatelliteForField,
 }: FarmMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -407,9 +482,15 @@ export function FarmMap({
   const [colorMode, setColorMode] = useState<'crop' | 'custom'>('crop');
   const [showFieldLabels, setShowFieldLabels] = useState(true);
   const [ndviEnabled, setNdviEnabled] = useState(false);
+  const [ndviIndexId, setNdviIndexId] = useState<SatelliteIndexId>('ndvi');
   const [ndviScenes, setNdviScenes] = useState<NdviSceneItem[]>([]);
   const [selectedNdviSceneId, setSelectedNdviSceneId] = useState<string | null>(null);
   const [ndviOpacity, setNdviOpacity] = useState(0.78);
+  const [ndviFocusParcels, setNdviFocusParcels] = useState(false);
+  const [ndviCompareEnabled, setNdviCompareEnabled] = useState(false);
+  const [ndviCompareSceneId, setNdviCompareSceneId] = useState<string | null>(null);
+  const [ndviCompareActiveSlot, setNdviCompareActiveSlot] = useState<'before' | 'after'>('after');
+  const [ndviPlaying, setNdviPlaying] = useState(false);
   const [ndviLoading, setNdviLoading] = useState(false);
   const [ndviError, setNdviError] = useState<string | null>(null);
   const ndviReqSeqRef = useRef(0);
@@ -644,7 +725,7 @@ export function FarmMap({
       try {
         const { scenes } = await searchSentinel2Scenes(targetBbox, {
           daysBack: 180,
-          maxScenes: 10,
+          maxScenes: MAX_NDVI_SATELLITE_PASSES,
           forceRefresh,
           signal: controller?.signal,
         });
@@ -654,7 +735,9 @@ export function FarmMap({
           setSelectedNdviSceneId(preferredSceneId);
         } else if (scenes.length > 0) {
           setSelectedNdviSceneId((prev) =>
-            prev && scenes.some((s) => s.id === prev) ? prev : scenes[0].id,
+            !forceRefresh && prev && scenes.some((s) => s.id === prev)
+              ? prev
+              : scenes[0].id,
           );
         } else {
           setSelectedNdviSceneId(null);
@@ -693,11 +776,72 @@ export function FarmMap({
     (field: Field, sceneId: string) => {
       focusOnField(field);
       setNdviEnabled(true);
+      setNdviIndexId('ndvi');
       setSelectedNdviSceneId(sceneId);
       void loadNdviScenes(false, sceneId, calculateBbox(field.geometry));
     },
     [focusOnField, loadNdviScenes],
   );
+
+  // Uydu & Bitki Sağlığı sekmesinden gelen "Haritada Gör" isteğini uygula
+  useEffect(() => {
+    if (!satelliteMapRequest) return;
+    focusOnField(satelliteMapRequest.field);
+    setNdviEnabled(true);
+    setNdviIndexId(satelliteMapRequest.indexId);
+    setNdviPlaying(false);
+    if (satelliteMapRequest.sceneId) {
+      setSelectedNdviSceneId(satelliteMapRequest.sceneId);
+    }
+    if (satelliteMapRequest.compareSceneId) {
+      setNdviCompareEnabled(true);
+      setNdviCompareSceneId(satelliteMapRequest.compareSceneId);
+      setNdviCompareActiveSlot('after');
+    } else {
+      setNdviCompareEnabled(false);
+      setNdviCompareActiveSlot('after');
+    }
+    void loadNdviScenes(
+      false,
+      satelliteMapRequest.sceneId,
+      calculateBbox(satelliteMapRequest.field.geometry),
+    );
+  }, [satelliteMapRequest, focusOnField, loadNdviScenes]);
+
+  // Sezon filmi (Zaman çizelgesi oynatıcısı)
+  useEffect(() => {
+    if (!ndviEnabled || !isVisible || !ndviPlaying || ndviScenes.length < 2) {
+      return;
+    }
+    const chronological = [...ndviScenes].reverse();
+    const timer = window.setInterval(() => {
+      setSelectedNdviSceneId((prev) => {
+        const curIdx = chronological.findIndex((s) => s.id === prev);
+        const nextIdx =
+          curIdx === -1 || curIdx >= chronological.length - 1 ? 0 : curIdx + 1;
+        return chronological[nextIdx].id;
+      });
+    }, 1800);
+    return () => window.clearInterval(timer);
+  }, [ndviEnabled, isVisible, ndviPlaying, ndviScenes]);
+
+  useEffect(() => {
+    if (!ndviEnabled) {
+      setNdviPlaying(false);
+    }
+  }, [ndviEnabled]);
+
+  const hasOwnParcels = useMemo(
+    () => fields.some((f) => f.ownershipType !== 'neighbor'),
+    [fields],
+  );
+
+  const displayedNdviSceneId =
+    ndviCompareEnabled &&
+    ndviCompareActiveSlot === 'before' &&
+    ndviCompareSceneId
+      ? ndviCompareSceneId
+      : selectedNdviSceneId;
 
   // Harita kurulumu
   useEffect(() => {
@@ -1205,7 +1349,7 @@ export function FarmMap({
       }
     };
 
-    if (!ndviEnabled || !selectedNdviSceneId) {
+    if (!ndviEnabled || !displayedNdviSceneId) {
       removeExisting();
       return;
     }
@@ -1213,16 +1357,18 @@ export function FarmMap({
     removeExisting();
     map.addSource(NDVI_SOURCE_ID, {
       type: 'raster',
-      tiles: [buildNdviTileUrlTemplate(selectedNdviSceneId)],
+      tiles: [buildSatelliteTileUrlTemplate(displayedNdviSceneId, ndviIndexId)],
       tileSize: 256,
       minzoom: 5,
       maxzoom: 16,
       attribution: 'ESA Copernicus Sentinel-2 • Microsoft Planetary Computer',
     });
 
-    const beforeLayer = map.getLayer(FIELDS_NEIGHBOR_FILL_LAYER_ID)
-      ? FIELDS_NEIGHBOR_FILL_LAYER_ID
-      : undefined;
+    const beforeLayer = map.getLayer(NDVI_MASK_LAYER_ID)
+      ? NDVI_MASK_LAYER_ID
+      : map.getLayer(FIELDS_NEIGHBOR_FILL_LAYER_ID)
+        ? FIELDS_NEIGHBOR_FILL_LAYER_ID
+        : undefined;
     map.addLayer(
       {
         id: NDVI_LAYER_ID,
@@ -1235,7 +1381,62 @@ export function FarmMap({
       },
       beforeLayer,
     );
-  }, [ndviEnabled, selectedNdviSceneId, mapReadyTick]);
+  }, [ndviEnabled, displayedNdviSceneId, ndviIndexId, mapReadyTick]);
+
+  // Kendi parsellerine odaklanma maskesi (parsel dışı alanı hafifçe karartır)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapLoadedRef.current) return;
+
+    const removeMask = () => {
+      if (typeof map.removeLayer === 'function' && map.getLayer(NDVI_MASK_LAYER_ID)) {
+        map.removeLayer(NDVI_MASK_LAYER_ID);
+      }
+      if (typeof map.removeSource === 'function' && map.getSource(NDVI_MASK_SOURCE_ID)) {
+        map.removeSource(NDVI_MASK_SOURCE_ID);
+      }
+    };
+
+    if (!ndviEnabled || !ndviFocusParcels || !hasOwnParcels) {
+      removeMask();
+      return;
+    }
+
+    const maskData = buildParcelFocusMaskGeoJson(fields);
+    if (maskData.features.length === 0) {
+      removeMask();
+      return;
+    }
+
+    const existingSource = map.getSource(NDVI_MASK_SOURCE_ID) as
+      | maplibregl.GeoJSONSource
+      | undefined;
+    if (existingSource && typeof existingSource.setData === 'function') {
+      existingSource.setData(maskData);
+      return;
+    }
+
+    removeMask();
+    map.addSource(NDVI_MASK_SOURCE_ID, {
+      type: 'geojson',
+      data: maskData,
+    });
+    const beforeLayer = map.getLayer(FIELDS_NEIGHBOR_FILL_LAYER_ID)
+      ? FIELDS_NEIGHBOR_FILL_LAYER_ID
+      : undefined;
+    map.addLayer(
+      {
+        id: NDVI_MASK_LAYER_ID,
+        type: 'fill',
+        source: NDVI_MASK_SOURCE_ID,
+        paint: {
+          'fill-color': '#0c1110',
+          'fill-opacity': 0.58,
+        },
+      },
+      beforeLayer,
+    );
+  }, [ndviEnabled, ndviFocusParcels, hasOwnParcels, fields, mapReadyTick]);
 
   // NDVI şeffaflığını karoları yeniden indirmeden anlık güncelle
   useEffect(() => {
@@ -1703,13 +1904,60 @@ export function FarmMap({
                   <NdviOverlayControl
                     scenes={ndviScenes}
                     selectedSceneId={selectedNdviSceneId}
+                    indexId={ndviIndexId}
                     opacity={ndviOpacity}
                     loading={ndviLoading}
                     error={ndviError}
-                    onSelectScene={setSelectedNdviSceneId}
+                    isPlaying={ndviPlaying}
+                    focusOwnParcels={ndviFocusParcels}
+                    hasOwnParcels={hasOwnParcels}
+                    compareEnabled={ndviCompareEnabled}
+                    compareSceneId={ndviCompareSceneId}
+                    compareActiveSlot={ndviCompareActiveSlot}
+                    onSelectScene={(id) => {
+                      setNdviPlaying(false);
+                      setSelectedNdviSceneId(id);
+                      setNdviCompareActiveSlot('after');
+                    }}
+                    onSelectIndex={(nextIdx) => setNdviIndexId(nextIdx)}
                     onChangeOpacity={setNdviOpacity}
-                    onRefresh={() => void loadNdviScenes(true)}
-                    onClose={() => setNdviEnabled(false)}
+                    onTogglePlay={() => {
+                      setNdviCompareEnabled(false);
+                      setNdviCompareActiveSlot('after');
+                      setNdviPlaying((prev) => !prev);
+                    }}
+                    onToggleFocusOwnParcels={() =>
+                      setNdviFocusParcels((prev) => !prev)
+                    }
+                    onToggleCompare={() => {
+                      setNdviPlaying(false);
+                      setNdviCompareEnabled((prev) => {
+                        const next = !prev;
+                        if (next && !ndviCompareSceneId && ndviScenes.length >= 2) {
+                          const alt =
+                            ndviScenes.find((s) => s.id !== selectedNdviSceneId) ??
+                            ndviScenes[1];
+                          setNdviCompareSceneId(alt?.id ?? null);
+                        }
+                        if (!next) {
+                          setNdviCompareActiveSlot('after');
+                        }
+                        return next;
+                      });
+                    }}
+                    onSelectCompareScene={(id) => setNdviCompareSceneId(id)}
+                    onSelectCompareSlot={(slot) => {
+                      setNdviPlaying(false);
+                      setNdviCompareActiveSlot(slot);
+                    }}
+                    onRefresh={() => {
+                      setNdviPlaying(false);
+                      void loadNdviScenes(true);
+                    }}
+                    onClose={() => {
+                      setNdviPlaying(false);
+                      setNdviEnabled(false);
+                    }}
                   />
                 </div>
               )}
@@ -1787,6 +2035,7 @@ export function FarmMap({
           onAddActivity={onQuickActionForField}
           onOpenPhotos={onOpenPhotosForField}
           onShowNdviOnMap={handleShowFieldNdviOnMap}
+          onOpenSatellite={onOpenSatelliteForField}
         />
       )}
 

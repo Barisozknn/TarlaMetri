@@ -109,6 +109,26 @@ const TAB_DETAILS: Record<
       },
     ],
   },
+  satellite: {
+    badge: 'Faz 6',
+    headline: 'Uydu & Bitki Sağlığı (Sentinel-2 L2A)',
+    summary:
+      'Ücretsiz Sentinel-2 uydu verileriyle NDVI, Su Stresi (NDMI), Azot (NDRE) ve Gerçek Uydu (RGB) katmanlarını takip edin.',
+    features: [
+      {
+        title: 'Tek Tıkla Toplu Sağlık Taraması',
+        detail: 'Tüm tarlaları zayıftan güçlüye sıralar ve ani düşüş alarmlarını öne çıkarır.',
+      },
+      {
+        title: 'Bulut & Kenar Pikseli Koruması',
+        detail: 'SCL bandı ve -8m iç tampon ile sahte düşük skorları engeller.',
+      },
+      {
+        title: 'İki Tarih Kıyaslama & İşlem Trendi',
+        detail: 'Gübreleme/sulama öncesi ve sonrası değişimi tek grafikte kıyaslar.',
+      },
+    ],
+  },
   weather: {
     badge: 'Aşama 9 Hazırlığı',
     headline: 'Ücretsiz Tarla Hava Durumu & İlaçlama Uyarısı',

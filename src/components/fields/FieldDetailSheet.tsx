@@ -61,6 +61,7 @@ interface FieldDetailSheetProps {
   onAddActivity?: (field: Field) => void;
   onOpenPhotos?: (field: Field) => void;
   onShowNdviOnMap?: (field: Field, sceneId: string) => void;
+  onOpenSatellite?: (field: Field) => void;
 }
 
 export function FieldDetailSheet({
@@ -79,6 +80,7 @@ export function FieldDetailSheet({
   onAddActivity,
   onOpenPhotos,
   onShowNdviOnMap,
+  onOpenSatellite,
 }: FieldDetailSheetProps) {
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -466,6 +468,9 @@ export function FieldDetailSheet({
                 onShowNdviOnMap
                   ? (sceneId) => onShowNdviOnMap(field, sceneId)
                   : undefined
+              }
+              onOpenSatelliteTab={
+                onOpenSatellite ? () => onOpenSatellite(field) : undefined
               }
             />
           )}

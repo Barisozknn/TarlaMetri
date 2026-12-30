@@ -28,6 +28,7 @@ import { PwaUpdatePrompt } from './components/layout/PwaUpdatePrompt';
 import { FarmMap } from './components/map/FarmMap';
 import { BackupManager } from './components/reports/BackupManager';
 import { ReportsDashboard } from './components/reports/ReportsDashboard';
+import type { SatelliteMapRequest } from './components/satellite/SatelliteHealthDashboard';
 import type { FertilizerStepPrefill } from './components/soil/SoilAgronomyAdvisorPanel';
 import { FieldWeatherCard } from './components/weather/FieldWeatherCard';
 
@@ -37,6 +38,12 @@ const loadSoilAnalysisView = () =>
   }));
 
 const SoilAnalysisView = lazy(loadSoilAnalysisView);
+
+const SatelliteHealthDashboard = lazy(() =>
+  import('./components/satellite/SatelliteHealthDashboard').then((m) => ({
+    default: m.SatelliteHealthDashboard,
+  })),
+);
 
 const MachineryDashboard = lazy(() =>
   import('./components/machinery/MachineryDashboard').then((m) => ({
@@ -195,6 +202,11 @@ export function App() {
   const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
   const [focusNonce, setFocusNonce] = useState(0);
   const [startDrawSignal, setStartDrawSignal] = useState(0);
+  const [satelliteMapRequest, setSatelliteMapRequest] =
+    useState<SatelliteMapRequest | null>(null);
+  const [satelliteInitialFieldId, setSatelliteInitialFieldId] = useState<
+    string | null
+  >(null);
 
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [manualDrawDraft, setManualDrawDraft] = useState<ParsedParcel[] | undefined>(
@@ -639,6 +651,23 @@ export function App() {
     setFocusNonce((n) => n + 1);
   }, []);
 
+  const handleShowSatelliteOnMap = useCallback(
+    (req: Omit<SatelliteMapRequest, 'nonce'>) => {
+      setSelectedFieldId(req.field.id);
+      setSatelliteMapRequest((prev) => ({
+        ...req,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+      setActiveTab('map');
+    },
+    [],
+  );
+
+  const handleOpenSatelliteTabForField = useCallback((field: Field) => {
+    setSatelliteInitialFieldId(field.id);
+    setActiveTab('satellite');
+  }, []);
+
   const handleStartDrawFromList = useCallback(() => {
     setActiveTab('map');
     setStartDrawSignal((s) => s + 1);
@@ -1036,6 +1065,7 @@ export function App() {
               selectedFieldId={selectedFieldId}
               focusNonce={focusNonce}
               startDrawSignal={startDrawSignal}
+              satelliteMapRequest={satelliteMapRequest}
               isVisible={activeTab === 'map'}
               onSelectField={setSelectedFieldId}
               onUpdateField={(u) => void handleUpdateField(u)}
@@ -1048,6 +1078,7 @@ export function App() {
               onOpenImport={handleOpenImport}
               onQuickActionForField={handleQuickActionForField}
               onOpenPhotosForField={handleOpenPhotosForField}
+              onOpenSatelliteForField={handleOpenSatelliteTabForField}
             />
           </AppErrorBoundary>
         </div>
@@ -1102,6 +1133,16 @@ export function App() {
               onDeleteAnalysis={(id) => void handleDeleteSoilAnalysis(id)}
               onRecordFertilizerStep={handleRecordFertilizerFromAdvisor}
               onSimulateCropProfit={handleSimulateCropFromAdvisor}
+            />
+          </Suspense>
+        ) : activeTab === 'satellite' ? (
+          <Suspense fallback={<SoilTabLoadingFallback />}>
+            <SatelliteHealthDashboard
+              fields={fields}
+              activities={activities}
+              initialFieldId={satelliteInitialFieldId}
+              onShowOnMap={handleShowSatelliteOnMap}
+              onOpenImport={handleOpenImport}
             />
           </Suspense>
         ) : activeTab === 'weather' ? (

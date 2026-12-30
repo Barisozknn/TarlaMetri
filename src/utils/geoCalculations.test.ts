@@ -14,6 +14,7 @@ import {
   formatCoordinatesTR,
   formatDistanceLabelTR,
   mergeAdjacentPolygons,
+  shrinkPolygonInward,
   splitPolygonByLine,
 } from './geoCalculations';
 
@@ -307,5 +308,50 @@ describe('geoCalculations — Alan, Merkez ve "Hangi Tarlamdayım?" Testleri', (
     expect(
       splitPolygonByLine(singlePartMulti, [32.50057, 37.869], [32.50057, 37.872]),
     ).not.toBeNull();
+  });
+
+  it('shrinkPolygonInward: >= 3 dekar parseli ~8m içe çeker, çok küçük veya aşırı dar parselde orijinali korur', () => {
+    // ~10 dekarlık normal parsel 8m içe çekilmeli (~7 dekar kalmalı)
+    const origArea = calculateAreaDekar(samplePolygon);
+    const shrunk = shrinkPolygonInward(samplePolygon, 8);
+    expect(shrunk.applied).toBe(true);
+    expect(shrunk.insetMeters).toBe(8);
+    const shrunkArea = calculateAreaDekar(shrunk.geometry);
+    expect(shrunkArea).toBeGreaterThan(origArea * 0.55);
+    expect(shrunkArea).toBeLessThan(origArea * 0.85);
+
+    // ~1 dekarlık çok küçük parsel (< 3 da) daraltılmamalı
+    const tinyParcel: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.50035, 37.87],
+          [32.50035, 37.8703],
+          [32.5, 37.8703],
+          [32.5, 37.87],
+        ],
+      ],
+    };
+    const tinyResult = shrinkPolygonInward(tinyParcel, 8);
+    expect(tinyResult.applied).toBe(false);
+    expect(tinyResult.geometry).toBe(tinyParcel);
+
+    // Aşırı ince (~8m x ~500m ≈ 4 da) şerit parselde iç tampon güvenli geri dönüş yapmalı
+    const ultraThinStrip: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [32.5, 37.87],
+          [32.50009, 37.87],
+          [32.50009, 37.8745],
+          [32.5, 37.8745],
+          [32.5, 37.87],
+        ],
+      ],
+    };
+    const thinResult = shrinkPolygonInward(ultraThinStrip, 8);
+    expect(thinResult.applied).toBe(false);
+    expect(thinResult.geometry).toBe(ultraThinStrip);
   });
 });

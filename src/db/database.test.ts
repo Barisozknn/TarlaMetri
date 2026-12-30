@@ -862,11 +862,16 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     // Sezon silinince bağlı işlemlerin activity_photos kayıtları da yetim kalmamalı
     expect(await testDb.activity_photos.count()).toBe(0);
 
-    // Hava durumu ve sezonluk yağış önbelleği ekle
+    // Hava durumu, sezonluk yağış ve NDVI/NDMI/NDRE/SCL uydu önbelleği ekle
     await testDb.weather_cache.bulkPut([
       { fieldId: 'f-leak-1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
       { fieldId: 'rain:f-leak-1:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
       { fieldId: 'rain:other-field:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_ndmi:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_ndre:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_scl:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat:other-field:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
     ]);
 
     await deleteFieldCascade('f-leak-1', testDb);
@@ -874,9 +879,24 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
     expect(
       await testDb.weather_cache.get('rain:f-leak-1:2025-10-15:2026-05-01'),
     ).toBeUndefined();
-    // Başka tarlanın yağış önbelleğine dokunulmamalı
+    expect(
+      await testDb.weather_cache.get('ndvi_stat:f-leak-1:S2A_1'),
+    ).toBeUndefined();
+    expect(
+      await testDb.weather_cache.get('ndvi_stat_ndmi:f-leak-1:S2A_1'),
+    ).toBeUndefined();
+    expect(
+      await testDb.weather_cache.get('ndvi_stat_ndre:f-leak-1:S2A_1'),
+    ).toBeUndefined();
+    expect(
+      await testDb.weather_cache.get('ndvi_scl:f-leak-1:S2A_1'),
+    ).toBeUndefined();
+    // Başka tarlanın yağış ve NDVI önbelleğine dokunulmamalı
     expect(
       await testDb.weather_cache.get('rain:other-field:2025-10-15:2026-05-01'),
+    ).toBeDefined();
+    expect(
+      await testDb.weather_cache.get('ndvi_stat:other-field:S2A_1'),
     ).toBeDefined();
   });
 });

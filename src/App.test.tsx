@@ -128,7 +128,7 @@ describe('TarlaMetri — Aşama 1–9 İskelet, Harita, Sidebar, GeoJSON ve Dexi
     expect(desktopSidebar).toHaveAttribute('data-collapsed', 'false');
   });
 
-  it('sol sidebar üzerinden tüm 9 sekme arasında geçiş yapılabilir', () => {
+  it('sol sidebar üzerinden tüm 10 sekme arasında geçiş yapılabilir', () => {
     render(<App />);
     const desktopSidebar = screen.getByTestId('desktop-sidebar');
 
@@ -136,6 +136,7 @@ describe('TarlaMetri — Aşama 1–9 İskelet, Harita, Sidebar, GeoJSON ve Dexi
       'Tarlalarım',
       'İşlemler & Geçmiş',
       'Toprak Analizleri',
+      'Uydu & Bitki Sağlığı',
       'Hava & İlaçlama',
       'Gelir & Gider',
       'Makine & Bakım',

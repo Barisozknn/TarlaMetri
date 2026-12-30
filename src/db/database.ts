@@ -458,6 +458,23 @@ export async function updateFieldRecord(
  * Bir tarlayı ve ona bağlı tüm sezon, tarımsal işlem, toprak analizi ve hava önbellek
  * kayıtlarını atomik bir işlemle (transaction) siler.
  */
+async function clearFieldWeatherAndSatelliteCache(
+  targetDb: TarlaMetriDatabase,
+  fieldId: string,
+): Promise<void> {
+  await targetDb.weather_cache.delete(fieldId);
+  const prefixes = [
+    `rain:${fieldId}:`,
+    `ndvi_stat:${fieldId}:`,
+    `ndvi_stat_ndmi:${fieldId}:`,
+    `ndvi_stat_ndre:${fieldId}:`,
+    `ndvi_scl:${fieldId}:`,
+  ];
+  for (const prefix of prefixes) {
+    await targetDb.weather_cache.where('fieldId').startsWith(prefix).delete();
+  }
+}
+
 export async function deleteFieldCascade(
   fieldId: string,
   targetDb: TarlaMetriDatabase = db,
@@ -502,12 +519,7 @@ export async function deleteFieldCascade(
       await targetDb.field_activities.where('fieldId').equals(fieldId).delete();
       await targetDb.activity_photos.where('fieldId').equals(fieldId).delete();
       await targetDb.soil_analyses.where('fieldId').equals(fieldId).delete();
-      await targetDb.weather_cache.delete(fieldId);
-      // Tarlaya ait tüm sezonluk yağış önbelleklerini (rain:<fieldId>:*) de temizle
-      await targetDb.weather_cache
-        .where('fieldId')
-        .startsWith(`rain:${fieldId}:`)
-        .delete();
+      await clearFieldWeatherAndSatelliteCache(targetDb, fieldId);
       await targetDb.financial_records.where('fieldId').equals(fieldId).delete();
 
       await queueSyncDeletions(targetDb, 'fields', [fieldId], deletedAt);
@@ -607,7 +619,7 @@ export async function splitFieldRecord(
       await targetDb.field_activities.where('fieldId').equals(originalFieldId).delete();
       await targetDb.activity_photos.where('fieldId').equals(originalFieldId).delete();
       await targetDb.soil_analyses.where('fieldId').equals(originalFieldId).delete();
-      await targetDb.weather_cache.delete(originalFieldId);
+      await clearFieldWeatherAndSatelliteCache(targetDb, originalFieldId);
       await targetDb.financial_records.where('fieldId').equals(originalFieldId).delete();
 
       await targetDb.fields.bulkPut([fieldA, fieldB]);
@@ -758,7 +770,8 @@ export async function mergeSplitFieldsRecord(
       };
 
       await targetDb.fields.bulkDelete([fieldAId, fieldBId]);
-      await targetDb.weather_cache.bulkDelete([fieldAId, fieldBId]);
+      await clearFieldWeatherAndSatelliteCache(targetDb, fieldAId);
+      await clearFieldWeatherAndSatelliteCache(targetDb, fieldBId);
       await targetDb.fields.put(mergedField);
       await queueSyncDeletions(targetDb, 'fields', [fieldAId, fieldBId], now);
 

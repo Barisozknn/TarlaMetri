@@ -5,6 +5,7 @@ export type TabId =
   | 'fields'
   | 'activities'
   | 'soil'
+  | 'satellite'
   | 'weather'
   | 'finance'
   | 'machinery'

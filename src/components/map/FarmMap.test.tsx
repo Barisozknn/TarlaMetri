@@ -7,6 +7,8 @@ import { PolygonDrawer } from './PolygonDrawer';
 
 const mockSetLayoutProperty = vi.fn();
 const mockSetData = vi.fn();
+const mockAddSource = vi.fn();
+const mockAddLayer = vi.fn();
 const mockZoomIn = vi.fn();
 const mockZoomOut = vi.fn();
 const mockEaseTo = vi.fn();
@@ -55,13 +57,15 @@ vi.mock('maplibre-gl', () => {
       }
       return undefined;
     }
-    addSource() {
+    addSource(...args: unknown[]) {
+      mockAddSource(...args);
       return this;
     }
     getLayer() {
       return true;
     }
-    addLayer() {
+    addLayer(...args: unknown[]) {
+      mockAddLayer(...args);
       return this;
     }
     setLayoutProperty(...args: unknown[]) {
@@ -730,6 +734,140 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     expect(
       await screen.findByLabelText('NDVI uydu geçiş tarihi'),
     ).toHaveValue('S2A_TEST_NEW');
+
+    fetchSpy.mockRestore();
+  });
+
+  it('Faz 3 (Uydu Harita Yükseltmesi): 4 katman değişimi, zaman çizelgesi, A/B kıyaslama, parsel odak maskesi ve Uydu sekmesi kısayolunu çalıştırır', async () => {
+    await db.weather_cache.clear();
+    mockAddSource.mockClear();
+    mockAddLayer.mockClear();
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              {
+                id: 'S2A_MAY_NEW',
+                properties: { datetime: '2026-05-18T09:00:00Z', 'eo:cloud_cover': 1.5 },
+              },
+              {
+                id: 'S2A_MAY_OLD',
+                properties: { datetime: '2026-05-03T09:00:00Z', 'eo:cloud_cover': 3.0 },
+              },
+            ],
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({ properties: { statistics: {} } }),
+      } as Response;
+    });
+
+    const onOpenSatellite = vi.fn();
+    const mapField: Field = {
+      id: 'f-sat-map-1',
+      customName: 'Köy Önü Tarla',
+      ownershipType: 'own',
+      currentCrop: 'Mısır',
+      color: '#22c55e',
+      calculatedAreaDekar: 45,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [26.55, 41.67],
+            [26.555, 41.67],
+            [26.555, 41.675],
+            [26.55, 41.675],
+            [26.55, 41.67],
+          ],
+        ],
+      },
+      center: [26.5525, 41.6725],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    render(
+      <FarmMap
+        fields={[mapField]}
+        selectedFieldId={mapField.id}
+        onUpdateField={vi.fn()}
+        onDeleteField={vi.fn()}
+        onOpenSatelliteForField={onOpenSatellite}
+      />,
+    );
+    act(() => {
+      loadCallback?.();
+    });
+
+    // Tarla detay kartındaki "Uydu & Bitki Sağlığı Sekmesinde Aç" kısayolu çalışmalı
+    fireEvent.click(screen.getByTestId('field-ndvi-open-tab-btn'));
+    expect(onOpenSatellite).toHaveBeenCalledWith(mapField);
+
+    // Haritada uydu katmanını aç
+    fireEvent.click(screen.getByTestId('map-ndvi-toggle-btn'));
+    expect(await screen.findByTestId('ndvi-timeline-controls')).toBeInTheDocument();
+
+    // Su (NDMI) katmanına geç -> dinamik lejand ve raster URL güncellenmeli
+    fireEvent.click(screen.getByTestId('map-satellite-layer-ndmi'));
+    expect(screen.getByTestId('ndvi-layer-legend')).toHaveTextContent(
+      /Su & Nem Stresi \(NDMI\)/i,
+    );
+    expect(
+      mockAddSource.mock.calls.some(
+        ([id, cfg]) =>
+          id === 'tarlametri-ndvi-raster-source' &&
+          Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
+          (cfg as { tiles: string[] }).tiles[0].includes('B08-B11'),
+      ),
+    ).toBe(true);
+
+    // Gerçek (RGB) katmanına geç
+    fireEvent.click(screen.getByTestId('map-satellite-layer-truecolor'));
+    expect(
+      mockAddSource.mock.calls.some(
+        ([id, cfg]) =>
+          id === 'tarlametri-ndvi-raster-source' &&
+          Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
+          (cfg as { tiles: string[] }).tiles[0].includes('assets=visual'),
+      ),
+    ).toBe(true);
+
+    // A/B Kıyasla aç ve Önce (A) tarihine geç -> S2A_MAY_OLD rasterı yüklenmeli
+    fireEvent.click(screen.getByTestId('ndvi-compare-toggle-btn'));
+    expect(screen.getByTestId('ndvi-compare-panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('ndvi-compare-slot-before'));
+    expect(
+      mockAddSource.mock.calls.some(
+        ([id, cfg]) =>
+          id === 'tarlametri-ndvi-raster-source' &&
+          Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
+          (cfg as { tiles: string[] }).tiles[0].includes('S2A_MAY_OLD'),
+      ),
+    ).toBe(true);
+
+    // Parsellere Odaklan maskesini aç -> dünya poligonu + 1 parsel deliği eklenmeli
+    fireEvent.click(screen.getByTestId('ndvi-parcel-mask-toggle'));
+    expect(
+      mockAddSource.mock.calls.some(([id, cfg]) => {
+        if (id !== 'tarlametri-ndvi-focus-mask-source') return false;
+        const data = (cfg as { data?: { features?: { geometry?: { coordinates?: unknown[] } }[] } })?.data;
+        return (data?.features?.[0]?.geometry?.coordinates?.length ?? 0) === 2;
+      }),
+    ).toBe(true);
+
+    // Sezon filmi Oynat/Duraklat düğmesi aktif olmalı
+    const playBtn = screen.getByTestId('ndvi-timeline-play-btn');
+    fireEvent.click(playBtn);
+    expect(playBtn).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(playBtn);
+    expect(playBtn).toHaveAttribute('aria-pressed', 'false');
 
     fetchSpy.mockRestore();
   });

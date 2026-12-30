@@ -1,38 +1,102 @@
-import { Loader2, RefreshCw, Satellite, X } from 'lucide-react';
-import type { NdviSceneItem } from '../../services/ndviService';
+import {
+  ArrowLeftRight,
+  ChevronLeft,
+  ChevronRight,
+  Focus,
+  Loader2,
+  Pause,
+  Play,
+  RefreshCw,
+  Satellite,
+  X,
+} from 'lucide-react';
+import {
+  MAX_NDVI_SATELLITE_PASSES,
+  SATELLITE_INDEX_META,
+  SATELLITE_INDEX_OPTIONS,
+  type NdviSceneItem,
+  type SatelliteIndexId,
+} from '../../services/ndviService';
 
 interface NdviOverlayControlProps {
   scenes: NdviSceneItem[];
   selectedSceneId: string | null;
+  indexId?: SatelliteIndexId;
   opacity: number;
   loading: boolean;
   error: string | null;
+  isPlaying?: boolean;
+  focusOwnParcels?: boolean;
+  hasOwnParcels?: boolean;
+  compareEnabled?: boolean;
+  compareSceneId?: string | null;
+  compareActiveSlot?: 'before' | 'after';
   onSelectScene: (id: string) => void;
+  onSelectIndex?: (indexId: SatelliteIndexId) => void;
   onChangeOpacity: (val: number) => void;
+  onTogglePlay?: () => void;
+  onToggleFocusOwnParcels?: () => void;
+  onToggleCompare?: () => void;
+  onSelectCompareScene?: (id: string) => void;
+  onSelectCompareSlot?: (slot: 'before' | 'after') => void;
   onRefresh: () => void;
   onClose: () => void;
+}
+
+function formatShortDate(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' });
 }
 
 export function NdviOverlayControl({
   scenes,
   selectedSceneId,
+  indexId = 'ndvi',
   opacity,
   loading,
   error,
+  isPlaying = false,
+  focusOwnParcels = false,
+  hasOwnParcels = false,
+  compareEnabled = false,
+  compareSceneId = null,
+  compareActiveSlot = 'after',
   onSelectScene,
+  onSelectIndex,
   onChangeOpacity,
+  onTogglePlay,
+  onToggleFocusOwnParcels,
+  onToggleCompare,
+  onSelectCompareScene,
+  onSelectCompareSlot,
   onRefresh,
   onClose,
 }: NdviOverlayControlProps) {
+  const activeMeta = SATELLITE_INDEX_META[indexId] ?? SATELLITE_INDEX_META.ndvi;
+  // Kronolojik sıra (soldan sağa eskiden yeniye) zaman çizelgesi kaydırıcısı için
+  const chronologicalScenes = [...scenes].reverse();
+  const activeSceneId = selectedSceneId ?? scenes[0]?.id ?? '';
+  const chronoIdx = Math.max(
+    0,
+    chronologicalScenes.findIndex((s) => s.id === activeSceneId),
+  );
+  const currentScene = chronologicalScenes[chronoIdx] ?? scenes[0] ?? null;
+  const effectiveCompareId =
+    compareSceneId && scenes.some((s) => s.id === compareSceneId)
+      ? compareSceneId
+      : (scenes[1]?.id ?? scenes[0]?.id ?? '');
+  const compareScene = scenes.find((s) => s.id === effectiveCompareId) ?? null;
+
   return (
     <div
       data-testid="ndvi-overlay-panel"
-      className="w-64 max-w-[calc(100vw-4.5rem)] rounded-2xl border border-emerald-200 bg-white/95 p-3 shadow-lg backdrop-blur sm:max-w-none"
+      className="max-h-[72vh] w-72 max-w-[calc(100vw-4.5rem)] overflow-y-auto rounded-2xl border border-emerald-200 bg-white/95 p-3 shadow-lg backdrop-blur sm:max-w-none"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-extrabold text-emerald-950">
           <Satellite className="h-3.5 w-3.5 text-emerald-700" />
-          Uydu NDVI (Sentinel-2)
+          Uydu Katmanı (Sentinel-2)
         </span>
         <div className="flex items-center gap-1">
           <button
@@ -59,6 +123,37 @@ export function NdviOverlayControl({
         </div>
       </div>
 
+      {/* 4 Ücretsiz Uydu Katmanı Seçici */}
+      {onSelectIndex && (
+        <div
+          className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-stone-200 bg-stone-100/80 p-0.5"
+          role="group"
+          aria-label="Uydu katman türü"
+        >
+          {SATELLITE_INDEX_OPTIONS.map((opt) => {
+            const active = indexId === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`map-satellite-layer-${opt.id}`}
+                aria-pressed={active}
+                title={opt.label}
+                onClick={() => onSelectIndex(opt.id)}
+                className={[
+                  'rounded-lg px-1 py-1 text-[10px] font-bold transition',
+                  active
+                    ? 'bg-emerald-700 text-white shadow-2xs'
+                    : 'text-stone-600 hover:text-stone-900',
+                ].join(' ')}
+              >
+                {opt.shortLabel}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {loading && scenes.length === 0 ? (
         <div className="mt-2.5 flex items-center gap-2 text-[11px] text-stone-600">
           <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
@@ -74,17 +169,23 @@ export function NdviOverlayControl({
         </p>
       ) : (
         <div className="mt-2.5 space-y-2.5">
+          {/* Tarih Seçici */}
           <div>
-            <label
-              htmlFor="ndvi-scene-select"
-              className="block text-[10px] font-bold uppercase text-stone-500"
-            >
-              Uydu Geçiş Tarihi (10m)
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="ndvi-scene-select"
+                className="block text-[10px] font-bold uppercase text-stone-500"
+              >
+                Uydu Geçiş Tarihi
+              </label>
+              <span className="text-[10px] font-semibold text-stone-400">
+                Son {scenes.length}/{MAX_NDVI_SATELLITE_PASSES}
+              </span>
+            </div>
             <select
               id="ndvi-scene-select"
               aria-label="NDVI uydu geçiş tarihi"
-              value={selectedSceneId ?? scenes[0]?.id ?? ''}
+              value={activeSceneId}
               onChange={(e) => onSelectScene(e.target.value)}
               className="mt-1 h-8 w-full rounded-lg border border-stone-200 bg-white px-2 text-xs font-semibold text-stone-800"
             >
@@ -97,6 +198,204 @@ export function NdviOverlayControl({
             </select>
           </div>
 
+          {/* Zaman Çizelgesi + Oynat (Sezon Filmi) */}
+          {chronologicalScenes.length >= 2 && (
+            <div
+              data-testid="ndvi-timeline-controls"
+              className="rounded-xl border border-stone-200 bg-stone-50/80 p-2"
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Önceki uydu geçişi"
+                    disabled={chronoIdx <= 0}
+                    onClick={() => {
+                      const prev = chronologicalScenes[chronoIdx - 1];
+                      if (prev) onSelectScene(prev.id);
+                    }}
+                    className="rounded-md border border-stone-200 bg-white p-1 text-stone-600 hover:bg-stone-100 disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3 w-3" />
+                  </button>
+
+                  {onTogglePlay && (
+                    <button
+                      type="button"
+                      data-testid="ndvi-timeline-play-btn"
+                      aria-label={
+                        isPlaying
+                          ? 'Sezon filmini duraklat'
+                          : 'Sezon filmini oynat'
+                      }
+                      aria-pressed={isPlaying}
+                      onClick={onTogglePlay}
+                      className={[
+                        'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-bold transition',
+                        isPlaying
+                          ? 'bg-amber-500 text-emerald-950'
+                          : 'bg-emerald-700 text-white hover:bg-emerald-800',
+                      ].join(' ')}
+                    >
+                      {isPlaying ? (
+                        <>
+                          <Pause className="h-2.5 w-2.5" />
+                          Duraklat
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-2.5 w-2.5" />
+                          Oynat
+                        </>
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    aria-label="Sonraki uydu geçişi"
+                    disabled={chronoIdx >= chronologicalScenes.length - 1}
+                    onClick={() => {
+                      const next = chronologicalScenes[chronoIdx + 1];
+                      if (next) onSelectScene(next.id);
+                    }}
+                    className="rounded-md border border-stone-200 bg-white p-1 text-stone-600 hover:bg-stone-100 disabled:opacity-40"
+                  >
+                    <ChevronRight className="h-3 w-3" />
+                  </button>
+                </div>
+
+                <span className="text-[10px] font-bold text-stone-600">
+                  {chronoIdx + 1}/{chronologicalScenes.length}
+                </span>
+              </div>
+
+              <input
+                type="range"
+                aria-label="Uydu geçiş zaman çizelgesi"
+                min={0}
+                max={chronologicalScenes.length - 1}
+                step={1}
+                value={chronoIdx}
+                onChange={(e) => {
+                  const target = chronologicalScenes[Number(e.target.value)];
+                  if (target) onSelectScene(target.id);
+                }}
+                className="mt-1.5 h-1.5 w-full cursor-pointer accent-emerald-700"
+              />
+              <div className="mt-0.5 flex justify-between text-[9.5px] font-medium text-stone-400">
+                <span>{formatShortDate(chronologicalScenes[0].date)}</span>
+                <span>
+                  {formatShortDate(
+                    chronologicalScenes[chronologicalScenes.length - 1].date,
+                  )}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Hızlı Araçlar: Parsellere Odaklan + İki Tarih A/B Kıyasla */}
+          {(onToggleFocusOwnParcels || (onToggleCompare && scenes.length >= 2)) && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {onToggleFocusOwnParcels && (
+                <button
+                  type="button"
+                  data-testid="ndvi-parcel-mask-toggle"
+                  disabled={!hasOwnParcels}
+                  aria-pressed={focusOwnParcels}
+                  onClick={onToggleFocusOwnParcels}
+                  className={[
+                    'inline-flex flex-1 items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10.5px] font-bold transition disabled:opacity-40',
+                    focusOwnParcels
+                      ? 'border-emerald-600 bg-emerald-700 text-white'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100',
+                  ].join(' ')}
+                >
+                  <Focus className="h-3 w-3" />
+                  Parsellere Odaklan
+                </button>
+              )}
+
+              {onToggleCompare && scenes.length >= 2 && (
+                <button
+                  type="button"
+                  data-testid="ndvi-compare-toggle-btn"
+                  aria-pressed={compareEnabled}
+                  onClick={onToggleCompare}
+                  className={[
+                    'inline-flex items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[10.5px] font-bold transition',
+                    compareEnabled
+                      ? 'border-amber-500 bg-amber-100 text-amber-950'
+                      : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100',
+                  ].join(' ')}
+                >
+                  <ArrowLeftRight className="h-3 w-3" />
+                  A/B Kıyasla
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* İki Tarih Hızlı Önce/Sonra Geçiş Kutusu */}
+          {compareEnabled &&
+            scenes.length >= 2 &&
+            onSelectCompareScene &&
+            onSelectCompareSlot && (
+              <div
+                data-testid="ndvi-compare-panel"
+                className="space-y-1.5 rounded-xl border border-amber-200 bg-amber-50/70 p-2"
+              >
+                <label className="block text-[10px] font-bold text-amber-950">
+                  Önce (A) Tarihi Seç:
+                  <select
+                    aria-label="Harita kıyaslama baz tarihi"
+                    value={effectiveCompareId}
+                    onChange={(e) => onSelectCompareScene(e.target.value)}
+                    className="mt-1 h-7 w-full rounded-md border border-amber-300 bg-white px-2 text-[11px] font-semibold text-stone-800"
+                  >
+                    {scenes.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {new Date(sc.date).toLocaleDateString('tr-TR')} • %
+                        {Math.round(sc.cloudCoverPercent)} bulut
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <div className="grid grid-cols-2 gap-1">
+                  <button
+                    type="button"
+                    data-testid="ndvi-compare-slot-before"
+                    aria-pressed={compareActiveSlot === 'before'}
+                    onClick={() => onSelectCompareSlot('before')}
+                    className={[
+                      'rounded-lg px-2 py-1 text-[10px] font-bold transition',
+                      compareActiveSlot === 'before'
+                        ? 'bg-amber-600 text-white shadow-2xs'
+                        : 'border border-amber-200 bg-white text-amber-950 hover:bg-amber-100',
+                    ].join(' ')}
+                  >
+                    Önce (A){compareScene ? ` • ${formatShortDate(compareScene.date)}` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="ndvi-compare-slot-after"
+                    aria-pressed={compareActiveSlot === 'after'}
+                    onClick={() => onSelectCompareSlot('after')}
+                    className={[
+                      'rounded-lg px-2 py-1 text-[10px] font-bold transition',
+                      compareActiveSlot === 'after'
+                        ? 'bg-emerald-700 text-white shadow-2xs'
+                        : 'border border-amber-200 bg-white text-amber-950 hover:bg-amber-100',
+                    ].join(' ')}
+                  >
+                    Sonra (B){currentScene ? ` • ${formatShortDate(currentScene.date)}` : ''}
+                  </button>
+                </div>
+              </div>
+            )}
+
+          {/* Katman Şeffaflığı */}
           <div>
             <div className="flex items-center justify-between text-[10px] font-semibold text-stone-600">
               <span>Katman Şeffaflığı</span>
@@ -114,20 +413,19 @@ export function NdviOverlayControl({
             />
           </div>
 
-          {/* Renk Skalası Lejandı */}
-          <div>
+          {/* Dinamik Katman Renk Skalası Lejandı */}
+          <div data-testid="ndvi-layer-legend">
+            <p className="mb-1 text-[10px] font-bold text-stone-600">
+              {activeMeta.label}
+            </p>
             <div
               className="h-2.5 w-full rounded-full border border-stone-200"
-              style={{
-                background:
-                  'linear-gradient(to right, #a50026 0%, #f46d43 24%, #fee08b 48%, #a6d96a 72%, #1a9850 90%, #006837 100%)',
-              }}
+              style={{ background: activeMeta.legendGradient }}
             />
             <div className="mt-1 flex justify-between text-[9.5px] font-semibold text-stone-500">
-              <span>0.0 Toprak</span>
-              <span>0.3 Zayıf</span>
-              <span>0.6 İyi</span>
-              <span>0.85 Gür</span>
+              {activeMeta.legendStops.map((stop) => (
+                <span key={stop}>{stop}</span>
+              ))}
             </div>
           </div>
 

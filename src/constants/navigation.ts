@@ -3,6 +3,7 @@ import {
   Sprout,
   ClipboardList,
   FlaskConical,
+  Satellite,
   CloudSun,
   Wallet,
   Tractor,
@@ -53,6 +54,15 @@ export const NAV_ITEMS: NavItem[] = [
     description: 'pH, organik madde, fosfor, potasyum, kireç ve tuzluluk takibi',
     icon: FlaskConical,
     stageTag: 'Aşama 6',
+  },
+  {
+    id: 'satellite',
+    label: 'Uydu & Bitki Sağlığı',
+    shortLabel: 'Uydu',
+    description:
+      'Sentinel-2 NDVI, su stresi (NDMI), azot (NDRE), toplu sağlık taraması ve iki tarih kıyaslama',
+    icon: Satellite,
+    stageTag: 'Faz 6',
   },
   {
     id: 'weather',

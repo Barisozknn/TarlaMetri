@@ -699,3 +699,165 @@ export function buildMergeCandidateMap<
 
   return result;
 }
+
+export interface InwardShrinkResult {
+  geometry: Geometry;
+  applied: boolean;
+  insetMeters: number;
+}
+
+const MIN_EDGE_GUARD_AREA_DEKAR = 3;
+
+/**
+ * Sentinel-2 (10m) uydu ölçümlerinde parsel sınırındaki yol/komşu tarla piksellerinin
+ * ortalamayı bozmasını önlemek için basit poligonu güvenli biçimde içe çeker (iç tampon).
+ * Çok küçük (< 3 da), delikli, çok parçalı veya aşırı dar parsellerde orijinal geometriye
+ * güvenli geri dönüş yapar.
+ */
+export function shrinkPolygonInward(
+  geometry: Geometry,
+  insetMeters = 8,
+): InwardShrinkResult {
+  if (!Number.isFinite(insetMeters) || insetMeters <= 0) {
+    return { geometry, applied: false, insetMeters: 0 };
+  }
+
+  // Delikli (inner ring) veya çok parçalı MultiPolygon geometrilerde orijinali koru
+  if (geometry.type === 'Polygon') {
+    if (geometry.coordinates.length !== 1) {
+      return { geometry, applied: false, insetMeters: 0 };
+    }
+  } else if (geometry.type === 'MultiPolygon') {
+    if (
+      geometry.coordinates.length !== 1 ||
+      geometry.coordinates[0]?.length !== 1
+    ) {
+      return { geometry, applied: false, insetMeters: 0 };
+    }
+  } else {
+    return { geometry, applied: false, insetMeters: 0 };
+  }
+
+  const origAreaDekar = calculateAreaDekar(geometry);
+  if (!Number.isFinite(origAreaDekar) || origAreaDekar < MIN_EDGE_GUARD_AREA_DEKAR) {
+    return { geometry, applied: false, insetMeters: 0 };
+  }
+
+  const rawOpen = getOpenRing2D(geometry);
+  if (!rawOpen || rawOpen.length < 3) {
+    return { geometry, applied: false, insetMeters: 0 };
+  }
+
+  const open = removeCollinearPoints(rawOpen);
+  if (open.length < 3) {
+    return { geometry, applied: false, insetMeters: 0 };
+  }
+
+  // Saat yönünün tersi (CCW) yönlendirmeye normalize et; iç normal her kenarın soludur
+  const ccw = signedArea2D(open) < 0 ? [...open].reverse() : [...open];
+  const [refLng, refLat] = calculateCenter(geometry);
+  const mPerDegLat = 111_320;
+  const mPerDegLng = Math.max(1000, 111_320 * Math.cos((refLat * Math.PI) / 180));
+
+  const metricPts: [number, number][] = ccw.map(([lng, lat]) => [
+    (lng - refLng) * mPerDegLng,
+    (lat - refLat) * mPerDegLat,
+  ]);
+  const n = metricPts.length;
+
+  const normals: [number, number][] = [];
+  for (let i = 0; i < n; i += 1) {
+    const a = metricPts[i];
+    const b = metricPts[(i + 1) % n];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) {
+      return { geometry, applied: false, insetMeters: 0 };
+    }
+    normals.push([-dy / len, dx / len]);
+  }
+
+  const tryInset = (dist: number): PolygonGeometry | null => {
+    const maxMiter = dist * 2.5;
+    const shiftedLngLat: [number, number][] = [];
+
+    for (let i = 0; i < n; i += 1) {
+      const n1 = normals[(i - 1 + n) % n];
+      const n2 = normals[i];
+      const bx = n1[0] + n2[0];
+      const by = n1[1] + n2[1];
+      const denom = 1 + (n1[0] * n2[0] + n1[1] * n2[1]);
+
+      let ox: number;
+      let oy: number;
+      if (denom > 0.15) {
+        const scale = dist / denom;
+        ox = bx * scale;
+        oy = by * scale;
+        const mag = Math.hypot(ox, oy);
+        if (mag > maxMiter && mag > 0) {
+          ox = (ox / mag) * maxMiter;
+          oy = (oy / mag) * maxMiter;
+        }
+      } else {
+        ox = n1[0] * dist;
+        oy = n1[1] * dist;
+      }
+
+      const nx = metricPts[i][0] + ox;
+      const ny = metricPts[i][1] + oy;
+      shiftedLngLat.push([refLng + nx / mPerDegLng, refLat + ny / mPerDegLat]);
+    }
+
+    const closed: [number, number][] = [...shiftedLngLat, shiftedLngLat[0]];
+    if (!isSimplePolygonRing(closed)) {
+      return null;
+    }
+
+    const shrunk: PolygonGeometry = {
+      type: 'Polygon',
+      coordinates: [closed],
+    };
+
+    const shrunkArea = calculateAreaDekar(shrunk);
+    if (
+      !Number.isFinite(shrunkArea) ||
+      shrunkArea < origAreaDekar * 0.4 ||
+      shrunkArea >= origAreaDekar * 0.995
+    ) {
+      return null;
+    }
+
+    // Tüm içe çekilmiş köşelerin orijinal parselin kesinlikle içinde kaldığını doğrula
+    for (const pt of shiftedLngLat) {
+      const inside = booleanPointInPolygon(
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: { type: 'Point', coordinates: pt },
+        },
+        geometry,
+        { ignoreBoundary: true },
+      );
+      if (!inside) return null;
+    }
+
+    return shrunk;
+  };
+
+  const primary = tryInset(insetMeters);
+  if (primary) {
+    return { geometry: primary, applied: true, insetMeters };
+  }
+
+  if (insetMeters > 4) {
+    const half = Math.round((insetMeters / 2) * 10) / 10;
+    const secondary = tryInset(half);
+    if (secondary) {
+      return { geometry: secondary, applied: true, insetMeters: half };
+    }
+  }
+
+  return { geometry, applied: false, insetMeters: 0 };
+}
