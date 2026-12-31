@@ -10,14 +10,20 @@ import {
   ArrowUpRight,
   Info,
   Sprout,
+  Thermometer,
 } from 'lucide-react';
 import {
   fetchFieldNdviTimeSeries,
   type FieldNdviTimeSeriesResult,
   type NdviParcelStats,
 } from '../../services/ndviService';
+import { fetchSeasonalRainfall } from '../../services/weatherService';
 import type { CropSeason, Field } from '../../types';
-import { evaluateSatelliteAgronomyContext } from '../../utils/satelliteAgronomy';
+import type { DailyClimatePoint } from '../../utils/gddCalculator';
+import {
+  evaluateSatelliteAgronomyContext,
+  findSeasonForGddFetch,
+} from '../../utils/satelliteAgronomy';
 
 interface FieldNdviCardProps {
   field: Field;
@@ -122,6 +128,9 @@ export function FieldNdviCard({
   onOpenSatelliteTab,
 }: FieldNdviCardProps) {
   const [result, setResult] = useState<FieldNdviTimeSeriesResult | null>(null);
+  const [climatePoints, setClimatePoints] = useState<DailyClimatePoint[] | null>(
+    null,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -131,6 +140,7 @@ export function FieldNdviCard({
     abortRef.current?.abort();
     seqRef.current += 1;
     setResult(null);
+    setClimatePoints(null);
     setError(null);
     setLoading(false);
   }, [field.id]);
@@ -152,14 +162,40 @@ export function FieldNdviCard({
       setLoading(true);
       setError(null);
       try {
-        const res = await fetchFieldNdviTimeSeries(field, {
-          maxPoints: 6,
-          daysBack: 180,
-          forceRefresh,
-          signal: controller?.signal,
-        });
+        const activeSeason = findSeasonForGddFetch(field.id, seasons);
+        const climatePromise =
+          activeSeason &&
+          Array.isArray(field.center) &&
+          field.center.length >= 2 &&
+          Number.isFinite(field.center[0]) &&
+          Number.isFinite(field.center[1])
+            ? fetchSeasonalRainfall(
+                field.id,
+                field.center[1],
+                field.center[0],
+                activeSeason.plantingDate,
+                activeSeason.harvestDate,
+                { forceRefresh, signal: controller?.signal },
+              ).catch(() => null)
+            : Promise.resolve(null);
+
+        const [res, climateRes] = await Promise.all([
+          fetchFieldNdviTimeSeries(field, {
+            maxPoints: 6,
+            daysBack: 180,
+            forceRefresh,
+            signal: controller?.signal,
+          }),
+          climatePromise,
+        ]);
         if (seqRef.current !== seq || controller?.signal.aborted) return;
         setResult(res);
+        if (
+          climateRes?.summary?.dailyPoints &&
+          climateRes.summary.dailyPoints.length > 0
+        ) {
+          setClimatePoints(climateRes.summary.dailyPoints);
+        }
       } catch (err) {
         if (seqRef.current !== seq || controller?.signal.aborted) return;
         setError(
@@ -171,7 +207,7 @@ export function FieldNdviCard({
         }
       }
     },
-    [field],
+    [field, seasons],
   );
 
   return (
@@ -230,6 +266,7 @@ export function FieldNdviCard({
           indexId: 'ndvi',
           stat: primaryStat,
           comparison: result.latestComparison,
+          dailyClimatePoints: climatePoints ?? undefined,
         });
         const hasSeparateCleanStat = Boolean(
           result.latestStat.isCloudContaminated &&
@@ -276,6 +313,16 @@ export function FieldNdviCard({
                   >
                     <Sprout className="h-2.5 w-2.5 text-emerald-700" />
                     {agronomy.cropLabel} • {agronomy.stageLabel}
+                  </span>
+                )}
+                {agronomy.phenologySource === 'gdd' && (
+                  <span
+                    data-testid="field-ndvi-gdd-badge"
+                    title={agronomy.scientificReference}
+                    className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900"
+                  >
+                    <Thermometer className="h-2.5 w-2.5 text-amber-700" />
+                    GDD Sıcaklık Bazlı
                   </span>
                 )}
                 {result.edgeGuardApplied && (
@@ -330,6 +377,16 @@ export function FieldNdviCard({
           <p className="text-[11px] leading-snug text-stone-700">
             {displaySummary}
           </p>
+
+          {agronomy.missingSeasonHint && (
+            <p
+              data-testid="field-ndvi-missing-season-hint"
+              className="flex items-start gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1.5 text-[10.5px] text-emerald-950"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-700" />
+              <span>{agronomy.missingSeasonHint}</span>
+            </p>
+          )}
 
           {result.latestHealth.uniformityWarning && (
             <p className="flex items-start gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] text-amber-950">

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
-  Calendar,
   Cloud,
   Droplets,
   Eye,
@@ -17,6 +16,7 @@ import {
   ShieldCheck,
   Sprout,
   Square,
+  Thermometer,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
@@ -35,11 +35,15 @@ import {
   type NumericSatelliteIndexId,
   type SatelliteIndexId,
 } from '../../services/ndviService';
+import { fetchSeasonalRainfall } from '../../services/weatherService';
 import type { ActivityType, CropSeason, Field, FieldActivity } from '../../types';
+import type { DailyClimatePoint } from '../../utils/gddCalculator';
 import {
   evaluateSatelliteAgronomyContext,
+  findSeasonForGddFetch,
   type SatelliteAgronomyEvaluation,
 } from '../../utils/satelliteAgronomy';
+import { SearchableFieldSingleSelect } from '../common/SearchableFieldPicker';
 
 export interface SatelliteMapRequest {
   field: Field;
@@ -440,6 +444,91 @@ export function SatelliteHealthDashboard({
   const [compareBeforeId, setCompareBeforeId] = useState<string>('');
   const [compareAfterId, setCompareAfterId] = useState<string>('');
   const [hideCloudyInChart, setHideCloudyInChart] = useState<boolean>(false);
+  // Gerçek sıcaklık (GDD) fenoloji hesabı için tarla bazlı günlük iklim önbelleği
+  const [climateByFieldId, setClimateByFieldId] = useState<
+    Record<string, DailyClimatePoint[]>
+  >({});
+
+  /**
+   * Aktif ekim sezonu olan tarlalar için Open-Meteo günlük sıcaklık serisini çeker.
+   * Aynı köy/konum (~1 km) ve aynı ekim tarihindeki tarlalar tek API isteğinde birleştirilir;
+   * Open-Meteo geçici hata verirse ana uydu analizini asla engellemez.
+   */
+  const loadClimateForFields = useCallback(
+    async (
+      targetFields: readonly Field[],
+      forceRefresh: boolean,
+      signal?: AbortSignal,
+    ) => {
+      type GroupEntry = {
+        representative: Field;
+        season: CropSeason;
+        fieldIds: string[];
+      };
+      const groups = new Map<string, GroupEntry>();
+      for (const f of targetFields) {
+        const activeSeason = findSeasonForGddFetch(f.id, seasons);
+        if (
+          !activeSeason ||
+          !Array.isArray(f.center) ||
+          f.center.length < 2 ||
+          !Number.isFinite(f.center[0]) ||
+          !Number.isFinite(f.center[1])
+        ) {
+          continue;
+        }
+        const key = `${f.center[1].toFixed(2)},${f.center[0].toFixed(2)}:${activeSeason.plantingDate}:${activeSeason.harvestDate ?? ''}`;
+        const existing = groups.get(key);
+        if (existing) {
+          existing.fieldIds.push(f.id);
+        } else {
+          groups.set(key, {
+            representative: f,
+            season: activeSeason,
+            fieldIds: [f.id],
+          });
+        }
+      }
+
+      if (groups.size === 0) return;
+
+      const entries = Array.from(groups.values());
+      const updates: Record<string, DailyClimatePoint[]> = {};
+      const CONCURRENCY = 2;
+
+      for (let i = 0; i < entries.length; i += CONCURRENCY) {
+        if (signal?.aborted) return;
+        const batch = entries.slice(i, i + CONCURRENCY);
+        const settled = await Promise.allSettled(
+          batch.map((g) =>
+            fetchSeasonalRainfall(
+              g.representative.id,
+              g.representative.center[1],
+              g.representative.center[0],
+              g.season.plantingDate,
+              g.season.harvestDate,
+              { forceRefresh, signal },
+            ).then((res) => ({
+              fieldIds: g.fieldIds,
+              points: res.summary.dailyPoints ?? [],
+            })),
+          ),
+        );
+        for (const r of settled) {
+          if (r.status === 'fulfilled' && r.value.points.length > 0) {
+            for (const fid of r.value.fieldIds) {
+              updates[fid] = r.value.points;
+            }
+          }
+        }
+      }
+
+      if (!signal?.aborted && Object.keys(updates).length > 0) {
+        setClimateByFieldId((prev) => ({ ...prev, ...updates }));
+      }
+    },
+    [seasons],
+  );
 
   const detailSectionRef = useRef<HTMLElement | null>(null);
 
@@ -506,18 +595,21 @@ export function SatelliteHealthDashboard({
       });
 
       try {
-        const res = await scanAllFieldsSatelliteHealth(actionableFields, {
-          indexId,
-          daysBack: 180,
-          edgeGuard: true,
-          includeCloudCheck: true,
-          forceRefresh,
-          signal: controller?.signal,
-          onProgress: (done, total, fieldName) => {
-            if (controller?.signal.aborted) return;
-            setScanProgress({ done, total, fieldName });
-          },
-        });
+        const [res] = await Promise.all([
+          scanAllFieldsSatelliteHealth(actionableFields, {
+            indexId,
+            daysBack: 180,
+            edgeGuard: true,
+            includeCloudCheck: true,
+            forceRefresh,
+            signal: controller?.signal,
+            onProgress: (done, total, fieldName) => {
+              if (controller?.signal.aborted) return;
+              setScanProgress({ done, total, fieldName });
+            },
+          }),
+          loadClimateForFields(actionableFields, forceRefresh, controller?.signal),
+        ]);
         if (controller?.signal.aborted) return;
         setScanResult(res);
       } catch (err) {
@@ -534,7 +626,7 @@ export function SatelliteHealthDashboard({
         }
       }
     },
-    [actionableFields, indexId],
+    [actionableFields, indexId, loadClimateForFields],
   );
 
   const handleCancelBulkScan = () => {
@@ -555,15 +647,18 @@ export function SatelliteHealthDashboard({
       setSeriesLoading(true);
       setSeriesError(null);
       try {
-        const res = await fetchFieldSatelliteSeries(targetField, {
-          indexId,
-          maxPoints: MAX_NDVI_SATELLITE_PASSES,
-          daysBack: 180,
-          edgeGuard: true,
-          includeCloudCheck: true,
-          forceRefresh,
-          signal: controller?.signal,
-        });
+        const [res] = await Promise.all([
+          fetchFieldSatelliteSeries(targetField, {
+            indexId,
+            maxPoints: MAX_NDVI_SATELLITE_PASSES,
+            daysBack: 180,
+            edgeGuard: true,
+            includeCloudCheck: true,
+            forceRefresh,
+            signal: controller?.signal,
+          }),
+          loadClimateForFields([targetField], forceRefresh, controller?.signal),
+        ]);
         if (seriesSeqRef.current !== seq || controller?.signal.aborted) return;
         setSeriesResult(res);
 
@@ -596,7 +691,7 @@ export function SatelliteHealthDashboard({
         }
       }
     },
-    [indexId],
+    [indexId, loadClimateForFields],
   );
 
   const handleInspectField = (field: Field) => {
@@ -627,7 +722,7 @@ export function SatelliteHealthDashboard({
     [actionableFields],
   );
 
-  // Toplu tarama satırları için fenoloji / hasat / seyrek örtü agronomi değerlendirmesi
+  // Toplu tarama satırları için GDD + fenoloji / hasat / seyrek örtü agronomi değerlendirmesi
   const scanAgronomyByFieldId = useMemo(() => {
     const map = new Map<string, SatelliteAgronomyEvaluation>();
     if (!scanResult) return map;
@@ -643,11 +738,12 @@ export function SatelliteHealthDashboard({
           indexId,
           stat: refStat,
           comparison: row.comparison,
+          dailyClimatePoints: climateByFieldId[row.fieldId],
         }),
       );
     }
     return map;
-  }, [scanResult, fieldById, seasons, indexId]);
+  }, [scanResult, fieldById, seasons, indexId, climateByFieldId]);
 
   const avgCleanScore = useMemo(() => {
     if (!scanResult) return null;
@@ -704,8 +800,16 @@ export function SatelliteHealthDashboard({
       indexId,
       stat: detailPrimaryStat,
       comparison: seriesResult?.latestComparison,
+      dailyClimatePoints: climateByFieldId[selectedField.id],
     });
-  }, [selectedField, detailPrimaryStat, seasons, indexId, seriesResult]);
+  }, [
+    selectedField,
+    detailPrimaryStat,
+    seasons,
+    indexId,
+    seriesResult,
+    climateByFieldId,
+  ]);
 
   const comparison = useMemo(() => {
     if (!seriesResult || seriesResult.statsSeries.length < 2) return null;
@@ -727,8 +831,9 @@ export function SatelliteHealthDashboard({
       indexId,
       stat: comparison.after,
       comparison,
+      dailyClimatePoints: climateByFieldId[selectedField.id],
     });
-  }, [selectedField, comparison, seasons, indexId]);
+  }, [selectedField, comparison, seasons, indexId, climateByFieldId]);
 
   if (actionableFields.length === 0) {
     return (
@@ -861,8 +966,8 @@ export function SatelliteHealthDashboard({
             Parsel Bazlı SCL Bulut Elemesi
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-950">
-            <Calendar className="h-3.5 w-3.5 text-amber-700" />
-            Ürün &amp; Ekim Dönemi Bağlamsal Yorumu
+            <Thermometer className="h-3.5 w-3.5 text-amber-700" />
+            GDD Sıcaklık Toplamı &amp; Fenoloji Yorumu
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 font-semibold text-stone-700">
             <Layers className="h-3.5 w-3.5 text-stone-500" />
@@ -1292,20 +1397,16 @@ export function SatelliteHealthDashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Uydu analiz tarlası"
+            <SearchableFieldSingleSelect
+              fields={actionableFields}
               value={selectedFieldId}
-              onChange={(e) => handleChangeSelectedField(e.target.value)}
-              className="h-9 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-stone-800"
-            >
-              {actionableFields.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.customName}
-                  {f.currentCrop ? ` (${f.currentCrop})` : ''} •{' '}
-                  {f.calculatedAreaDekar.toLocaleString('tr-TR')} da
-                </option>
-              ))}
-            </select>
+              onChange={handleChangeSelectedField}
+              title="Analiz Edilecek Tarlayı Seçin"
+              ariaLabel="Uydu analiz tarlası"
+              placeholder="Tarla seçin..."
+              buttonClassName="h-9 min-w-[200px] border-stone-300 shadow-2xs"
+              testId="satellite-field-picker"
+            />
 
             <button
               type="button"
@@ -1388,7 +1489,7 @@ export function SatelliteHealthDashboard({
                   </span>
                 </div>
 
-                {/* Fenoloji & Ürün Dönemi Bağlam Şeridi */}
+                {/* Fenoloji & Ürün Dönemi Bağlam Şeridi (GDD Sıcaklık Bazlı veya Takvim Yedeği) */}
                 {detailAgronomy?.hasAgronomyContext && (
                   <div
                     data-testid="satellite-agronomy-context"
@@ -1405,6 +1506,24 @@ export function SatelliteHealthDashboard({
                         {formatScore(detailAgronomy.expectedRange[1])}
                       </span>
                     )}
+                    {detailAgronomy.phenologySource === 'gdd' && (
+                      <span
+                        data-testid="satellite-gdd-badge"
+                        title={detailAgronomy.scientificReference}
+                        className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-950"
+                      >
+                        <Thermometer className="h-3 w-3 text-amber-700" />
+                        GDD Sıcaklık Bazlı
+                        {typeof detailAgronomy.gddProgressPercent === 'number'
+                          ? ` • %${detailAgronomy.gddProgressPercent}`
+                          : ''}
+                      </span>
+                    )}
+                    {detailAgronomy.phenologySource === 'calendar_fallback' && (
+                      <span className="rounded-md border border-stone-200 bg-stone-100 px-1.5 py-0.5 text-[10px] font-medium text-stone-600">
+                        Takvim günü tahmini
+                      </span>
+                    )}
                   </div>
                 )}
 
@@ -1413,6 +1532,16 @@ export function SatelliteHealthDashboard({
                     ? detailAgronomy.contextualSummary
                     : seriesResult.latestHealth.summary}
                 </p>
+
+                {detailAgronomy?.phenologySource === 'gdd' &&
+                  detailAgronomy.scientificReference && (
+                    <p
+                      data-testid="satellite-gdd-reference"
+                      className="mt-0.5 text-[10px] text-stone-400"
+                    >
+                      Fenoloji referansı: {detailAgronomy.scientificReference}
+                    </p>
+                  )}
 
                 {detailAgronomy?.missingSeasonHint && (
                   <p

@@ -575,4 +575,134 @@ describe('SatelliteHealthDashboard — Faz 2 Uydu & Bitki Sağlığı Sekmesi', 
       screen.queryByTestId('satellite-drop-alert-banner'),
     ).not.toBeInTheDocument();
   });
+
+  it('GDD entegrasyonu: Open-Meteo günlük sıcaklık verisiyle GDD rozeti, sıcaklık bazlı evre ve bilimsel referans gösterir', async () => {
+    const wheatSeason: CropSeason = {
+      id: 'season-gdd-wheat',
+      fieldId: 'f-healthy',
+      seasonLabel: '2025-2026 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2025-11-10',
+      status: 'active',
+      createdAt: '2025-11-10T08:00:00Z',
+      updatedAt: '2025-11-10T08:00:00Z',
+    };
+
+    // 10 Kasım -> 19 Ocak (71 gün, günlük 3 GDD -> ~213 GDD -> Kardeşlenme)
+    const climateDates: string[] = [];
+    const baseMs = Date.UTC(2025, 10, 10);
+    for (let i = 0; i < 75; i += 1) {
+      climateDates.push(
+        new Date(baseMs + i * 24 * 60 * 60 * 1000).toISOString().slice(0, 10),
+      );
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('open-meteo.com')) {
+        return {
+          ok: true,
+          json: async () => ({
+            daily: {
+              time: climateDates,
+              precipitation_sum: climateDates.map(() => 0),
+              temperature_2m_max: climateDates.map(() => 6),
+              temperature_2m_min: climateDates.map(() => 0),
+              et0_fao_evapotranspiration: climateDates.map(() => 1),
+            },
+          }),
+        } as Response;
+      }
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              {
+                id: 'S2_GDD_JAN19',
+                properties: { datetime: '2026-01-19T09:00:00Z', 'eo:cloud_cover': 5 },
+              },
+            ],
+          }),
+        } as Response;
+      }
+      if (url.includes('assets=SCL')) {
+        return {
+          ok: true,
+          json: async () => ({
+            properties: { statistics: { SCL_b1: { histogram: [[100], [4]] } } },
+          }),
+        } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean: 0.34,
+                min: 0.24,
+                max: 0.44,
+                std: 0.04,
+                median: 0.34,
+                count: 280,
+              },
+            },
+          },
+        }),
+      } as Response;
+    });
+
+    render(
+      <SatelliteHealthDashboard
+        fields={[sampleFields[0]]}
+        seasons={[wheatSeason]}
+        activities={[]}
+        initialFieldId="f-healthy"
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('satellite-analyze-field-btn'));
+
+    expect(await screen.findByTestId('satellite-gdd-badge')).toHaveTextContent(
+      /GDD Sıcaklık Bazlı/i,
+    );
+    expect(screen.getByTestId('satellite-agronomy-context')).toHaveTextContent(
+      /Kardeşlenme \(213 GDD • 70\. gün\)/i,
+    );
+    expect(screen.getByTestId('satellite-gdd-reference')).toHaveTextContent(
+      /Miller et al\. \(2001\) \/ Zadoks/i,
+    );
+    expect(screen.getByTestId('satellite-field-health-badge')).toHaveTextContent(
+      /Dönemine Göre Normal/i,
+    );
+  });
+
+  it('aramalı tarla seçici penceresinden ürün filtresi veya arama ile tarla değiştirilebilir', () => {
+    render(
+      <SatelliteHealthDashboard
+        fields={sampleFields}
+        activities={[]}
+        initialFieldId="f-healthy"
+      />,
+    );
+
+    const pickerBtn = screen.getByTestId('satellite-field-picker');
+    expect(pickerBtn).toHaveTextContent(/Güçlü Tarla/i);
+
+    fireEvent.click(pickerBtn);
+    expect(screen.getByTestId('searchable-field-picker-dialog')).toBeInTheDocument();
+
+    // Ürüne Göre filtresi ile Mısır seçip Sorunlu Tarla'ya geç
+    fireEvent.click(screen.getByRole('button', { name: 'Ürüne Göre' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mısır (1)' }));
+    fireEvent.click(screen.getByRole('option', { name: /Sorunlu Tarla/i }));
+
+    expect(
+      screen.queryByTestId('searchable-field-picker-dialog'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId('satellite-field-picker')).toHaveTextContent(
+      /Sorunlu Tarla/i,
+    );
+  });
 });

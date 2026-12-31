@@ -586,12 +586,18 @@ export function SearchableFieldSingleSelect({
 }: SearchableFieldSingleSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [activeGroupTab, setActiveGroupTab] = useState<'all' | 'crop' | 'location'>('all');
+  const [selectedCropFilter, setSelectedCropFilter] = useState<string | null>(null);
+  const [selectedLocationFilter, setSelectedLocationFilter] = useState<string | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const viewportOverlayStyle = useVisualViewportOverlayStyle(open);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    setActiveGroupTab('all');
+    setSelectedCropFilter(null);
+    setSelectedLocationFilter(null);
     const timer = window.setTimeout(
       () => searchInputRef.current?.focus({ preventScroll: true }),
       20,
@@ -618,9 +624,42 @@ export function SearchableFieldSingleSelect({
       ? `${activeField.customName}${renderFieldSuffix ? ` ${renderFieldSuffix(activeField)}` : ` (${activeField.calculatedAreaDekar.toLocaleString('tr-TR')} da)`}`
       : placeholder;
 
+  const cropGroups = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of fields) {
+      const label = getFieldUsageBadgeText(f)?.trim();
+      if (!label) continue;
+      map.set(label, (map.get(label) ?? 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [fields]);
+
+  const locationGroups = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const f of fields) {
+      const loc = f.tkgmInfo?.mahalle || f.tkgmInfo?.mevkii || f.tkgmInfo?.ilce;
+      if (!loc) continue;
+      map.set(loc, (map.get(loc) ?? 0) + 1);
+    }
+    return Array.from(map.entries()).sort((a, b) => b[1] - a[1]);
+  }, [fields]);
+
   const filteredFields = useMemo(
-    () => fields.filter((f) => matchesFieldSearch(f, query)),
-    [fields, query],
+    () =>
+      fields.filter((f) => {
+        if (!matchesFieldSearch(f, query)) return false;
+        if (selectedCropFilter) {
+          const usage = getFieldUsageBadgeText(f)?.trim() ?? '';
+          if (usage !== selectedCropFilter) return false;
+        }
+        if (selectedLocationFilter) {
+          const loc =
+            f.tkgmInfo?.mahalle || f.tkgmInfo?.mevkii || f.tkgmInfo?.ilce || '';
+          if (loc !== selectedLocationFilter) return false;
+        }
+        return true;
+      }),
+    [fields, query, selectedCropFilter, selectedLocationFilter],
   );
 
   const handleSelect = (nextVal: string) => {
@@ -682,7 +721,7 @@ export function SearchableFieldSingleSelect({
               </button>
             </div>
 
-            <div className="shrink-0 border-b border-stone-100 bg-stone-50/70 p-3">
+            <div className="shrink-0 space-y-2 border-b border-stone-100 bg-stone-50/70 p-3">
               <div className="relative">
                 <Search
                   className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400"
@@ -708,6 +747,121 @@ export function SearchableFieldSingleSelect({
                   </button>
                 )}
               </div>
+
+              {(cropGroups.length > 0 || locationGroups.length > 0) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveGroupTab('all');
+                      setSelectedCropFilter(null);
+                      setSelectedLocationFilter(null);
+                    }}
+                    className={[
+                      'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                      !selectedCropFilter && !selectedLocationFilter
+                        ? 'border-amber-400 bg-amber-100 text-amber-950'
+                        : 'border-stone-200 bg-white text-stone-700 hover:bg-stone-100',
+                    ].join(' ')}
+                  >
+                    Tüm Tarlalar ({fields.length})
+                  </button>
+
+                  <div className="ml-auto flex items-center gap-1 text-[10px]">
+                    {cropGroups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveGroupTab((prev) => (prev === 'crop' ? 'all' : 'crop'))
+                        }
+                        className={[
+                          'rounded-md px-2 py-1 font-bold transition',
+                          activeGroupTab === 'crop' || selectedCropFilter
+                            ? 'bg-amber-200 text-amber-950'
+                            : 'bg-stone-200/80 text-stone-600 hover:bg-stone-200',
+                        ].join(' ')}
+                      >
+                        Ürüne Göre
+                      </button>
+                    )}
+                    {locationGroups.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveGroupTab((prev) =>
+                            prev === 'location' ? 'all' : 'location',
+                          )
+                        }
+                        className={[
+                          'rounded-md px-2 py-1 font-bold transition',
+                          activeGroupTab === 'location' || selectedLocationFilter
+                            ? 'bg-sky-100 text-sky-900'
+                            : 'bg-stone-200/80 text-stone-600 hover:bg-stone-200',
+                        ].join(' ')}
+                      >
+                        Köy / Mevkii
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {activeGroupTab === 'crop' && cropGroups.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {cropGroups.map(([cropName, count]) => {
+                    const active = selectedCropFilter === cropName;
+                    return (
+                      <button
+                        key={cropName}
+                        type="button"
+                        onClick={() => {
+                          setSelectedLocationFilter(null);
+                          setSelectedCropFilter((prev) =>
+                            prev === cropName ? null : cropName,
+                          );
+                        }}
+                        className={[
+                          'rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                          active
+                            ? 'border-amber-500 bg-amber-200 text-amber-950'
+                            : 'border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100',
+                        ].join(' ')}
+                      >
+                        {cropName} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeGroupTab === 'location' && locationGroups.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {locationGroups.map(([locName, count]) => {
+                    const active = selectedLocationFilter === locName;
+                    return (
+                      <button
+                        key={locName}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCropFilter(null);
+                          setSelectedLocationFilter((prev) =>
+                            prev === locName ? null : locName,
+                          );
+                        }}
+                        className={[
+                          'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                          active
+                            ? 'border-sky-500 bg-sky-200 text-sky-950'
+                            : 'border-sky-200 bg-sky-50 text-sky-900 hover:bg-sky-100',
+                        ].join(' ')}
+                      >
+                        <MapPin className="h-3 w-3" />
+                        {locName} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="min-h-0 flex-1 divide-y divide-stone-100 overflow-y-auto overscroll-contain px-2 py-1.5">

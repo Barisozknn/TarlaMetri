@@ -9,6 +9,10 @@ import type {
   SatelliteDateComparison,
 } from '../services/ndviService';
 import type { CropSeason, Field } from '../types';
+import {
+  calculateSeasonalGdd,
+  type DailyClimatePoint,
+} from './gddCalculator';
 
 export const SPARSE_CANOPY_NDVI_THRESHOLD = 0.3;
 
@@ -19,6 +23,11 @@ export type AgronomyStatus =
   | 'critical_low'
   | 'fallow_or_harvested'
   | 'unclassified';
+
+export type PhenologySource =
+  | 'gdd'
+  | 'calendar_fallback'
+  | 'land_use_or_perennial';
 
 export interface SatelliteAgronomyEvaluation {
   indexId: NumericSatelliteIndexId;
@@ -32,11 +41,357 @@ export interface SatelliteAgronomyEvaluation {
   badgeClass: string;
   contextualSummary: string;
   hasAgronomyContext: boolean;
+  phenologySource?: PhenologySource;
+  cumulativeGdd?: number;
+  gddProgressPercent?: number;
+  scientificReference?: string;
+  gddFieldTip?: string;
   missingSeasonHint?: string;
   ndmiSoilMoistureCaveat?: string;
   suppressDropAlertReason?: string;
   isNaturalSenescenceStage?: boolean;
   isBareOrFallow?: boolean;
+}
+
+interface GddStageSpectralSpec {
+  ndvi: [number, number];
+  ndre?: [number, number];
+  ndmi?: [number, number];
+  isEarlyEmergence?: boolean;
+  isNaturalSenescence?: boolean;
+}
+
+const CEREAL_GDD_SPECTRAL_SPECS: Record<string, GddStageSpectralSpec> = {
+  cikis: {
+    ndvi: [0.1, 0.36],
+    ndre: [0.06, 0.22],
+    isEarlyEmergence: true,
+  },
+  kardeslenme: {
+    ndvi: [0.22, 0.58],
+    ndre: [0.13, 0.35],
+    ndmi: [0.02, 0.34],
+  },
+  'sapa-kalkma': {
+    ndvi: [0.46, 0.78],
+    ndre: [0.26, 0.48],
+    ndmi: [0.14, 0.42],
+  },
+  basaklanma: {
+    ndvi: [0.6, 0.86],
+    ndre: [0.34, 0.58],
+    ndmi: [0.18, 0.46],
+  },
+  'tane-dolumu': {
+    ndvi: [0.24, 0.64],
+    ndre: [0.14, 0.38],
+    ndmi: [-0.08, 0.25],
+    isNaturalSenescence: true,
+  },
+  hasat: {
+    ndvi: [0.12, 0.36],
+    ndre: [0.08, 0.22],
+    ndmi: [-0.2, 0.06],
+    isNaturalSenescence: true,
+  },
+};
+
+const CORN_GDD_SPECTRAL_SPECS: Record<string, GddStageSpectralSpec> = {
+  cikis: {
+    ndvi: [0.08, 0.28],
+    ndre: [0.05, 0.18],
+    isEarlyEmergence: true,
+  },
+  yapraklanma: {
+    ndvi: [0.22, 0.56],
+    ndre: [0.13, 0.34],
+    ndmi: [0.04, 0.34],
+  },
+  boylanma: {
+    ndvi: [0.52, 0.84],
+    ndre: [0.3, 0.54],
+    ndmi: [0.16, 0.44],
+  },
+  ciceklenme: {
+    ndvi: [0.64, 0.88],
+    ndre: [0.36, 0.6],
+    ndmi: [0.2, 0.48],
+  },
+  'tane-dolumu': {
+    ndvi: [0.32, 0.7],
+    ndre: [0.18, 0.44],
+    ndmi: [0.0, 0.32],
+    isNaturalSenescence: true,
+  },
+  'silaj-hasat': {
+    ndvi: [0.42, 0.78],
+    ndre: [0.24, 0.48],
+    ndmi: [0.06, 0.36],
+    isNaturalSenescence: true,
+  },
+  hasat: {
+    ndvi: [0.14, 0.4],
+    ndre: [0.08, 0.25],
+    ndmi: [-0.18, 0.08],
+    isNaturalSenescence: true,
+  },
+};
+
+const GENERIC_GDD_SPECTRAL_SPECS: Record<string, GddStageSpectralSpec> = {
+  cikis: {
+    ndvi: [0.1, 0.34],
+    ndre: [0.06, 0.22],
+    isEarlyEmergence: true,
+  },
+  vejetatif: {
+    ndvi: [0.3, 0.68],
+    ndre: [0.18, 0.42],
+    ndmi: [0.08, 0.38],
+  },
+  generatif: {
+    ndvi: [0.54, 0.84],
+    ndre: [0.3, 0.54],
+    ndmi: [0.16, 0.44],
+  },
+  olgunlasma: {
+    ndvi: [0.28, 0.66],
+    ndre: [0.16, 0.4],
+    ndmi: [-0.04, 0.28],
+    isNaturalSenescence: true,
+  },
+  hasat: {
+    ndvi: [0.14, 0.38],
+    ndre: [0.08, 0.24],
+    ndmi: [-0.18, 0.08],
+    isNaturalSenescence: true,
+  },
+};
+
+/**
+ * `gddCalculator.ts` içindeki bilimsel GDD profillerinin her fenolojik evresini
+ * Sentinel-2 NDVI / NDRE / NDMI beklenen bantlarıyla eşleştirir.
+ */
+const GDD_STAGE_SPECTRAL_SPECS: Record<
+  string,
+  Record<string, GddStageSpectralSpec>
+> = {
+  bugday: CEREAL_GDD_SPECTRAL_SPECS,
+  arpa: CEREAL_GDD_SPECTRAL_SPECS,
+  'yulaf-cavdar': CEREAL_GDD_SPECTRAL_SPECS,
+  misir: CORN_GDD_SPECTRAL_SPECS,
+  'misir-silaj': CORN_GDD_SPECTRAL_SPECS,
+  aycicegi: {
+    cikis: { ndvi: [0.08, 0.28], ndre: [0.05, 0.18], isEarlyEmergence: true },
+    yaprak: { ndvi: [0.24, 0.58], ndre: [0.14, 0.35], ndmi: [0.05, 0.35] },
+    tabla: { ndvi: [0.52, 0.84], ndre: [0.3, 0.54], ndmi: [0.16, 0.44] },
+    ciceklenme: { ndvi: [0.54, 0.84], ndre: [0.32, 0.56], ndmi: [0.16, 0.45] },
+    dolum: {
+      ndvi: [0.28, 0.64],
+      ndre: [0.16, 0.4],
+      ndmi: [-0.06, 0.26],
+      isNaturalSenescence: true,
+    },
+    hasat: {
+      ndvi: [0.14, 0.38],
+      ndre: [0.08, 0.24],
+      ndmi: [-0.2, 0.05],
+      isNaturalSenescence: true,
+    },
+  },
+  kanola: {
+    cikis: { ndvi: [0.08, 0.28], ndre: [0.05, 0.18], isEarlyEmergence: true },
+    rozet: { ndvi: [0.26, 0.62], ndre: [0.15, 0.38], ndmi: [0.06, 0.36] },
+    'sapa-kalkma': {
+      ndvi: [0.46, 0.8],
+      ndre: [0.26, 0.5],
+      ndmi: [0.14, 0.44],
+    },
+    ciceklenme: {
+      ndvi: [0.46, 0.8],
+      ndre: [0.28, 0.52],
+      ndmi: [0.15, 0.44],
+    },
+    kapsul: {
+      ndvi: [0.32, 0.68],
+      ndre: [0.18, 0.42],
+      ndmi: [0.0, 0.3],
+      isNaturalSenescence: true,
+    },
+    hasat: {
+      ndvi: [0.12, 0.36],
+      ndre: [0.08, 0.22],
+      isNaturalSenescence: true,
+    },
+  },
+  celtik: {
+    cikis: { ndvi: [0.05, 0.26], ndre: [0.04, 0.16], isEarlyEmergence: true },
+    kardeslenme: {
+      ndvi: [0.26, 0.62],
+      ndre: [0.15, 0.38],
+      ndmi: [0.1, 0.48],
+    },
+    'salkim-baslangic': {
+      ndvi: [0.54, 0.84],
+      ndre: [0.3, 0.54],
+      ndmi: [0.2, 0.5],
+    },
+    ciceklenme: {
+      ndvi: [0.62, 0.88],
+      ndre: [0.35, 0.58],
+      ndmi: [0.22, 0.5],
+    },
+    dolum: {
+      ndvi: [0.32, 0.68],
+      ndre: [0.18, 0.42],
+      ndmi: [0.04, 0.34],
+      isNaturalSenescence: true,
+    },
+    hasat: {
+      ndvi: [0.16, 0.42],
+      ndre: [0.1, 0.26],
+      isNaturalSenescence: true,
+    },
+  },
+  'seker-pancari': {
+    cikis: { ndvi: [0.08, 0.28], ndre: [0.05, 0.18], isEarlyEmergence: true },
+    'yaprak-gelisim': {
+      ndvi: [0.28, 0.68],
+      ndre: [0.16, 0.42],
+      ndmi: [0.08, 0.38],
+    },
+    'yumru-irilesme': {
+      ndvi: [0.6, 0.88],
+      ndre: [0.34, 0.58],
+      ndmi: [0.2, 0.48],
+    },
+    'seker-birikimi': {
+      ndvi: [0.5, 0.82],
+      ndre: [0.28, 0.52],
+      ndmi: [0.14, 0.42],
+    },
+    sokum: {
+      ndvi: [0.35, 0.7],
+      ndre: [0.2, 0.44],
+      ndmi: [0.04, 0.34],
+      isNaturalSenescence: true,
+    },
+  },
+  pamuk: {
+    cikis: { ndvi: [0.08, 0.26], ndre: [0.05, 0.17], isEarlyEmergence: true },
+    taraklanma: {
+      ndvi: [0.26, 0.6],
+      ndre: [0.15, 0.36],
+      ndmi: [0.06, 0.36],
+    },
+    ciceklenme: {
+      ndvi: [0.54, 0.84],
+      ndre: [0.3, 0.54],
+      ndmi: [0.16, 0.44],
+    },
+    koza: { ndvi: [0.58, 0.86], ndre: [0.34, 0.56], ndmi: [0.18, 0.46] },
+    'koza-acimi': {
+      ndvi: [0.2, 0.55],
+      ndre: [0.12, 0.34],
+      ndmi: [-0.08, 0.22],
+      isNaturalSenescence: true,
+    },
+  },
+  baklagil: {
+    cikis: { ndvi: [0.08, 0.28], ndre: [0.05, 0.18], isEarlyEmergence: true },
+    vejetatif: {
+      ndvi: [0.28, 0.64],
+      ndre: [0.16, 0.4],
+      ndmi: [0.06, 0.36],
+    },
+    ciceklenme: {
+      ndvi: [0.5, 0.82],
+      ndre: [0.28, 0.52],
+      ndmi: [0.14, 0.42],
+    },
+    'bakla-dolum': {
+      ndvi: [0.32, 0.68],
+      ndre: [0.18, 0.42],
+      ndmi: [0.0, 0.3],
+      isNaturalSenescence: true,
+    },
+    hasat: {
+      ndvi: [0.14, 0.38],
+      ndre: [0.08, 0.24],
+      isNaturalSenescence: true,
+    },
+  },
+  'patates-sebze': {
+    cikis: { ndvi: [0.08, 0.28], ndre: [0.05, 0.18], isEarlyEmergence: true },
+    vejetatif: {
+      ndvi: [0.28, 0.66],
+      ndre: [0.16, 0.4],
+      ndmi: [0.08, 0.38],
+    },
+    ciceklenme: {
+      ndvi: [0.55, 0.85],
+      ndre: [0.32, 0.55],
+      ndmi: [0.16, 0.45],
+    },
+    olgunlasma: {
+      ndvi: [0.3, 0.68],
+      ndre: [0.18, 0.42],
+      ndmi: [0.0, 0.3],
+      isNaturalSenescence: true,
+    },
+    hasat: {
+      ndvi: [0.14, 0.42],
+      ndre: [0.08, 0.26],
+      isNaturalSenescence: true,
+    },
+  },
+  genel: GENERIC_GDD_SPECTRAL_SPECS,
+};
+
+function resolveGddSpectralSpec(
+  profileId: string,
+  stageId: string,
+): GddStageSpectralSpec {
+  return (
+    GDD_STAGE_SPECTRAL_SPECS[profileId]?.[stageId] ??
+    GENERIC_GDD_SPECTRAL_SPECS[stageId] ??
+    GENERIC_GDD_SPECTRAL_SPECS.vejetatif
+  );
+}
+
+/**
+ * Bir tarlanın GDD sıcaklık verisini çekmek için ilgili aktif (veya gözlem tarihini
+ * kapsayan en güncel) ekim sezonunu bulur.
+ */
+export function findSeasonForGddFetch(
+  fieldId: string,
+  seasons: readonly CropSeason[],
+  referenceDate?: string,
+): CropSeason | null {
+  const fieldSeasons = seasons
+    .filter(
+      (s) =>
+        s.fieldId === fieldId &&
+        Boolean(s.plantingDate) &&
+        !isFallowCrop(s.cropName),
+    )
+    .sort((a, b) => b.plantingDate.localeCompare(a.plantingDate));
+
+  if (fieldSeasons.length === 0) return null;
+
+  if (referenceDate) {
+    for (const s of fieldSeasons) {
+      const daysSince = diffDaysIso(s.plantingDate, referenceDate);
+      if (daysSince === null || daysSince < 0) continue;
+      if (s.harvestDate) {
+        const afterH = diffDaysIso(s.harvestDate, referenceDate);
+        if (afterH !== null && afterH < 0) return s;
+      } else if (s.status === 'active') {
+        return s;
+      }
+    }
+  }
+
+  return fieldSeasons.find((s) => s.status === 'active') ?? null;
 }
 
 interface StageSpec {
@@ -857,7 +1212,10 @@ function buildNdmiSparseCanopyCaveat(options: {
 
 /**
  * Bir uydu geçiş istatistiğini tarlanın kayıtlı ekili ürünü, ekim/hasat sezonu,
- * arazi kullanımı ve aynı sahnenin NDVI örtüsüyle birlikte bağlamsal olarak değerlendirir.
+ * gerçek günlük sıcaklık serisi (GDD - Büyüme Derece Günü), arazi kullanımı ve
+ * aynı sahnenin NDVI örtüsüyle birlikte bağlamsal olarak değerlendirir.
+ * Günlük sıcaklık verisi mevcutsa bilimsel GDD fenoloji evreleri kullanılır;
+ * çevrimdışı/eksik sıcaklık durumunda takvim günü evrelerine güvenli geri dönüş yapar.
  */
 export function evaluateSatelliteAgronomyContext(params: {
   field: Pick<Field, 'id' | 'currentCrop' | 'landUseType'>;
@@ -865,6 +1223,7 @@ export function evaluateSatelliteAgronomyContext(params: {
   indexId: NumericSatelliteIndexId;
   stat: Pick<NdviParcelStats, 'date' | 'mean' | 'pairedNdviMean'>;
   comparison?: SatelliteDateComparison | null;
+  dailyClimatePoints?: readonly DailyClimatePoint[];
 }): SatelliteAgronomyEvaluation {
   const { field, indexId, stat, comparison } = params;
   const seasons = params.seasons ?? [];
@@ -910,6 +1269,7 @@ export function evaluateSatelliteAgronomyContext(params: {
             ? `Nadas tarlada NDVI beklenenden yüksek (${formatScoreTR(stat.mean)}); yabancı ot gelişimi veya kendiliğinden çıkış olabilir.`
             : `Nadas tarlada düşük yeşil aksam (${formatScoreTR(stat.mean)}) tamamen normaldir.`,
       hasAgronomyContext: true,
+      phenologySource: 'land_use_or_perennial',
       ndmiSoilMoistureCaveat: ndmiCaveat,
       suppressDropAlertReason:
         comparison?.isDropAlert
@@ -1102,62 +1462,132 @@ export function evaluateSatelliteAgronomyContext(params: {
 
   // Tek yıllık ürün + aktif sezon kaydı (ekim tarihi biliniyor)
   if (seasonCtx.kind === 'in_season' && seasonCtx.season) {
+    const season = seasonCtx.season;
     const days = Math.max(0, seasonCtx.daysDelta ?? 0);
-    const plantingMonth = getMonthFromIso(seasonCtx.season.plantingDate);
 
-    let stages: StageSpec[];
-    if (archetype === 'winter_cereal') {
-      const isSpringPlanted = plantingMonth >= 3 && plantingMonth <= 6;
-      stages = isSpringPlanted ? SPRING_CEREAL_STAGES : WINTER_CEREAL_STAGES;
-    } else if (archetype === 'canola') {
-      stages = CANOLA_STAGES;
-    } else if (archetype === 'long_summer_row') {
-      stages = LONG_SUMMER_ROW_STAGES;
-    } else if (archetype === 'summer_row') {
-      stages = SUMMER_ROW_STAGES;
+    // 1) Öncelik: Gerçek günlük sıcaklık verisiyle bilimsel GDD (Büyüme Derece Günü) hesabı
+    const tempPointsInRange = (params.dailyClimatePoints ?? []).filter(
+      (pt) =>
+        pt.date >= season.plantingDate &&
+        pt.date <= stat.date &&
+        typeof pt.tempMaxC === 'number' &&
+        Number.isFinite(pt.tempMaxC) &&
+        typeof pt.tempMinC === 'number' &&
+        Number.isFinite(pt.tempMinC),
+    );
+    const minRequiredTempDays =
+      days <= 5 ? 1 : Math.max(3, Math.floor(days * 0.6));
+    const useRealGdd = tempPointsInRange.length >= minRequiredTempDays;
+
+    let stageLabelDisplay: string;
+    let stageBaseLabel: string;
+    let stageNote: string;
+    let expectedRange: [number, number] | undefined;
+    let expectedNdviMax: number | undefined;
+    let isEarlyEmergence = false;
+    let isNaturalSenescence = false;
+    let phenologySource: PhenologySource;
+    let cumulativeGdd: number | undefined;
+    let gddProgressPercent: number | undefined;
+    let scientificReference: string | undefined;
+    let gddFieldTip: string | undefined;
+
+    if (useRealGdd) {
+      const gddReport = calculateSeasonalGdd(
+        season.cropName,
+        tempPointsInRange,
+        { isHarvested: season.status === 'harvested' },
+      );
+      const spectralSpec = resolveGddSpectralSpec(
+        gddReport.profile.id,
+        gddReport.currentStage.id,
+      );
+      const gddRounded = Math.round(gddReport.totalGdd);
+      stageBaseLabel = gddReport.currentStage.label;
+      stageLabelDisplay = `${gddReport.currentStage.label} (${gddRounded.toLocaleString('tr-TR')} GDD • ${days}. gün)`;
+      stageNote = gddReport.currentStage.fieldTip;
+      expectedRange = getExpectedRangeForIndex(spectralSpec, indexId);
+      expectedNdviMax = spectralSpec.ndvi[1];
+      isEarlyEmergence = Boolean(spectralSpec.isEarlyEmergence);
+      isNaturalSenescence = Boolean(spectralSpec.isNaturalSenescence);
+      phenologySource = 'gdd';
+      cumulativeGdd = gddReport.totalGdd;
+      gddProgressPercent = gddReport.progressPercent;
+      scientificReference = gddReport.profile.reference;
+      gddFieldTip = gddReport.currentStage.fieldTip;
     } else {
-      stages = GENERIC_ANNUAL_STAGES;
+      // 2) Güvenli Yedek: Sıcaklık arşivi çevrimdışı/eksikse ekimden geçen takvim günü
+      const plantingMonth = getMonthFromIso(season.plantingDate);
+      let stages: StageSpec[];
+      if (archetype === 'winter_cereal') {
+        const isSpringPlanted = plantingMonth >= 3 && plantingMonth <= 6;
+        stages = isSpringPlanted ? SPRING_CEREAL_STAGES : WINTER_CEREAL_STAGES;
+      } else if (archetype === 'canola') {
+        stages = CANOLA_STAGES;
+      } else if (archetype === 'long_summer_row') {
+        stages = LONG_SUMMER_ROW_STAGES;
+      } else if (archetype === 'summer_row') {
+        stages = SUMMER_ROW_STAGES;
+      } else {
+        stages = GENERIC_ANNUAL_STAGES;
+      }
+
+      const matchedStage =
+        stages.find((s) => days >= s.minDays && days <= s.maxDays) ??
+        stages[stages.length - 1];
+
+      stageBaseLabel = matchedStage.label;
+      stageLabelDisplay = `${matchedStage.label} (${days}. gün)`;
+      stageNote = matchedStage.stageNote;
+      expectedRange = getExpectedRangeForIndex(matchedStage, indexId);
+      expectedNdviMax = matchedStage.ndvi[1];
+      isEarlyEmergence = Boolean(matchedStage.isEarlyEmergence);
+      isNaturalSenescence = Boolean(matchedStage.isNaturalSenescence);
+      phenologySource = 'calendar_fallback';
     }
 
-    const matchedStage =
-      stages.find((s) => days >= s.minDays && days <= s.maxDays) ??
-      stages[stages.length - 1];
-
-    const stageLabelWithDays = `${matchedStage.label} (${days}. gün)`;
-    const expectedRange = getExpectedRangeForIndex(matchedStage, indexId);
     const ndmiCaveat = buildNdmiSparseCanopyCaveat({
       indexId,
       pairedNdviMean: stat.pairedNdviMean,
-      isEarlyEmergence: matchedStage.isEarlyEmergence,
-      expectedNdviMax: matchedStage.ndvi[1],
+      isEarlyEmergence,
+      expectedNdviMax,
     });
 
     // İki kıyaslanan tarih arasında doğal olgunlaşma / sararma varsa ve skor beklenen tabanın üstündeyse
     const suppressReason =
       comparison?.isDropAlert &&
-      matchedStage.isNaturalSenescence &&
+      isNaturalSenescence &&
       expectedRange &&
       stat.mean >= expectedRange[0]
-        ? `Ürün ${matchedStage.label.toLocaleLowerCase('tr-TR')} dönemine girdiği için yeşil aksamdaki düşüş doğal olgunlaşma sürecidir.`
+        ? `Ürün ${stageBaseLabel.toLocaleLowerCase('tr-TR')} dönemine girdiği için yeşil aksamdaki düşüş doğal olgunlaşma sürecidir.`
         : undefined;
+
+    const gddMeta = {
+      phenologySource,
+      cumulativeGdd,
+      gddProgressPercent,
+      scientificReference,
+      gddFieldTip,
+    };
 
     // NDMI + seyrek örtü durumunda yanıltıcı "Kritik Kuraklık" yerine sakin toprak nemi açıklaması ver
     if (indexId === 'ndmi' && ndmiCaveat) {
       return {
         indexId,
-        cropLabel: seasonCtx.season.cropName,
-        stageLabel: stageLabelWithDays,
+        cropLabel: season.cropName,
+        stageLabel: stageLabelDisplay,
         daysSincePlanting: days,
-        seasonId: seasonCtx.season.id,
+        seasonId: season.id,
         expectedRange,
         status: 'on_track',
         contextualLabel: 'Erken/Seyrek Örtü — Toprak Nemi Etkisi',
         badgeClass: 'border-sky-200 bg-sky-50 text-sky-950',
-        contextualSummary: `${stageLabelWithDays}: ${ndmiCaveat} Bitki örtüsü NDVI ≥ 0,30 düzeyine ulaştığında NDMI doğrudan bitki su stresini gösterir.`,
+        contextualSummary: `${stageLabelDisplay}: ${ndmiCaveat} Bitki örtüsü NDVI ≥ 0,30 düzeyine ulaştığında NDMI doğrudan bitki su stresini gösterir.`,
         hasAgronomyContext: true,
+        ...gddMeta,
         ndmiSoilMoistureCaveat: ndmiCaveat,
         suppressDropAlertReason: suppressReason,
-        isNaturalSenescenceStage: Boolean(matchedStage.isNaturalSenescence),
+        isNaturalSenescenceStage: isNaturalSenescence,
       };
     }
 
@@ -1166,38 +1596,40 @@ export function evaluateSatelliteAgronomyContext(params: {
         indexId,
         stat.mean,
         expectedRange,
-        stageLabelWithDays,
-        matchedStage.stageNote,
+        stageLabelDisplay,
+        stageNote,
       );
       return {
         indexId,
-        cropLabel: seasonCtx.season.cropName,
-        stageLabel: stageLabelWithDays,
+        cropLabel: season.cropName,
+        stageLabel: stageLabelDisplay,
         daysSincePlanting: days,
-        seasonId: seasonCtx.season.id,
+        seasonId: season.id,
         expectedRange,
         ...classified,
         hasAgronomyContext: true,
+        ...gddMeta,
         ndmiSoilMoistureCaveat: ndmiCaveat,
         suppressDropAlertReason: suppressReason,
-        isNaturalSenescenceStage: Boolean(matchedStage.isNaturalSenescence),
+        isNaturalSenescenceStage: isNaturalSenescence,
       };
     }
 
     return {
       indexId,
-      cropLabel: seasonCtx.season.cropName,
-      stageLabel: stageLabelWithDays,
+      cropLabel: season.cropName,
+      stageLabel: stageLabelDisplay,
       daysSincePlanting: days,
-      seasonId: seasonCtx.season.id,
+      seasonId: season.id,
       status: 'unclassified',
-      contextualLabel: stageLabelWithDays,
+      contextualLabel: stageLabelDisplay,
       badgeClass: 'border-stone-200 bg-stone-50 text-stone-800',
-      contextualSummary: matchedStage.stageNote,
+      contextualSummary: stageNote,
       hasAgronomyContext: true,
+      ...gddMeta,
       ndmiSoilMoistureCaveat: ndmiCaveat,
       suppressDropAlertReason: suppressReason,
-      isNaturalSenescenceStage: Boolean(matchedStage.isNaturalSenescence),
+      isNaturalSenescenceStage: isNaturalSenescence,
     };
   }
 

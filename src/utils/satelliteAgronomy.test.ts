@@ -1,10 +1,29 @@
 import { describe, it, expect } from 'vitest';
 import type { CropSeason, Field } from '../types';
 import type { SatelliteDateComparison } from '../services/ndviService';
+import type { DailyClimatePoint } from './gddCalculator';
 import {
   detectCropArchetype,
   evaluateSatelliteAgronomyContext,
+  findSeasonForGddFetch,
 } from './satelliteAgronomy';
+
+function buildDailyClimateSeries(
+  startIso: string,
+  daysCount: number,
+  tempMinC: number,
+  tempMaxC: number,
+): DailyClimatePoint[] {
+  const [y, m, d] = startIso.split('-').map(Number);
+  const base = new Date(Date.UTC(y, m - 1, d));
+  const out: DailyClimatePoint[] = [];
+  for (let i = 0; i < daysCount; i += 1) {
+    const dt = new Date(base.getTime() + i * 24 * 60 * 60 * 1000);
+    const iso = dt.toISOString().slice(0, 10);
+    out.push({ date: iso, precipitationMm: 0, tempMinC, tempMaxC });
+  }
+  return out;
+}
 
 const wheatField: Pick<Field, 'id' | 'currentCrop' | 'landUseType'> = {
   id: 'field-1',
@@ -243,5 +262,56 @@ describe('satelliteAgronomy — Fenoloji ve Seyrek Örtü NDMI Motoru', () => {
     expect(detectCropArchetype('Şeker Pancarı')).toBe('long_summer_row');
     expect(detectCropArchetype('Yonca')).toBe('perennial_forage');
     expect(detectCropArchetype('Zeytin')).toBe('evergreen_orchard');
+  });
+
+  it('gerçek günlük sıcaklık verisiyle (GDD) soğuk kış ve ılık kış arasındaki fenoloji farkını aynı takvim gününde ayırt eder', () => {
+    // 10 Kasım ekiminden 70 gün sonra (19 Ocak) -> 71 günlük seri
+    const coldWinter = buildDailyClimateSeries('2025-11-10', 71, 0, 6); // 3 GDD/gün -> ~213 GDD (Kardeşlenme)
+    const warmWinter = buildDailyClimateSeries('2025-11-10', 71, 6, 16); // 11 GDD/gün -> ~781 GDD (Sapa Kalkma & Gebe)
+
+    const coldEval = evaluateSatelliteAgronomyContext({
+      field: wheatField,
+      seasons: [activeWinterWheatSeason],
+      indexId: 'ndvi',
+      stat: { date: '2026-01-19', mean: 0.34 },
+      dailyClimatePoints: coldWinter,
+    });
+
+    expect(coldEval.phenologySource).toBe('gdd');
+    expect(coldEval.cumulativeGdd).toBeCloseTo(213, 0);
+    expect(coldEval.stageLabel).toMatch(/Kardeşlenme/i);
+    expect(coldEval.stageLabel).toMatch(/213 GDD/i);
+    expect(coldEval.status).toBe('on_track'); // Kardeşlenme bandı [0.22, 0.58] içinde normal
+    expect(coldEval.scientificReference).toMatch(/Zadoks/i);
+
+    const warmEval = evaluateSatelliteAgronomyContext({
+      field: wheatField,
+      seasons: [activeWinterWheatSeason],
+      indexId: 'ndvi',
+      stat: { date: '2026-01-19', mean: 0.34 }, // Aynı gün, aynı NDVI = 0.34!
+      dailyClimatePoints: warmWinter,
+    });
+
+    expect(warmEval.phenologySource).toBe('gdd');
+    expect(warmEval.cumulativeGdd).toBeCloseTo(781, 0);
+    expect(warmEval.stageLabel).toMatch(/Sapa Kalkma/i);
+    expect(warmEval.status).toBe('below_expected'); // Sapa kalkmada [0.46, 0.78] beklenir!
+
+    // Eksik (<%60 kapsama) sıcaklık verisinde yanlış GDD yerine güvenli takvim yedeğine düşmeli
+    const partialClimate = buildDailyClimateSeries('2025-11-10', 5, 2, 8);
+    const fallbackEval = evaluateSatelliteAgronomyContext({
+      field: wheatField,
+      seasons: [activeWinterWheatSeason],
+      indexId: 'ndvi',
+      stat: { date: '2026-01-19', mean: 0.34 },
+      dailyClimatePoints: partialClimate,
+    });
+    expect(fallbackEval.phenologySource).toBe('calendar_fallback');
+    expect(fallbackEval.cumulativeGdd).toBeUndefined();
+
+    // findSeasonForGddFetch aktif sezonu doğru bulur
+    expect(findSeasonForGddFetch('field-1', [activeWinterWheatSeason])?.id).toBe(
+      activeWinterWheatSeason.id,
+    );
   });
 });
