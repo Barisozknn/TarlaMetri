@@ -1,7 +1,11 @@
 import { db, type TarlaMetriDatabase } from '../db/database';
 import type { Field } from '../types';
 import type { Geometry } from '../types/geojson';
-import { calculateBbox, shrinkPolygonInward } from '../utils/geoCalculations';
+import {
+  calculateAreaDekar,
+  calculateBbox,
+  shrinkPolygonInward,
+} from '../utils/geoCalculations';
 
 const STAC_SEARCH_URL =
   'https://planetarycomputer.microsoft.com/api/stac/v1/search';
@@ -11,10 +15,17 @@ const TITILER_BASE_URL =
 const SCENES_CACHE_TTL_MS = 12 * 60 * 60 * 1000; // 12 saat
 const STAT_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 gün (arşiv uydu sahnesi değişmez)
 export const MAX_NDVI_SATELLITE_PASSES = 10;
+export const MAX_STAC_CANDIDATE_SCENES = 18;
 const MAX_NDVI_SCENE_CACHE_BUCKETS = 20;
 export const NDVI_FETCH_TIMEOUT_MS = 15_000;
+export const DEFAULT_STAC_MAX_CLOUD_COVER = 55;
+export const FALLBACK_STAC_MAX_CLOUD_COVER = 75;
 export const PARCEL_CLOUD_CONTAMINATION_THRESHOLD = 15; // %15+ parsel içi bulut/gölge uyarısı
 export const DEFAULT_EDGE_GUARD_INSET_METERS = 8;
+export const SMALL_PARCEL_20M_AREA_DEKAR_THRESHOLD = 8;
+export const SMALL_PARCEL_20M_INSET_METERS = 4;
+export const MIN_RELIABLE_PIXELS_20M = 15;
+export const MIN_RELIABLE_PIXELS_10M = 10;
 
 export type NumericSatelliteIndexId = 'ndvi' | 'ndmi' | 'ndre';
 export type SatelliteIndexId = NumericSatelliteIndexId | 'truecolor';
@@ -24,6 +35,7 @@ export interface SatelliteIndexMeta {
   shortLabel: string;
   label: string;
   description: string;
+  bands?: [string, string];
   expression?: string;
   rescale?: string;
   colormap?: string;
@@ -33,13 +45,33 @@ export interface SatelliteIndexMeta {
   dropAlertThreshold?: number;
 }
 
+/**
+ * Sentinel-2 L2A Processing Baseline 04.00+ (Ocak 2022 sonrası, şu an 05.xx) tüm
+ * yansıtım bantlarına +1000 DN radyometrik ofset uygular ve Planetary Computer TiTiler
+ * bunu otomatik düşmez. Fiziksel olarak doğru indeks hesabı için bantlardan 1000 çıkarılır
+ * (0 tabanı + 1e-6 sıfıra bölme koruması).
+ */
+export function buildNormalizedIndexExpression(
+  bandA: string,
+  bandB: string,
+  applyBaseline04Offset = true,
+): string {
+  if (!applyBaseline04Offset) {
+    return `(${bandA}-${bandB})/(${bandA}+${bandB}+1e-6)`;
+  }
+  const a = `where(${bandA}>1000,${bandA}-1000,0)`;
+  const b = `where(${bandB}>1000,${bandB}-1000,0)`;
+  return `(${a}-${b})/(${a}+${b}+1e-6)`;
+}
+
 export const SATELLITE_INDEX_OPTIONS: SatelliteIndexMeta[] = [
   {
     id: 'ndvi',
     shortLabel: 'NDVI',
     label: 'Bitki Canlılığı (NDVI)',
     description: 'Genel yeşil aksam, çıkış gücü ve fotosentetik canlılık (10m)',
-    expression: '(B08-B04)/(B08+B04)',
+    bands: ['B08', 'B04'],
+    expression: buildNormalizedIndexExpression('B08', 'B04', true),
     rescale: '0,0.85',
     colormap: 'rdylgn',
     legendGradient:
@@ -54,7 +86,8 @@ export const SATELLITE_INDEX_OPTIONS: SatelliteIndexMeta[] = [
     label: 'Su & Nem Stresi (NDMI)',
     description:
       'Bitki sararmadan 5-10 gün önce su stresini ve sulama eksikliğini gösterir (20m)',
-    expression: '(B08-B11)/(B08+B11)',
+    bands: ['B08', 'B11'],
+    expression: buildNormalizedIndexExpression('B08', 'B11', true),
     rescale: '-0.3,0.5',
     colormap: 'rdylbu',
     legendGradient:
@@ -69,7 +102,8 @@ export const SATELLITE_INDEX_OPTIONS: SatelliteIndexMeta[] = [
     label: 'Azot & Klorofil (NDRE)',
     description:
       'Boylanmış ve kapanmış üründe gizli azot/klorofil eksikliğini ayırt eder (20m)',
-    expression: '(B08-B05)/(B08+B05)',
+    bands: ['B08', 'B05'],
+    expression: buildNormalizedIndexExpression('B08', 'B05', true),
     rescale: '0,0.65',
     colormap: 'rdylgn',
     legendGradient:
@@ -106,6 +140,25 @@ export interface NdviSceneItem {
   datetime: string;
   cloudCoverPercent: number;
   platform?: string;
+  processingBaseline?: string;
+}
+
+/**
+ * Sentinel-2 L2A sahnesinin Baseline 04.00+ (+1000 DN ofsetli) olup olmadığını belirler.
+ */
+export function hasSentinel2RadiometricOffset(
+  scene?: Pick<NdviSceneItem, 'date' | 'processingBaseline'> | null,
+): boolean {
+  if (scene?.processingBaseline) {
+    const parsed = Number.parseFloat(scene.processingBaseline);
+    if (Number.isFinite(parsed)) {
+      return parsed >= 4.0;
+    }
+  }
+  if (scene?.date) {
+    return scene.date >= '2022-01-25';
+  }
+  return true;
 }
 
 export interface ParcelCloudMaskSummary {
@@ -131,7 +184,11 @@ export interface NdviParcelStats {
   median: number;
   pixelCount: number;
   indexId?: NumericSatelliteIndexId;
+  bandResolutionMeters?: 10 | 20;
   edgeGuardApplied?: boolean;
+  lowPixelCount?: boolean;
+  lowPixelWarning?: string;
+  pairedNdviMean?: number;
   parcelCloudPercent?: number;
   isCloudContaminated?: boolean;
   cloudWarning?: string;
@@ -175,7 +232,9 @@ export interface FieldNdviTimeSeriesResult {
   scenes: NdviSceneItem[];
   statsSeries: NdviParcelStats[]; // Kronolojik (eskiden yeniye)
   latestStat: NdviParcelStats | null;
+  latestCleanStat?: NdviParcelStats | null;
   latestHealth: NdviHealthClassification | null;
+  latestCleanHealth?: NdviHealthClassification | null;
   latestComparison?: SatelliteDateComparison | null;
   edgeGuardApplied?: boolean;
   fromCache: boolean;
@@ -189,8 +248,10 @@ export interface FieldSatelliteScanRow {
   areaDekar: number;
   indexId: NumericSatelliteIndexId;
   latestStat: NdviParcelStats | null;
+  latestCleanStat?: NdviParcelStats | null;
   previousStat: NdviParcelStats | null;
   latestHealth: NdviHealthClassification | null;
+  latestCleanHealth?: NdviHealthClassification | null;
   comparison: SatelliteDateComparison | null;
   isDropAlert: boolean;
   cloudContaminated: boolean;
@@ -223,6 +284,16 @@ function getStatCachePrefix(
   fieldId: string,
   indexId: NumericSatelliteIndexId,
 ): string {
+  // v2: Baseline 04.00+ (-1000 radyometrik ofset düzeltmeli) önbellek anahtarı
+  return indexId === 'ndvi'
+    ? `ndvi_stat_v2:${fieldId}:`
+    : `ndvi_stat_v2_${indexId}:${fieldId}:`;
+}
+
+function getLegacyStatCachePrefix(
+  fieldId: string,
+  indexId: NumericSatelliteIndexId,
+): string {
   return indexId === 'ndvi'
     ? `ndvi_stat:${fieldId}:`
     : `ndvi_stat_${indexId}:${fieldId}:`;
@@ -230,6 +301,44 @@ function getStatCachePrefix(
 
 function getSclCachePrefix(fieldId: string): string {
   return `ndvi_scl:${fieldId}:`;
+}
+
+export function getSatelliteBandResolutionMeters(
+  indexId: NumericSatelliteIndexId,
+): 10 | 20 {
+  return indexId === 'ndvi' ? 10 : 20;
+}
+
+/**
+ * 10m (NDVI) ve 20m (NDMI / NDRE) bantlar için parsel içi piksel sayısının
+ * istatistiksel güvenilirlik eşiğini aşıp aşmadığını değerlendirir.
+ */
+export function evaluatePixelReliability(
+  indexId: NumericSatelliteIndexId,
+  pixelCount: number,
+): {
+  bandResolutionMeters: 10 | 20;
+  lowPixelCount: boolean;
+  lowPixelWarning?: string;
+} {
+  const bandResolutionMeters = getSatelliteBandResolutionMeters(indexId);
+  const minReliable =
+    bandResolutionMeters === 20
+      ? MIN_RELIABLE_PIXELS_20M
+      : MIN_RELIABLE_PIXELS_10M;
+  const lowPixelCount = pixelCount > 0 && pixelCount < minReliable;
+  if (!lowPixelCount) {
+    return { bandResolutionMeters, lowPixelCount: false };
+  }
+  const lowPixelWarning =
+    bandResolutionMeters === 20
+      ? `Küçük/dar parselde 20m bantta yalnızca ${pixelCount} piksel ölçüldü; sınır/yol kenarı etkisi skoru hafif kaydırabilir — değeri genel eğilim olarak okuyun.`
+      : `Küçük/dar parselde 10m bantta yalnızca ${pixelCount} piksel ölçüldü; sınır pikselleri skoru etkileyebilir.`;
+  return {
+    bandResolutionMeters,
+    lowPixelCount: true,
+    lowPixelWarning,
+  };
 }
 
 async function fetchWithTimeout(
@@ -283,13 +392,16 @@ async function fetchWithTimeout(
 export function buildSatelliteTileUrlTemplate(
   itemId: string,
   indexId: SatelliteIndexId = 'ndvi',
+  applyBaseline04Offset = true,
 ): string {
   const encodedItem = encodeURIComponent(itemId);
   if (indexId === 'truecolor') {
     return `${TITILER_BASE_URL}/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&item=${encodedItem}&assets=visual`;
   }
   const meta = SATELLITE_INDEX_META[indexId] ?? SATELLITE_INDEX_META.ndvi;
-  const encodedExpr = encodeURIComponent(meta.expression ?? '(B08-B04)/(B08+B04)');
+  const [bandA, bandB] = meta.bands ?? ['B08', 'B04'];
+  const expr = buildNormalizedIndexExpression(bandA, bandB, applyBaseline04Offset);
+  const encodedExpr = encodeURIComponent(expr);
   const rescale = meta.rescale ?? '0,0.85';
   const colormap = meta.colormap ?? 'rdylgn';
   return `${TITILER_BASE_URL}/tiles/WebMercatorQuad/{z}/{x}/{y}@1x.png?collection=sentinel-2-l2a&item=${encodedItem}&expression=${encodedExpr}&asset_as_band=true&rescale=${rescale}&colormap_name=${colormap}`;
@@ -584,6 +696,7 @@ interface RawStacFeature {
     datetime?: string;
     'eo:cloud_cover'?: number;
     platform?: string;
+    's2:processing_baseline'?: string;
   };
 }
 
@@ -679,7 +792,11 @@ async function pruneNdviSceneCacheBuckets(
 
 /**
  * Verilen coğrafi kapsama alanı (bbox) için Microsoft Planetary Computer STAC API'den
- * son dönemdeki en bulutsuz Sentinel-2 L2A uydu sahnelerini getirir (en fazla 10 geçiş).
+ * son dönemdeki Sentinel-2 L2A uydu sahnelerini getirir.
+ * Varsayılan bölgesel bulut üst sınırı %55'tir (kışın il geneli bulutlu ama parsel üstü
+ * açık geçişleri kaçırmamak için); gerçek eleme parsel üstü SCL maskesiyle yapılır.
+ * Doğrudan çağrılarda sonuç en fazla 10 geçişle sınırlanır; parsel içi SCL aday
+ * taraması için `allowCandidatePool: true` verildiğinde en fazla 18 aday döndürülebilir.
  */
 export async function searchSentinel2Scenes(
   bbox: [number, number, number, number],
@@ -687,6 +804,7 @@ export async function searchSentinel2Scenes(
     daysBack?: number;
     maxCloudCover?: number;
     maxScenes?: number;
+    allowCandidatePool?: boolean;
     forceRefresh?: boolean;
     targetDb?: TarlaMetriDatabase;
     fetchImpl?: typeof fetch;
@@ -698,12 +816,18 @@ export async function searchSentinel2Scenes(
   const targetDb = options?.targetDb ?? db;
   const fetchFn = options?.fetchImpl ?? fetch;
   const daysBack = options?.daysBack ?? 180;
-  const maxCloudCover = options?.maxCloudCover ?? 25;
+  const maxCloudCover = options?.maxCloudCover ?? DEFAULT_STAC_MAX_CLOUD_COVER;
+  const hardCap = options?.allowCandidatePool
+    ? MAX_STAC_CANDIDATE_SCENES
+    : MAX_NDVI_SATELLITE_PASSES;
   const maxScenes = Math.max(
     1,
     Math.min(
-      options?.maxScenes ?? MAX_NDVI_SATELLITE_PASSES,
-      MAX_NDVI_SATELLITE_PASSES,
+      options?.maxScenes ??
+        (options?.allowCandidatePool
+          ? MAX_STAC_CANDIDATE_SCENES
+          : MAX_NDVI_SATELLITE_PASSES),
+      hardCap,
     ),
   );
   const now = options?.today ?? new Date();
@@ -738,7 +862,7 @@ export async function searchSentinel2Scenes(
           collections: ['sentinel-2-l2a'],
           bbox: paddedBbox,
           datetime: `${startIso}T00:00:00Z/${endIso}T23:59:59Z`,
-          limit: 30,
+          limit: 50,
           sortby: [{ field: 'properties.datetime', direction: 'desc' }],
           query: {
             'eo:cloud_cover': { lt: cloudLimit },
@@ -756,9 +880,9 @@ export async function searchSentinel2Scenes(
 
   try {
     let rawFeatures = await queryWithCloud(maxCloudCover);
-    // Kış aylarında bulutluluk yüksekse eşiği gevşetip tekrar dene
-    if (rawFeatures.length === 0 && maxCloudCover < 45) {
-      rawFeatures = await queryWithCloud(45);
+    // Kış aylarında bölgesel bulutluluk çok yüksekse eşiği gevşetip tekrar dene
+    if (rawFeatures.length === 0 && maxCloudCover < FALLBACK_STAC_MAX_CLOUD_COVER) {
+      rawFeatures = await queryWithCloud(FALLBACK_STAC_MAX_CLOUD_COVER);
     }
 
     // Aynı gündeki birden fazla geçişten en az bulutlu olanı tekilleştir
@@ -781,17 +905,22 @@ export async function searchSentinel2Scenes(
             typeof f.properties?.platform === 'string'
               ? f.properties.platform
               : undefined,
+          processingBaseline:
+            typeof f.properties?.['s2:processing_baseline'] === 'string'
+              ? f.properties['s2:processing_baseline']
+              : undefined,
         });
       }
     }
 
-    // En yeni 10 uydu geçişini tut; 11. ve daha eski geçişler listeden otomatik düşer
+    // Önbellekte parsel SCL ön elemesi için en fazla 18 benzersiz aday tarih tut;
+    // normal çağrılara en fazla 10 geçiş döndür (11. ve eski geçişler otomatik düşer).
     const scenes = Array.from(bestByDate.values())
       .sort(
         (a, b) =>
           b.date.localeCompare(a.date) || b.datetime.localeCompare(a.datetime),
       )
-      .slice(0, MAX_NDVI_SATELLITE_PASSES);
+      .slice(0, MAX_STAC_CANDIDATE_SCENES);
 
     await targetDb.weather_cache.put({
       fieldId: cacheKey,
@@ -822,12 +951,58 @@ interface RawTiTilerStatBucket {
   median?: number;
   count?: number;
   categories?: Record<string, number>;
+  histogram?: [number[], number[]];
 }
 
 interface RawTiTilerStatResponse {
   properties?: {
     statistics?: Record<string, RawTiTilerStatBucket>;
   };
+}
+
+/**
+ * Planetary Computer TiTiler `/statistics?assets=SCL&categorical=true` yanıtından
+ * sınıf kodu -> piksel sayısı haritasını çıkarır.
+ * Canlı sunucu `SCL_b1.histogram: [counts[], classValues[]]` döndürür;
+ * geriye dönük uyumluluk için `categories` nesnesi de desteklenir.
+ */
+function extractSclCategoryCounts(
+  bucket: RawTiTilerStatBucket | undefined,
+): Record<string, number> | null {
+  if (!bucket || typeof bucket !== 'object') return null;
+
+  if (
+    Array.isArray(bucket.histogram) &&
+    bucket.histogram.length >= 2 &&
+    Array.isArray(bucket.histogram[0]) &&
+    Array.isArray(bucket.histogram[1])
+  ) {
+    const counts = bucket.histogram[0];
+    const values = bucket.histogram[1];
+    const map: Record<string, number> = {};
+    const len = Math.min(counts.length, values.length);
+    for (let i = 0; i < len; i += 1) {
+      const cnt = counts[i];
+      const cls = values[i];
+      if (
+        typeof cnt === 'number' &&
+        Number.isFinite(cnt) &&
+        cnt > 0 &&
+        typeof cls === 'number' &&
+        Number.isFinite(cls)
+      ) {
+        const key = String(Math.round(cls));
+        map[key] = (map[key] ?? 0) + cnt;
+      }
+    }
+    if (Object.keys(map).length > 0) return map;
+  }
+
+  if (bucket.categories && typeof bucket.categories === 'object') {
+    return bucket.categories;
+  }
+
+  return null;
 }
 
 /**
@@ -884,9 +1059,10 @@ export async function fetchParcelCloudMask(
     const statsObj = json.properties?.statistics;
     if (!statsObj || typeof statsObj !== 'object') return null;
 
-    const bucket = statsObj.SCL ?? statsObj[Object.keys(statsObj)[0]];
-    const categories = bucket?.categories;
-    if (!categories || typeof categories !== 'object') return null;
+    const bucket =
+      statsObj.SCL_b1 ?? statsObj.SCL ?? statsObj[Object.keys(statsObj)[0]];
+    const categories = extractSclCategoryCounts(bucket);
+    if (!categories) return null;
 
     const countOf = (code: string): number => {
       const val = categories[code];
@@ -955,8 +1131,12 @@ export async function fetchParcelCloudMask(
 /**
  * Seçili tarla poligonu için belirli bir Sentinel-2 L2A sahnesinin ve seçilen indeksin
  * (NDVI, NDMI veya NDRE) parsel içi sayısal istatistiklerini çeker.
- * Varsayılan olarak kenar pikseli koruması (-8m iç tampon) uygular; istenirse SCL
- * parsel bulut/gölge kontrolü ile zenginleştirir ve tarla başına 10 uydu sınırını korur.
+ * - 10m (NDVI) bantta -8m kenar pikseli koruması uygulanır.
+ * - 20m (NDMI / NDRE) bantta küçük parseller (< 8 da) için -4m iç tampon denenir;
+ *   tampon sonrası piksel sayısı < 15 kalırsa orijinal poligona güvenli düşüş yapılır ve
+ *   düşük piksel uyarısı eklenir.
+ * - İstenirse SCL parsel bulut/gölge kontrolü ile zenginleştirilir ve tarla başına
+ *   10 uydu sınırı korunur.
  */
 export async function fetchParcelIndexStats(
   fieldId: string,
@@ -964,6 +1144,7 @@ export async function fetchParcelIndexStats(
   geometry: Geometry,
   options?: {
     indexId?: NumericSatelliteIndexId;
+    areaDekar?: number;
     edgeGuard?: boolean;
     includeCloudCheck?: boolean;
     forceRefresh?: boolean;
@@ -975,6 +1156,7 @@ export async function fetchParcelIndexStats(
 ): Promise<NdviParcelStats | null> {
   const indexId: NumericSatelliteIndexId = options?.indexId ?? 'ndvi';
   const meta = SATELLITE_INDEX_META[indexId];
+  const resolution = getSatelliteBandResolutionMeters(indexId);
   const targetDb = options?.targetDb ?? db;
   const fetchFn = options?.fetchImpl ?? fetch;
   const useEdgeGuard = options?.edgeGuard ?? true;
@@ -986,73 +1168,131 @@ export async function fetchParcelIndexStats(
   const cachedStat = cached?.payload as NdviParcelStats | undefined;
 
   let baseStat: NdviParcelStats | null = null;
+  const areaDekar =
+    typeof options?.areaDekar === 'number' && Number.isFinite(options.areaDekar)
+      ? options.areaDekar
+      : calculateAreaDekar(geometry);
+  const desiredInsetMeters =
+    resolution === 20 && areaDekar < SMALL_PARCEL_20M_AREA_DEKAR_THRESHOLD
+      ? SMALL_PARCEL_20M_INSET_METERS
+      : DEFAULT_EDGE_GUARD_INSET_METERS;
   const shrunk = useEdgeGuard
-    ? shrinkPolygonInward(geometry, DEFAULT_EDGE_GUARD_INSET_METERS)
+    ? shrinkPolygonInward(geometry, desiredInsetMeters)
     : { geometry, applied: false, insetMeters: 0 };
+
+  let effectiveGeometry: Geometry = shrunk.geometry;
 
   if (!options?.forceRefresh && cached && cachedStat) {
     const ageMs = Date.now() - new Date(cached.fetchedAt).getTime();
     if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < STAT_CACHE_TTL_MS) {
+      const reliability = evaluatePixelReliability(indexId, cachedStat.pixelCount);
       baseStat = {
         ...cachedStat,
         indexId: cachedStat.indexId ?? indexId,
+        bandResolutionMeters:
+          cachedStat.bandResolutionMeters ?? reliability.bandResolutionMeters,
+        lowPixelCount: cachedStat.lowPixelCount ?? reliability.lowPixelCount,
+        lowPixelWarning:
+          cachedStat.lowPixelWarning ?? reliability.lowPixelWarning,
       };
+      if (baseStat.edgeGuardApplied === false) {
+        effectiveGeometry = geometry;
+      }
     }
   }
 
   if (!baseStat) {
-    const expression = meta.expression ?? '(B08-B04)/(B08+B04)';
+    const [bandA, bandB] = meta.bands ?? ['B08', 'B04'];
+    const expression = buildNormalizedIndexExpression(
+      bandA,
+      bandB,
+      hasSentinel2RadiometricOffset(scene),
+    );
     const url = `${TITILER_BASE_URL}/statistics?collection=sentinel-2-l2a&item=${encodeURIComponent(scene.id)}&expression=${encodeURIComponent(expression)}&asset_as_band=true`;
 
-    const res = await fetchWithTimeout(
-      fetchFn,
-      url,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: options?.signal,
-        body: JSON.stringify({
-          type: 'Feature',
-          properties: {},
-          geometry: shrunk.geometry,
-        }),
-      },
-      options?.timeoutMs ?? NDVI_FETCH_TIMEOUT_MS,
-    );
+    const queryGeometryStats = async (targetGeom: Geometry) => {
+      const res = await fetchWithTimeout(
+        fetchFn,
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: options?.signal,
+          body: JSON.stringify({
+            type: 'Feature',
+            properties: {},
+            geometry: targetGeom,
+          }),
+        },
+        options?.timeoutMs ?? NDVI_FETCH_TIMEOUT_MS,
+      );
 
-    if (!res.ok) {
-      throw new Error(`Uydu ${meta.shortLabel} istatistik HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`Uydu ${meta.shortLabel} istatistik HTTP ${res.status}`);
+      }
+
+      const json = (await res.json()) as RawTiTilerStatResponse;
+      const statsObj = json.properties?.statistics;
+      if (!statsObj || typeof statsObj !== 'object') return null;
+
+      const firstKey = Object.keys(statsObj)[0];
+      const bucket = firstKey ? statsObj[firstKey] : undefined;
+      const mean = finiteOrNull(bucket?.mean);
+      const min = finiteOrNull(bucket?.min);
+      const max = finiteOrNull(bucket?.max);
+      const count = finiteOrNull(bucket?.count);
+
+      if (mean === null || min === null || max === null || !count || count <= 0) {
+        return null;
+      }
+
+      return {
+        mean: round3(Math.max(-1, Math.min(1, mean))),
+        min: round3(Math.max(-1, Math.min(1, min))),
+        max: round3(Math.max(-1, Math.min(1, max))),
+        std: round3(Math.max(0, finiteOrNull(bucket?.std) ?? 0)),
+        median: round3(
+          Math.max(-1, Math.min(1, finiteOrNull(bucket?.median) ?? mean)),
+        ),
+        pixelCount: Math.round(count),
+      };
+    };
+
+    let measured = await queryGeometryStats(shrunk.geometry);
+    let edgeGuardApplied = shrunk.applied;
+    effectiveGeometry = shrunk.geometry;
+
+    // 20m bantlarda (NDMI/NDRE) iç tampon sonrası piksel sayısı yetersiz kalırsa
+    // veya tampon hiç piksel döndürmezse orijinal parsel poligonuna güvenli düşüş yap.
+    if (
+      shrunk.applied &&
+      (measured === null ||
+        (resolution === 20 && measured.pixelCount < MIN_RELIABLE_PIXELS_20M))
+    ) {
+      const fallbackMeasured = await queryGeometryStats(geometry);
+      if (
+        fallbackMeasured &&
+        (measured === null || fallbackMeasured.pixelCount > measured.pixelCount)
+      ) {
+        measured = fallbackMeasured;
+        edgeGuardApplied = false;
+        effectiveGeometry = geometry;
+      }
     }
 
-    const json = (await res.json()) as RawTiTilerStatResponse;
-    const statsObj = json.properties?.statistics;
-    if (!statsObj || typeof statsObj !== 'object') return null;
+    if (!measured) return null;
 
-    const firstKey = Object.keys(statsObj)[0];
-    const bucket = firstKey ? statsObj[firstKey] : undefined;
-    const mean = finiteOrNull(bucket?.mean);
-    const min = finiteOrNull(bucket?.min);
-    const max = finiteOrNull(bucket?.max);
-    const count = finiteOrNull(bucket?.count);
-
-    if (mean === null || min === null || max === null || !count || count <= 0) {
-      return null;
-    }
-
+    const reliability = evaluatePixelReliability(indexId, measured.pixelCount);
     baseStat = {
       itemId: scene.id,
       date: scene.date,
       cloudCoverPercent: scene.cloudCoverPercent,
-      mean: round3(Math.max(-1, Math.min(1, mean))),
-      min: round3(Math.max(-1, Math.min(1, min))),
-      max: round3(Math.max(-1, Math.min(1, max))),
-      std: round3(Math.max(0, finiteOrNull(bucket?.std) ?? 0)),
-      median: round3(
-        Math.max(-1, Math.min(1, finiteOrNull(bucket?.median) ?? mean)),
-      ),
-      pixelCount: Math.round(count),
+      ...measured,
       indexId,
-      edgeGuardApplied: shrunk.applied,
+      bandResolutionMeters: reliability.bandResolutionMeters,
+      edgeGuardApplied,
+      lowPixelCount: reliability.lowPixelCount,
+      lowPixelWarning: reliability.lowPixelWarning,
     };
   }
 
@@ -1062,7 +1302,7 @@ export async function fetchParcelIndexStats(
     const cloudMask = await fetchParcelCloudMask(
       fieldId,
       scene,
-      shrunk.geometry,
+      effectiveGeometry,
       {
         forceRefresh: options?.forceRefresh,
         targetDb,
@@ -1093,6 +1333,11 @@ export async function fetchParcelIndexStats(
       targetDb,
       MAX_NDVI_SATELLITE_PASSES,
     );
+    // Eski ofsetsiz (v1) önbellek kayıtları cihazda gereksiz yer tutmasın
+    await targetDb.weather_cache
+      .where('fieldId')
+      .startsWith(getLegacyStatCachePrefix(fieldId, indexId))
+      .delete();
   }
 
   return baseStat;
@@ -1121,26 +1366,192 @@ export async function fetchParcelNdviStats(
   });
 }
 
-function pickPreviousComparisonStat(
+/**
+ * Kronolojik zaman serisinden bulutlu geçişleri otomatik dışlayarak
+ * en güncel temiz geçişi (`latestCleanStat`) ve kıyaslama çiftini seçer.
+ */
+export function pickCleanComparisonPair(
   chronologicalSeries: readonly NdviParcelStats[],
-): NdviParcelStats | null {
-  if (chronologicalSeries.length < 2) return null;
+): {
+  latestCleanStat: NdviParcelStats | null;
+  comparisonBefore: NdviParcelStats | null;
+  comparisonAfter: NdviParcelStats | null;
+} {
+  if (chronologicalSeries.length === 0) {
+    return {
+      latestCleanStat: null,
+      comparisonBefore: null,
+      comparisonAfter: null,
+    };
+  }
+
+  const cleanOnly = chronologicalSeries.filter((s) => !s.isCloudContaminated);
+  const latestCleanStat =
+    cleanOnly.length > 0 ? cleanOnly[cleanOnly.length - 1] : null;
+
+  // En az 2 bulutsuz geçiş varsa, bulutlu günleri tamamen dışlayıp son 2 TEMİZ geçişi kıyasla
+  if (cleanOnly.length >= 2) {
+    return {
+      latestCleanStat,
+      comparisonBefore: cleanOnly[cleanOnly.length - 2],
+      comparisonAfter: cleanOnly[cleanOnly.length - 1],
+    };
+  }
+
+  // Yeterli temiz çift yoksa (ör. 1 temiz + 1 bulutlu), bulut şerhli kıyaslama dön
+  const latestStat = chronologicalSeries[chronologicalSeries.length - 1];
   const earlier = chronologicalSeries.slice(0, -1);
-  // Öncelikle bulut/gölge içermeyen en yakın önceki geçişi bul
+  if (earlier.length === 0) {
+    return {
+      latestCleanStat,
+      comparisonBefore: null,
+      comparisonAfter: null,
+    };
+  }
+
+  let fallbackBefore: NdviParcelStats = earlier[earlier.length - 1];
   for (let i = earlier.length - 1; i >= 0; i -= 1) {
     if (!earlier[i].isCloudContaminated) {
-      return earlier[i];
+      fallbackBefore = earlier[i];
+      break;
     }
   }
-  return earlier[earlier.length - 1];
+
+  return {
+    latestCleanStat,
+    comparisonBefore: fallbackBefore,
+    comparisonAfter: latestStat,
+  };
 }
 
 /**
- * Bir tarlanın son bulutsuz Sentinel-2 geçişleri boyunca seçilen indeks (NDVI, NDMI, NDRE)
- * zaman serisini, parsel bulut maskesini ve önceki geçişle karşılaştırmasını hesaplar.
+ * Toplanan istatistikler `maxPoints` sınırını aştığında temiz (bulutsuz) geçişlere
+ * öncelik vererek en fazla `maxPoints` geçiş seçer; en güncel geçiş bulutluysa bile
+ * kullanıcının son uydu tarihindeki bulutu görebilmesi için ilk slotu korur.
+ */
+function selectBestStatsUpToLimit(
+  collected: NdviParcelStats[],
+  maxPoints: number,
+): NdviParcelStats[] {
+  if (collected.length <= maxPoints) {
+    return [...collected].sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  const desc = [...collected].sort((a, b) => b.date.localeCompare(a.date));
+  const selected: NdviParcelStats[] = [];
+  const usedIds = new Set<string>();
+
+  const pushUnique = (st: NdviParcelStats) => {
+    if (selected.length >= maxPoints || usedIds.has(st.itemId)) return;
+    selected.push(st);
+    usedIds.add(st.itemId);
+  };
+
+  // En yeni geçiş bulutluysa ve en az 2 slot varsa, son durumu şeffaf göstermek için onu koru
+  const newest = desc[0];
+  if (newest && newest.isCloudContaminated && maxPoints >= 2) {
+    pushUnique(newest);
+  }
+
+  // Önce en güncel temiz (bulutsuz) geçişleri doldur
+  for (const st of desc) {
+    if (!st.isCloudContaminated) {
+      pushUnique(st);
+    }
+  }
+
+  // Hâlâ boş slot kaldıysa diğer geçişlerle tamamla
+  for (const st of desc) {
+    pushUnique(st);
+  }
+
+  return selected.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * `NDMI` seçiliyken seyrek bitki örtüsünde (NDVI < 0,30) toprak nemi yanılgısını
+ * yakalamak için aynı uydu sahnesinin NDVI ortalamasını önbellekten okur;
+ * yalnızca birincil (son/temiz) sahne önbellekte yoksa tekil hafif NDVI sorgusu yapar.
+ */
+async function attachPairedNdviForNdmiStats(
+  fieldId: string,
+  geometry: Geometry,
+  stats: NdviParcelStats[],
+  primaryStat: NdviParcelStats | null,
+  scenesById: Map<string, NdviSceneItem>,
+  options: {
+    areaDekar?: number;
+    edgeGuard: boolean;
+    targetDb: TarlaMetriDatabase;
+    fetchImpl?: typeof fetch;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<void> {
+  if (stats.length === 0) return;
+
+  const ndviPrefix = getStatCachePrefix(fieldId, 'ndvi');
+  const nowMs = Date.now();
+
+  for (const st of stats) {
+    if (st.pairedNdviMean !== undefined) continue;
+    const cached = await options.targetDb.weather_cache.get(
+      `${ndviPrefix}${st.itemId}`,
+    );
+    const cachedNdvi = cached?.payload as NdviParcelStats | undefined;
+    if (cached && cachedNdvi && typeof cachedNdvi.mean === 'number') {
+      const ageMs = nowMs - new Date(cached.fetchedAt).getTime();
+      if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < STAT_CACHE_TTL_MS) {
+        st.pairedNdviMean = cachedNdvi.mean;
+      }
+    }
+  }
+
+  if (
+    primaryStat &&
+    primaryStat.pairedNdviMean === undefined &&
+    !options.signal?.aborted
+  ) {
+    const targetScene: NdviSceneItem = scenesById.get(primaryStat.itemId) ?? {
+      id: primaryStat.itemId,
+      date: primaryStat.date,
+      datetime: `${primaryStat.date}T09:00:00Z`,
+      cloudCoverPercent: primaryStat.cloudCoverPercent,
+    };
+    try {
+      const ndviStat = await fetchParcelIndexStats(
+        fieldId,
+        targetScene,
+        geometry,
+        {
+          indexId: 'ndvi',
+          areaDekar: options.areaDekar,
+          edgeGuard: options.edgeGuard,
+          includeCloudCheck: false,
+          forceRefresh: false,
+          targetDb: options.targetDb,
+          fetchImpl: options.fetchImpl,
+          signal: options.signal,
+          timeoutMs: options.timeoutMs,
+        },
+      );
+      if (ndviStat) {
+        primaryStat.pairedNdviMean = ndviStat.mean;
+      }
+    } catch (err) {
+      if (options.signal?.aborted) throw err;
+      // Çapraz NDVI isteği geçici hata verirse ana NDMI sonucunu bozma
+    }
+  }
+}
+
+/**
+ * Bir tarlanın son Sentinel-2 geçişleri boyunca seçilen indeks (NDVI, NDMI, NDRE)
+ * zaman serisini, parsel SCL bulut maskesini, en güncel temiz geçişi ve
+ * temiz geçişler arası karşılaştırmasını hesaplar.
  */
 export async function fetchFieldSatelliteSeries(
-  field: Pick<Field, 'id' | 'geometry'>,
+  field: Pick<Field, 'id' | 'geometry'> & { calculatedAreaDekar?: number },
   options?: {
     indexId?: NumericSatelliteIndexId;
     maxPoints?: number;
@@ -1165,28 +1576,32 @@ export async function fetchFieldSatelliteSeries(
   const edgeGuard = options?.edgeGuard ?? true;
   const bbox = calculateBbox(field.geometry);
 
-  const { scenes, fromCache } = await searchSentinel2Scenes(bbox, {
-    daysBack: options?.daysBack ?? 180,
-    maxScenes: MAX_NDVI_SATELLITE_PASSES,
-    forceRefresh: options?.forceRefresh,
-    targetDb,
-    fetchImpl: options?.fetchImpl,
-    signal: options?.signal,
-    today: options?.today,
-    timeoutMs: options?.timeoutMs,
-  });
+  const { scenes: candidateScenes, fromCache } = await searchSentinel2Scenes(
+    bbox,
+    {
+      daysBack: options?.daysBack ?? 180,
+      allowCandidatePool: includeCloudCheck,
+      maxScenes: includeCloudCheck
+        ? Math.min(MAX_STAC_CANDIDATE_SCENES, Math.max(maxPoints + 6, MAX_NDVI_SATELLITE_PASSES))
+        : MAX_NDVI_SATELLITE_PASSES,
+      forceRefresh: options?.forceRefresh,
+      targetDb,
+      fetchImpl: options?.fetchImpl,
+      signal: options?.signal,
+      today: options?.today,
+      timeoutMs: options?.timeoutMs,
+    },
+  );
 
-  const targetScenes = scenes.slice(0, maxPoints);
   const collected: NdviParcelStats[] = [];
-
   const CONCURRENCY = 3;
-  for (let i = 0; i < targetScenes.length; i += CONCURRENCY) {
-    if (options?.signal?.aborted) break;
-    const batch = targetScenes.slice(i, i + CONCURRENCY);
+
+  const fetchBatch = async (batch: NdviSceneItem[]) => {
     const settled = await Promise.allSettled(
       batch.map((sc) =>
         fetchParcelIndexStats(field.id, sc, field.geometry, {
           indexId,
+          areaDekar: field.calculatedAreaDekar,
           edgeGuard,
           includeCloudCheck,
           forceRefresh: options?.forceRefresh,
@@ -1202,6 +1617,28 @@ export async function fetchFieldSatelliteSeries(
         collected.push(r.value);
       }
     }
+  };
+
+  // 1) İlk maxPoints adayı çek
+  const initialTargets = candidateScenes.slice(0, maxPoints);
+  for (let i = 0; i < initialTargets.length; i += CONCURRENCY) {
+    if (options?.signal?.aborted) break;
+    await fetchBatch(initialTargets.slice(i, i + CONCURRENCY));
+  }
+
+  // 2) Parsel SCL kontrolü açıksa ve bulutlu geçişler yüzünden temiz geçiş sayısı
+  //    hedefin altındaysa ek aday sahnelerden temiz geçiş ara (kış aylarında kritik).
+  if (includeCloudCheck && !options?.signal?.aborted) {
+    const maxProbeCount = Math.min(candidateScenes.length, maxPoints + 6);
+    let nextIdx = initialTargets.length;
+    while (nextIdx < maxProbeCount && !options?.signal?.aborted) {
+      const cleanCount = collected.filter((s) => !s.isCloudContaminated).length;
+      if (cleanCount >= maxPoints) break;
+      const needed = maxPoints - cleanCount;
+      const step = Math.min(CONCURRENCY, needed, maxProbeCount - nextIdx);
+      await fetchBatch(candidateScenes.slice(nextIdx, nextIdx + step));
+      nextIdx += step;
+    }
   }
 
   await pruneFieldNdviStatCache(
@@ -1211,25 +1648,62 @@ export async function fetchFieldSatelliteSeries(
     indexId,
   );
 
-  const statsSeries = collected.sort((a, b) => a.date.localeCompare(b.date));
+  const statsSeries = selectBestStatsUpToLimit(collected, maxPoints);
   const latestStat =
     statsSeries.length > 0 ? statsSeries[statsSeries.length - 1] : null;
+  const { latestCleanStat, comparisonBefore, comparisonAfter } =
+    pickCleanComparisonPair(statsSeries);
+
+  const scenesById = new Map(candidateScenes.map((s) => [s.id, s]));
+  if (indexId === 'ndmi' && !options?.signal?.aborted) {
+    await attachPairedNdviForNdmiStats(
+      field.id,
+      field.geometry,
+      statsSeries,
+      latestCleanStat ?? latestStat,
+      scenesById,
+      {
+        areaDekar: field.calculatedAreaDekar,
+        edgeGuard,
+        targetDb,
+        fetchImpl: options?.fetchImpl,
+        signal: options?.signal,
+        timeoutMs: options?.timeoutMs,
+      },
+    );
+  }
+
+  // Dönen `scenes` listesini (en fazla 10) öncelikle seçilen istatistiklere göre düzenle
+  const selectedIds = new Set(statsSeries.map((s) => s.itemId));
+  const selectedScenes = [
+    ...candidateScenes.filter((s) => selectedIds.has(s.id)),
+    ...candidateScenes.filter((s) => !selectedIds.has(s.id)),
+  ].slice(0, MAX_NDVI_SATELLITE_PASSES);
+
   const latestHealth = latestStat
     ? classifySatelliteIndexHealth(indexId, latestStat.mean, latestStat.std)
     : null;
-  const prevStat = pickPreviousComparisonStat(statsSeries);
+  const latestCleanHealth = latestCleanStat
+    ? classifySatelliteIndexHealth(
+        indexId,
+        latestCleanStat.mean,
+        latestCleanStat.std,
+      )
+    : null;
   const latestComparison =
-    latestStat && prevStat
-      ? compareSatelliteStats(prevStat, latestStat, indexId)
+    comparisonBefore && comparisonAfter
+      ? compareSatelliteStats(comparisonBefore, comparisonAfter, indexId)
       : null;
 
   return {
     fieldId: field.id,
     indexId,
-    scenes,
+    scenes: selectedScenes,
     statsSeries,
     latestStat,
+    latestCleanStat,
     latestHealth,
+    latestCleanHealth,
     latestComparison,
     edgeGuardApplied: latestStat?.edgeGuardApplied ?? false,
     fromCache,
@@ -1298,7 +1772,8 @@ export async function scanAllFieldsSatelliteHealth(
       const bbox = calculateBbox(field.geometry);
       const { scenes } = await searchSentinel2Scenes(bbox, {
         daysBack: options?.daysBack ?? 180,
-        maxScenes: MAX_NDVI_SATELLITE_PASSES,
+        allowCandidatePool: includeCloudCheck,
+        maxScenes: includeCloudCheck ? 12 : MAX_NDVI_SATELLITE_PASSES,
         forceRefresh: options?.forceRefresh,
         targetDb,
         fetchImpl: options?.fetchImpl,
@@ -1308,35 +1783,18 @@ export async function scanAllFieldsSatelliteHealth(
       });
 
       const fetchedStats: NdviParcelStats[] = [];
-      // İlk 2 geçişi çek; 2. geçiş bulutluysa temiz baz bulmak için 3. geçişe bak
-      const initialCandidates = scenes.slice(0, 2);
-      for (const sc of initialCandidates) {
+      // Temiz kıyaslama çifti bulabilmek için en fazla 4 adaya kadar tara
+      // (ilk 2 geçiş temizse hemen durur — ekstra istek yapmaz).
+      const maxScanCandidates = Math.min(scenes.length, includeCloudCheck ? 4 : 2);
+      for (let i = 0; i < maxScanCandidates; i += 1) {
         if (options?.signal?.aborted) break;
-        const st = await fetchParcelIndexStats(field.id, sc, field.geometry, {
-          indexId,
-          edgeGuard,
-          includeCloudCheck,
-          forceRefresh: options?.forceRefresh,
-          targetDb,
-          fetchImpl: options?.fetchImpl,
-          signal: options?.signal,
-          timeoutMs: options?.timeoutMs,
-        });
-        if (st) fetchedStats.push(st);
-      }
-
-      if (
-        !options?.signal?.aborted &&
-        fetchedStats.length === 2 &&
-        fetchedStats[1].isCloudContaminated &&
-        scenes.length >= 3
-      ) {
-        const third = await fetchParcelIndexStats(
+        const st = await fetchParcelIndexStats(
           field.id,
-          scenes[2],
+          scenes[i],
           field.geometry,
           {
             indexId,
+            areaDekar: field.calculatedAreaDekar,
             edgeGuard,
             includeCloudCheck,
             forceRefresh: options?.forceRefresh,
@@ -1346,7 +1804,11 @@ export async function scanAllFieldsSatelliteHealth(
             timeoutMs: options?.timeoutMs,
           },
         );
-        if (third) fetchedStats.push(third);
+        if (st) fetchedStats.push(st);
+        const cleanCount = fetchedStats.filter(
+          (item) => !item.isCloudContaminated,
+        ).length;
+        if (cleanCount >= 2) break;
       }
 
       const chronological = fetchedStats.sort((a, b) =>
@@ -1354,13 +1816,40 @@ export async function scanAllFieldsSatelliteHealth(
       );
       const latestStat =
         chronological.length > 0 ? chronological[chronological.length - 1] : null;
-      const previousStat = pickPreviousComparisonStat(chronological);
+      const { latestCleanStat, comparisonBefore, comparisonAfter } =
+        pickCleanComparisonPair(chronological);
+
+      if (indexId === 'ndmi' && !options?.signal?.aborted) {
+        await attachPairedNdviForNdmiStats(
+          field.id,
+          field.geometry,
+          chronological,
+          latestCleanStat ?? latestStat,
+          new Map(scenes.map((s) => [s.id, s])),
+          {
+            areaDekar: field.calculatedAreaDekar,
+            edgeGuard,
+            targetDb,
+            fetchImpl: options?.fetchImpl,
+            signal: options?.signal,
+            timeoutMs: options?.timeoutMs,
+          },
+        );
+      }
+
       const latestHealth = latestStat
         ? classifySatelliteIndexHealth(indexId, latestStat.mean, latestStat.std)
         : null;
+      const latestCleanHealth = latestCleanStat
+        ? classifySatelliteIndexHealth(
+            indexId,
+            latestCleanStat.mean,
+            latestCleanStat.std,
+          )
+        : null;
       const comparison =
-        latestStat && previousStat
-          ? compareSatelliteStats(previousStat, latestStat, indexId)
+        comparisonBefore && comparisonAfter
+          ? compareSatelliteStats(comparisonBefore, comparisonAfter, indexId)
           : null;
 
       return {
@@ -1370,8 +1859,10 @@ export async function scanAllFieldsSatelliteHealth(
         areaDekar: field.calculatedAreaDekar,
         indexId,
         latestStat,
-        previousStat,
+        latestCleanStat,
+        previousStat: comparisonBefore,
         latestHealth,
+        latestCleanHealth,
         comparison,
         isDropAlert: Boolean(comparison?.isDropAlert),
         cloudContaminated: Boolean(latestStat?.isCloudContaminated),
@@ -1385,8 +1876,10 @@ export async function scanAllFieldsSatelliteHealth(
         areaDekar: field.calculatedAreaDekar,
         indexId,
         latestStat: null,
+        latestCleanStat: null,
         previousStat: null,
         latestHealth: null,
+        latestCleanHealth: null,
         comparison: null,
         isDropAlert: false,
         cloudContaminated: false,
@@ -1411,7 +1904,7 @@ export async function scanAllFieldsSatelliteHealth(
     rows.push(...results);
   }
 
-  // Sıralama: 1) Ani düşüş alarmları (en sert düşüş en üstte), 2) Zayıftan güçlüye skor, 3) Verisizler
+  // Sıralama: 1) Ani düşüş alarmları (en sert düşüş en üstte), 2) Zayıftan güçlüye (temiz skor bazlı), 3) Verisizler
   rows.sort((a, b) => {
     if (a.isDropAlert !== b.isDropAlert) return a.isDropAlert ? -1 : 1;
     if (a.isDropAlert && b.isDropAlert) {
@@ -1419,10 +1912,12 @@ export async function scanAllFieldsSatelliteHealth(
       const dbDelta = b.comparison?.meanDelta ?? 0;
       if (da !== dbDelta) return da - dbDelta;
     }
-    if (a.latestStat && !b.latestStat) return -1;
-    if (!a.latestStat && b.latestStat) return 1;
-    if (a.latestStat && b.latestStat && a.latestStat.mean !== b.latestStat.mean) {
-      return a.latestStat.mean - b.latestStat.mean;
+    const statA = a.latestCleanStat ?? a.latestStat;
+    const statB = b.latestCleanStat ?? b.latestStat;
+    if (statA && !statB) return -1;
+    if (!statA && statB) return 1;
+    if (statA && statB && statA.mean !== statB.mean) {
+      return statA.mean - statB.mean;
     }
     return a.fieldName.localeCompare(b.fieldName, 'tr-TR');
   });

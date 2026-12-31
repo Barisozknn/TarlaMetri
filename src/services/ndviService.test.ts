@@ -3,15 +3,23 @@ import { TarlaMetriDatabase } from '../db/database';
 import type { Field } from '../types';
 import {
   buildNdviTileUrlTemplate,
+  buildNormalizedIndexExpression,
   buildSatelliteTileUrlTemplate,
   classifyNdviHealth,
   classifySatelliteIndexHealth,
   compareSatelliteStats,
+  DEFAULT_STAC_MAX_CLOUD_COVER,
+  evaluatePixelReliability,
+  FALLBACK_STAC_MAX_CLOUD_COVER,
   fetchFieldNdviTimeSeries,
+  fetchFieldSatelliteSeries,
   fetchParcelCloudMask,
   fetchParcelIndexStats,
   fetchParcelNdviStats,
+  hasSentinel2RadiometricOffset,
   MAX_NDVI_SATELLITE_PASSES,
+  MAX_STAC_CANDIDATE_SCENES,
+  pickCleanComparisonPair,
   scanAllFieldsSatelliteHealth,
   searchSentinel2Scenes,
 } from './ndviService';
@@ -222,10 +230,10 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
     expect(refreshed.scenes.some((s) => s.date === '2026-01-25')).toBe(false);
   });
 
-  it('tarla NDVI istatistik önbelleğinde 11. yeni uydu kaydedilince en eski geçiş otomatik silinir', async () => {
+  it('tarla NDVI istatistik önbelleğinde 11. yeni uydu kaydedilince en eski geçiş otomatik silinir ve eski v1 kayıtları temizlenir', async () => {
     // Başka tarlaya ait kayıt dokunulmadan kalmalı
     await testDb.weather_cache.put({
-      fieldId: 'ndvi_stat:other-field:SCENE_OTHER',
+      fieldId: 'ndvi_stat_v2:other-field:SCENE_OTHER',
       fetchedAt: '2026-01-01T00:00:00Z',
       payload: {
         itemId: 'SCENE_OTHER',
@@ -238,6 +246,12 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
         median: 0.5,
         pixelCount: 100,
       },
+    });
+    // Eski ofsetsiz v1 kaydı (yeni v2 yazılınca otomatik temizlenmeli)
+    await testDb.weather_cache.put({
+      fieldId: `ndvi_stat:${sampleField.id}:LEGACY_SCENE`,
+      fetchedAt: '2026-01-01T00:00:00Z',
+      payload: { itemId: 'LEGACY_SCENE', date: '2026-01-01', mean: 0.2 },
     });
 
     // Mevcut tarla için 10 geçiş önceden önbellekte olsun (2026-01-01 .. 2026-04-01)
@@ -255,7 +269,7 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
     ];
     await testDb.weather_cache.bulkPut(
       existingDates.map((d, i) => ({
-        fieldId: `ndvi_stat:${sampleField.id}:SCENE_${i + 1}`,
+        fieldId: `ndvi_stat_v2:${sampleField.id}:SCENE_${i + 1}`,
         fetchedAt: `${d}T10:00:00Z`,
         payload: {
           itemId: `SCENE_${i + 1}`,
@@ -304,31 +318,52 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
 
     const remainingForField = await testDb.weather_cache
       .where('fieldId')
-      .startsWith(`ndvi_stat:${sampleField.id}:`)
+      .startsWith(`ndvi_stat_v2:${sampleField.id}:`)
       .toArray();
 
     expect(remainingForField).toHaveLength(MAX_NDVI_SATELLITE_PASSES);
     const remainingKeys = remainingForField.map((r) => r.fieldId);
     // 11. yeni geçiş eklenmiş, en eski geçiş (SCENE_1 / 2026-01-01) otomatik silinmiş olmalı
-    expect(remainingKeys).toContain(`ndvi_stat:${sampleField.id}:SCENE_11_NEW`);
-    expect(remainingKeys).not.toContain(`ndvi_stat:${sampleField.id}:SCENE_1`);
+    expect(remainingKeys).toContain(`ndvi_stat_v2:${sampleField.id}:SCENE_11_NEW`);
+    expect(remainingKeys).not.toContain(`ndvi_stat_v2:${sampleField.id}:SCENE_1`);
+    // Eski ofsetsiz v1 kaydı temizlenmiş olmalı
+    expect(
+      await testDb.weather_cache.get(`ndvi_stat:${sampleField.id}:LEGACY_SCENE`),
+    ).toBeUndefined();
     // Diğer tarlanın kaydı korunmalı
     expect(
-      await testDb.weather_cache.get('ndvi_stat:other-field:SCENE_OTHER'),
+      await testDb.weather_cache.get('ndvi_stat_v2:other-field:SCENE_OTHER'),
     ).toBeDefined();
   });
 
-  it('Faz 1: 4 uydu katmanı (NDVI, NDMI Su Stresi, NDRE Azot, Gerçek RGB) karo URL ve sağlık sınıflarını doğru üretir', () => {
+  it('Faz 1: 4 uydu katmanı (NDVI, NDMI Su Stresi, NDRE Azot, Gerçek RGB) Baseline 04.00+ (-1000) ofsetli karo URL ve sağlık sınıflarını doğru üretir', () => {
     const id = 'S2A_MSIL2A_20260515T090000_R050_T35TMG';
 
+    const ndviUrl = buildSatelliteTileUrlTemplate(id, 'ndvi');
+    expect(ndviUrl).toContain(
+      `expression=${encodeURIComponent(buildNormalizedIndexExpression('B08', 'B04', true))}`,
+    );
+
     const ndmiUrl = buildSatelliteTileUrlTemplate(id, 'ndmi');
-    expect(ndmiUrl).toContain('expression=(B08-B11)%2F(B08%2BB11)');
+    expect(ndmiUrl).toContain(
+      `expression=${encodeURIComponent(buildNormalizedIndexExpression('B08', 'B11', true))}`,
+    );
     expect(ndmiUrl).toContain('rescale=-0.3,0.5');
     expect(ndmiUrl).toContain('colormap_name=rdylbu');
 
     const ndreUrl = buildSatelliteTileUrlTemplate(id, 'ndre');
-    expect(ndreUrl).toContain('expression=(B08-B05)%2F(B08%2BB05)');
+    expect(ndreUrl).toContain(
+      `expression=${encodeURIComponent(buildNormalizedIndexExpression('B08', 'B05', true))}`,
+    );
     expect(ndreUrl).toContain('rescale=0,0.65');
+
+    // Baseline < 04.00 (2022 öncesi) sahneler için ofset uygulanmamalı
+    expect(
+      hasSentinel2RadiometricOffset({ date: '2021-06-15', processingBaseline: '03.00' }),
+    ).toBe(false);
+    expect(
+      hasSentinel2RadiometricOffset({ date: '2026-05-15', processingBaseline: '05.11' }),
+    ).toBe(true);
 
     const rgbUrl = buildSatelliteTileUrlTemplate(id, 'truecolor');
     expect(rgbUrl).toContain('assets=visual');
@@ -343,6 +378,51 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
     );
     expect(classifySatelliteIndexHealth('ndre', 0.18).level).toBe('low');
     expect(classifySatelliteIndexHealth('ndre', 0.42).level).toBe('healthy');
+  });
+
+  it('Faz 1: canlı Planetary Computer SCL_b1.histogram ([sayılar], [sınıflar]) formatından bulut/gölge oranını doğru ayrıştırır', async () => {
+    const mockFetch = vi.fn(async (url: string) => {
+      expect(url).toContain('assets=SCL&categorical=true');
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              SCL_b1: {
+                min: 3,
+                max: 9,
+                count: 105,
+                // Canlı TiTiler formatı: 70 bitki (4), 20 yoğun bulut (9), 10 bulut gölgesi (3), 5 NoData (0)
+                histogram: [
+                  [5, 10, 70, 20],
+                  [0, 3, 4, 9],
+                ],
+              },
+            },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const mask = await fetchParcelCloudMask(
+      sampleField.id,
+      {
+        id: 'S2_LIVE_HIST_TEST',
+        date: '2026-05-19',
+        datetime: '2026-05-19T09:00:00Z',
+        cloudCoverPercent: 5,
+      },
+      sampleField.geometry,
+      { targetDb: testDb, fetchImpl: mockFetch },
+    );
+
+    expect(mask).not.toBeNull();
+    expect(mask!.validPixelCount).toBe(100);
+    expect(mask!.cloudPercent).toBe(20);
+    expect(mask!.shadowPercent).toBe(10);
+    expect(mask!.contaminatedPercent).toBe(30);
+    expect(mask!.isCloudContaminated).toBe(true);
+    expect(mask!.warning).toMatch(/%20 bulut, %10 gölge/i);
   });
 
   it('Faz 1: SCL bandı ile parsel içi bulut/gölge oranını ölçer, >= %15 olunca sahte düşük skor uyarısı verir ve kenar korumasını uygular', async () => {
@@ -610,5 +690,370 @@ describe('ndviService — Sentinel-2 L2A Uydu Bitki Sağlığı (NDVI) Testleri'
     expect(scan.rows[1].isDropAlert).toBe(false);
     expect(scan.rows[1].cloudContaminated).toBe(true);
     expect(scan.rows[2].fieldId).toBe('f-healthy');
+  });
+
+  it('Aşama 1: STAC bulut üst sınırını %55 (limit 50) ile sorgular, boş gelirse %75 kış yedek eşiğine geçer ve aday havuzunu destekler', async () => {
+    const requestedCloudLimits: number[] = [];
+    const requestedLimits: number[] = [];
+
+    const mockFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      const cloudLt = body?.query?.['eo:cloud_cover']?.lt;
+      requestedCloudLimits.push(cloudLt);
+      requestedLimits.push(body?.limit);
+
+      if (cloudLt === DEFAULT_STAC_MAX_CLOUD_COVER) {
+        return { ok: true, json: async () => ({ features: [] }) };
+      }
+
+      // Kış fallback sorgusunda (%75) 14 benzersiz tarihli sahne dön
+      const features = Array.from({ length: 14 }, (_, idx) => {
+        const day = String(28 - idx).padStart(2, '0');
+        return {
+          id: `S2_WINTER_${day}`,
+          properties: {
+            datetime: `2026-01-${day}T09:00:00Z`,
+            'eo:cloud_cover': 58 + (idx % 10),
+            's2:processing_baseline': '05.11',
+          },
+        };
+      });
+      return { ok: true, json: async () => ({ features }) };
+    }) as unknown as typeof fetch;
+
+    const normalRes = await searchSentinel2Scenes([26.55, 41.67, 26.56, 41.68], {
+      targetDb: testDb,
+      fetchImpl: mockFetch,
+      today: new Date('2026-02-01T00:00:00Z'),
+    });
+
+    expect(requestedCloudLimits).toEqual([
+      DEFAULT_STAC_MAX_CLOUD_COVER,
+      FALLBACK_STAC_MAX_CLOUD_COVER,
+    ]);
+    expect(requestedLimits).toEqual([50, 50]);
+    // Normal çağrıda yine 10 geçişle sınırlı
+    expect(normalRes.scenes).toHaveLength(MAX_NDVI_SATELLITE_PASSES);
+
+    // Aynı önbellekten parsel SCL ön elemesi için aday havuzu istendiğinde 14 adayın tamamı döner (<= 18)
+    const poolRes = await searchSentinel2Scenes([26.55, 41.67, 26.56, 41.68], {
+      allowCandidatePool: true,
+      targetDb: testDb,
+      fetchImpl: mockFetch,
+      today: new Date('2026-02-01T00:00:00Z'),
+    });
+    expect(poolRes.fromCache).toBe(true);
+    expect(poolRes.scenes).toHaveLength(14);
+    expect(poolRes.scenes.length).toBeLessThanOrEqual(MAX_STAC_CANDIDATE_SCENES);
+  });
+
+  it('Aşama 1: 20m bantta (NDMI/NDRE) küçük parselde iç tampon < 15 piksel döndürünce orijinal poligona düşer ve yine < 15 piksel ise düşük piksel uyarısı üretir', async () => {
+    // Yaklaşık 4 dekarlık küçük parsel (~65m x 65m)
+    const smallParcelGeom: Field['geometry'] = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [26.55, 41.67],
+          [26.5508, 41.67],
+          [26.5508, 41.6706],
+          [26.55, 41.6706],
+          [26.55, 41.67],
+        ],
+      ],
+    };
+
+    let statCallCount = 0;
+    const mockFetchLowStill = vi.fn(async () => {
+      statCallCount += 1;
+      // 1. çağrı (-4m iç tamponlu): 6 piksel -> 2. çağrı (orijinal poligon): 11 piksel (hala < 15)
+      const count = statCallCount === 1 ? 6 : 11;
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean: 0.14,
+                min: 0.02,
+                max: 0.25,
+                std: 0.04,
+                median: 0.14,
+                count,
+              },
+            },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const scene = {
+      id: 'S2_SMALL_20M',
+      date: '2026-05-18',
+      datetime: '2026-05-18T09:00:00Z',
+      cloudCoverPercent: 5,
+      processingBaseline: '05.11',
+    };
+
+    const lowStat = await fetchParcelIndexStats('f-small', scene, smallParcelGeom, {
+      indexId: 'ndmi',
+      areaDekar: 4.2,
+      edgeGuard: true,
+      targetDb: testDb,
+      fetchImpl: mockFetchLowStill,
+    });
+
+    expect(statCallCount).toBe(2); // İç tamponlu yetersiz kalınca orijinal poligonla 1 yedek sorgu
+    expect(lowStat).not.toBeNull();
+    expect(lowStat!.edgeGuardApplied).toBe(false);
+    expect(lowStat!.pixelCount).toBe(11);
+    expect(lowStat!.bandResolutionMeters).toBe(20);
+    expect(lowStat!.lowPixelCount).toBe(true);
+    expect(lowStat!.lowPixelWarning).toMatch(/20m bantta yalnızca 11 piksel/i);
+
+    // Orijinal poligon >= 15 piksel döndürdüğünde uyarı kalkmalı
+    let secondCall = 0;
+    const mockFetchRecovered = vi.fn(async () => {
+      secondCall += 1;
+      const count = secondCall === 1 ? 10 : 18;
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean: 0.31,
+                min: 0.18,
+                max: 0.44,
+                std: 0.05,
+                median: 0.31,
+                count,
+              },
+            },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const recoveredStat = await fetchParcelIndexStats(
+      'f-small-2',
+      scene,
+      smallParcelGeom,
+      {
+        indexId: 'ndre',
+        areaDekar: 6.5,
+        edgeGuard: true,
+        targetDb: testDb,
+        fetchImpl: mockFetchRecovered,
+      },
+    );
+    expect(secondCall).toBe(2);
+    expect(recoveredStat!.edgeGuardApplied).toBe(false);
+    expect(recoveredStat!.pixelCount).toBe(18);
+    expect(recoveredStat!.lowPixelCount).toBe(false);
+    expect(recoveredStat!.lowPixelWarning).toBeUndefined();
+
+    // Yardımcı güvenilirlik fonksiyonu 10m vs 20m eşiklerini ayrı uygular
+    expect(evaluatePixelReliability('ndvi', 12).lowPixelCount).toBe(false);
+    expect(evaluatePixelReliability('ndmi', 12).lowPixelCount).toBe(true);
+  });
+
+  it('Aşama 1: parsel üstü bulutlu geçişler varken ek adaylardan temiz geçiş bulur, son geçiş bulutluysa latestCleanStat ve temiz kıyaslama üretir', async () => {
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              // En son geçiş (D5) parsel üstünde bulutlu, D3 de bulutlu; D4, D2, D1 temiz!
+              { id: 'S_D5_CLOUDY', properties: { datetime: '2026-02-25T09:00:00Z', 'eo:cloud_cover': 42 } },
+              { id: 'S_D4_CLEAN', properties: { datetime: '2026-02-20T09:00:00Z', 'eo:cloud_cover': 38 } },
+              { id: 'S_D3_CLOUDY', properties: { datetime: '2026-02-15T09:00:00Z', 'eo:cloud_cover': 44 } },
+              { id: 'S_D2_CLEAN', properties: { datetime: '2026-02-10T09:00:00Z', 'eo:cloud_cover': 31 } },
+              { id: 'S_D1_CLEAN', properties: { datetime: '2026-02-05T09:00:00Z', 'eo:cloud_cover': 28 } },
+            ],
+          }),
+        };
+      }
+
+      if (url.includes('assets=SCL')) {
+        const isCloudy = url.includes('CLOUDY');
+        return {
+          ok: true,
+          json: async () => ({
+            properties: {
+              statistics: {
+                SCL_b1: {
+                  histogram: isCloudy
+                    ? [
+                        [60, 40],
+                        [4, 9],
+                      ]
+                    : [[100], [4]],
+                },
+              },
+            },
+          }),
+        };
+      }
+
+      const meanById: Record<string, number> = {
+        S_D5_CLOUDY: 0.14,
+        S_D4_CLEAN: 0.42,
+        S_D3_CLOUDY: 0.11,
+        S_D2_CLEAN: 0.36,
+        S_D1_CLEAN: 0.31,
+      };
+      const matched = Object.keys(meanById).find((k) => url.includes(k)) ?? 'S_D1_CLEAN';
+      const mean = meanById[matched];
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean,
+                min: mean - 0.05,
+                max: mean + 0.05,
+                std: 0.03,
+                median: mean,
+                count: 240,
+              },
+            },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    // maxPoints: 3 istendi -> ilk 3 adayda 2 bulutlu var, bu yüzden D2 ve D1 taranmalı!
+    const result = await fetchFieldSatelliteSeries(sampleField, {
+      indexId: 'ndvi',
+      maxPoints: 3,
+      targetDb: testDb,
+      fetchImpl: mockFetch,
+      today: new Date('2026-02-26T00:00:00Z'),
+    });
+
+    expect(result.statsSeries).toHaveLength(3);
+    // En yeni geçiş bulutlu olduğu için korunur + en güncel 2 temiz geçiş (D2, D4) seçilir
+    expect(result.statsSeries.map((s) => s.itemId)).toEqual([
+      'S_D2_CLEAN',
+      'S_D4_CLEAN',
+      'S_D5_CLOUDY',
+    ]);
+    expect(result.latestStat?.itemId).toBe('S_D5_CLOUDY');
+    expect(result.latestStat?.isCloudContaminated).toBe(true);
+    expect(result.latestCleanStat?.itemId).toBe('S_D4_CLEAN');
+    expect(result.latestCleanStat?.mean).toBe(0.42);
+    // Kıyaslama bulutlu D5 yerine iki TEMİZ geçiş (D2 -> D4) arasında yapılmalı!
+    expect(result.latestComparison?.before.itemId).toBe('S_D2_CLEAN');
+    expect(result.latestComparison?.after.itemId).toBe('S_D4_CLEAN');
+    expect(result.latestComparison?.meanDelta).toBe(0.06);
+    expect(result.latestComparison?.cloudCaveat).toBe(false);
+    expect(result.latestComparison?.isDropAlert).toBe(false);
+
+    // pickCleanComparisonPair tek temiz geçişli durumda bulut şerhli geri dönüş yapar
+    const pairSingleClean = pickCleanComparisonPair([
+      result.statsSeries[1], // S_D4_CLEAN
+      result.statsSeries[2], // S_D5_CLOUDY
+    ]);
+    expect(pairSingleClean.latestCleanStat?.itemId).toBe('S_D4_CLEAN');
+    expect(pairSingleClean.comparisonBefore?.itemId).toBe('S_D4_CLEAN');
+    expect(pairSingleClean.comparisonAfter?.itemId).toBe('S_D5_CLOUDY');
+  });
+
+  it('Aşama 1: NDMI serisinde aynı sahnenin NDVI ortalamasını (pairedNdviMean) önbellekten veya tekil hafif sorgudan eşleştirir', async () => {
+    // Eski sahnenin NDVI değeri zaten önbellekte olsun (ek ağ çağrısı yapılmamalı)
+    await testDb.weather_cache.put({
+      fieldId: `ndvi_stat_v2:${sampleField.id}:NDMI_OLD`,
+      fetchedAt: new Date().toISOString(),
+      payload: {
+        itemId: 'NDMI_OLD',
+        date: '2026-04-10',
+        cloudCoverPercent: 2,
+        mean: 0.21,
+        min: 0.12,
+        max: 0.31,
+        std: 0.04,
+        median: 0.21,
+        pixelCount: 300,
+      },
+    });
+
+    let ndviStatRequests = 0;
+    const mockFetch = vi.fn(async (url: string) => {
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              { id: 'NDMI_NEW', properties: { datetime: '2026-04-20T09:00:00Z', 'eo:cloud_cover': 4 } },
+              { id: 'NDMI_OLD', properties: { datetime: '2026-04-10T09:00:00Z', 'eo:cloud_cover': 2 } },
+            ],
+          }),
+        };
+      }
+      if (url.includes('assets=SCL')) {
+        return {
+          ok: true,
+          json: async () => ({
+            properties: { statistics: { SCL_b1: { histogram: [[100], [4]] } } },
+          }),
+        };
+      }
+      // NDVI sorgusu (B04 içerir) vs NDMI sorgusu (B11 içerir)
+      const isNdviQuery = url.includes('B04');
+      if (isNdviQuery) {
+        ndviStatRequests += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            properties: {
+              statistics: {
+                expr: {
+                  mean: 0.24,
+                  min: 0.15,
+                  max: 0.35,
+                  std: 0.05,
+                  median: 0.24,
+                  count: 300,
+                },
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean: 0.12,
+                min: 0.01,
+                max: 0.22,
+                std: 0.04,
+                median: 0.12,
+                count: 90,
+              },
+            },
+          },
+        }),
+      };
+    }) as unknown as typeof fetch;
+
+    const result = await fetchFieldSatelliteSeries(sampleField, {
+      indexId: 'ndmi',
+      maxPoints: 2,
+      targetDb: testDb,
+      fetchImpl: mockFetch,
+      today: new Date('2026-04-25T00:00:00Z'),
+    });
+
+    // Sadece önbellekte olmayan en güncel sahne için 1 hafif NDVI sorgusu yapılmalı
+    expect(ndviStatRequests).toBe(1);
+    expect(result.statsSeries[0].itemId).toBe('NDMI_OLD');
+    expect(result.statsSeries[0].pairedNdviMean).toBe(0.21);
+    expect(result.statsSeries[1].itemId).toBe('NDMI_NEW');
+    expect(result.statsSeries[1].pairedNdviMean).toBe(0.24);
   });
 });

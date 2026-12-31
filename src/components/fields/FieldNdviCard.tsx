@@ -8,16 +8,20 @@ import {
   Cloud,
   ShieldCheck,
   ArrowUpRight,
+  Info,
+  Sprout,
 } from 'lucide-react';
 import {
   fetchFieldNdviTimeSeries,
   type FieldNdviTimeSeriesResult,
   type NdviParcelStats,
 } from '../../services/ndviService';
-import type { Field } from '../../types';
+import type { CropSeason, Field } from '../../types';
+import { evaluateSatelliteAgronomyContext } from '../../utils/satelliteAgronomy';
 
 interface FieldNdviCardProps {
   field: Field;
+  seasons?: CropSeason[];
   onShowOnMap?: (sceneId: string) => void;
   onOpenSatelliteTab?: () => void;
 }
@@ -113,6 +117,7 @@ function NdviTrendSvg({ series }: { series: NdviParcelStats[] }) {
 
 export function FieldNdviCard({
   field,
+  seasons = [],
   onShowOnMap,
   onOpenSatelliteTab,
 }: FieldNdviCardProps) {
@@ -216,7 +221,32 @@ export function FieldNdviCard({
         </p>
       )}
 
-      {result?.latestStat && result.latestHealth && (
+      {result?.latestStat && result.latestHealth && (() => {
+        const primaryStat = result.latestCleanStat ?? result.latestStat;
+        const primaryHealth = result.latestCleanHealth ?? result.latestHealth;
+        const agronomy = evaluateSatelliteAgronomyContext({
+          field,
+          seasons,
+          indexId: 'ndvi',
+          stat: primaryStat,
+          comparison: result.latestComparison,
+        });
+        const hasSeparateCleanStat = Boolean(
+          result.latestStat.isCloudContaminated &&
+            result.latestCleanStat &&
+            result.latestCleanStat.itemId !== result.latestStat.itemId,
+        );
+        const displayBadgeLabel = agronomy.hasAgronomyContext
+          ? agronomy.contextualLabel
+          : result.latestHealth.label;
+        const displayBadgeClass = agronomy.hasAgronomyContext
+          ? agronomy.badgeClass
+          : result.latestHealth.badgeClass;
+        const displaySummary = agronomy.hasAgronomyContext
+          ? agronomy.contextualSummary
+          : result.latestHealth.summary;
+
+        return (
         <div className="mt-2.5 space-y-2.5">
           {/* Son Ölçüm Skoru ve Sağlık Rozeti */}
           <div className="flex items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white p-2.5">
@@ -238,18 +268,29 @@ export function FieldNdviCard({
                 Min {result.latestStat.min.toFixed(2)} • Maks{' '}
                 {result.latestStat.max.toFixed(2)} • Std {result.latestStat.std.toFixed(2)}
               </p>
-              {result.edgeGuardApplied && (
-                <span className="mt-1 inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-800">
-                  <ShieldCheck className="h-2.5 w-2.5" />
-                  -8m kenar koruması
-                </span>
-              )}
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {agronomy.hasAgronomyContext && (
+                  <span
+                    data-testid="field-ndvi-stage-badge"
+                    className="inline-flex items-center gap-0.5 rounded bg-stone-100 px-1.5 py-0.5 text-[9.5px] font-semibold text-stone-700"
+                  >
+                    <Sprout className="h-2.5 w-2.5 text-emerald-700" />
+                    {agronomy.cropLabel} • {agronomy.stageLabel}
+                  </span>
+                )}
+                {result.edgeGuardApplied && (
+                  <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-800">
+                    <ShieldCheck className="h-2.5 w-2.5" />
+                    -8m kenar koruması
+                  </span>
+                )}
+              </div>
             </div>
             <span
               data-testid="field-ndvi-badge"
-              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${result.latestHealth.badgeClass}`}
+              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${displayBadgeClass}`}
             >
-              {result.latestHealth.label}
+              {displayBadgeLabel}
             </span>
           </div>
 
@@ -260,8 +301,34 @@ export function FieldNdviCard({
             </p>
           )}
 
+          {hasSeparateCleanStat && result.latestCleanStat && (
+            <div
+              data-testid="field-ndvi-clean-reference"
+              className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-950"
+            >
+              <span>
+                <strong>Son Temiz Geçiş:</strong>{' '}
+                {result.latestCleanStat.mean.toLocaleString('tr-TR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                ({new Date(result.latestCleanStat.date).toLocaleDateString('tr-TR')})
+              </span>
+              <span className="text-[10px] font-semibold text-emerald-800">
+                {primaryHealth.label}
+              </span>
+            </div>
+          )}
+
+          {primaryStat.lowPixelWarning && (
+            <p className="flex items-start gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1.5 text-[11px] text-stone-700">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-500" />
+              <span>{primaryStat.lowPixelWarning}</span>
+            </p>
+          )}
+
           <p className="text-[11px] leading-snug text-stone-700">
-            {result.latestHealth.summary}
+            {displaySummary}
           </p>
 
           {result.latestHealth.uniformityWarning && (
@@ -285,7 +352,7 @@ export function FieldNdviCard({
             <button
               type="button"
               data-testid="field-ndvi-show-on-map-btn"
-              onClick={() => onShowOnMap(result.latestStat!.itemId)}
+              onClick={() => onShowOnMap(primaryStat.itemId)}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-800"
             >
               <Eye className="h-3.5 w-3.5 text-amber-300" />
@@ -293,7 +360,8 @@ export function FieldNdviCard({
             </button>
           )}
         </div>
-      )}
+        );
+      })()}
 
       {onOpenSatelliteTab && (
         <button

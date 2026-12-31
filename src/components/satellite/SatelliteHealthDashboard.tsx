@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Calendar,
   Cloud,
   Droplets,
   Eye,
+  EyeOff,
   FlaskConical,
+  Info,
   Layers,
   Loader2,
   MapPin,
@@ -22,15 +25,21 @@ import {
   fetchFieldSatelliteSeries,
   MAX_NDVI_SATELLITE_PASSES,
   NUMERIC_SATELLITE_INDEX_OPTIONS,
+  pickCleanComparisonPair,
   SATELLITE_INDEX_META,
   scanAllFieldsSatelliteHealth,
+  SMALL_PARCEL_20M_AREA_DEKAR_THRESHOLD,
   type BulkSatelliteScanResult,
   type FieldNdviTimeSeriesResult,
   type NdviParcelStats,
   type NumericSatelliteIndexId,
   type SatelliteIndexId,
 } from '../../services/ndviService';
-import type { ActivityType, Field, FieldActivity } from '../../types';
+import type { ActivityType, CropSeason, Field, FieldActivity } from '../../types';
+import {
+  evaluateSatelliteAgronomyContext,
+  type SatelliteAgronomyEvaluation,
+} from '../../utils/satelliteAgronomy';
 
 export interface SatelliteMapRequest {
   field: Field;
@@ -42,6 +51,7 @@ export interface SatelliteMapRequest {
 
 interface SatelliteHealthDashboardProps {
   fields: Field[];
+  seasons?: CropSeason[];
   activities: FieldActivity[];
   initialFieldId?: string | null;
   onShowOnMap?: (req: Omit<SatelliteMapRequest, 'nonce'>) => void;
@@ -391,6 +401,7 @@ function SatelliteCombinedChartSvg({
 
 export function SatelliteHealthDashboard({
   fields,
+  seasons = [],
   activities,
   initialFieldId = null,
   onShowOnMap,
@@ -425,9 +436,10 @@ export function SatelliteHealthDashboard({
   const seriesAbortRef = useRef<AbortController | null>(null);
   const seriesSeqRef = useRef(0);
 
-  // İki tarih kıyaslama (Önce A vs Sonra B)
+  // İki tarih kıyaslama (Önce A vs Sonra B) ve grafikte bulutlu geçiş filtresi
   const [compareBeforeId, setCompareBeforeId] = useState<string>('');
   const [compareAfterId, setCompareAfterId] = useState<string>('');
+  const [hideCloudyInChart, setHideCloudyInChart] = useState<boolean>(false);
 
   const detailSectionRef = useRef<HTMLElement | null>(null);
 
@@ -472,6 +484,7 @@ export function SatelliteHealthDashboard({
     setSeriesResult(null);
     setCompareBeforeId('');
     setCompareAfterId('');
+    setHideCloudyInChart(false);
     setIndexId(nextIndex);
   };
 
@@ -554,15 +567,18 @@ export function SatelliteHealthDashboard({
         if (seriesSeqRef.current !== seq || controller?.signal.aborted) return;
         setSeriesResult(res);
 
-        // İki tarih kıyaslama varsayılanları: en yeni geçiş (B) ve önceki en temiz geçiş (A)
+        // İki tarih kıyaslama varsayılanları: en güncel iki TEMİZ geçiş (yoksa bulut şerhli yedek)
         if (res.statsSeries.length >= 2) {
-          const latest = res.statsSeries[res.statsSeries.length - 1];
-          const earlier = res.statsSeries.slice(0, -1);
-          const cleanPrev =
-            [...earlier].reverse().find((s) => !s.isCloudContaminated) ??
-            earlier[earlier.length - 1];
-          setCompareBeforeId(cleanPrev.itemId);
-          setCompareAfterId(latest.itemId);
+          const { comparisonBefore, comparisonAfter } = pickCleanComparisonPair(
+            res.statsSeries,
+          );
+          if (comparisonBefore && comparisonAfter) {
+            setCompareBeforeId(comparisonBefore.itemId);
+            setCompareAfterId(comparisonAfter.itemId);
+          } else {
+            setCompareBeforeId(res.statsSeries[res.statsSeries.length - 2].itemId);
+            setCompareAfterId(res.statsSeries[res.statsSeries.length - 1].itemId);
+          }
         } else {
           setCompareBeforeId('');
           setCompareAfterId('');
@@ -601,38 +617,95 @@ export function SatelliteHealthDashboard({
     setSeriesLoading(false);
     setCompareBeforeId('');
     setCompareAfterId('');
+    setHideCloudyInChart(false);
   };
 
   const activeMeta = SATELLITE_INDEX_META[indexId];
-
-  const avgCleanScore = useMemo(() => {
-    if (!scanResult) return null;
-    const valid = scanResult.rows.filter(
-      (r) => r.latestStat && !r.cloudContaminated,
-    );
-    if (valid.length === 0) return null;
-    const sum = valid.reduce((s, r) => s + (r.latestStat?.mean ?? 0), 0);
-    return Math.round((sum / valid.length) * 1000) / 1000;
-  }, [scanResult]);
-
-  const alertRows = useMemo(
-    () => scanResult?.rows.filter((r) => r.isDropAlert) ?? [],
-    [scanResult],
-  );
 
   const fieldById = useMemo(
     () => new Map(actionableFields.map((f) => [f.id, f])),
     [actionableFields],
   );
 
+  // Toplu tarama satırları için fenoloji / hasat / seyrek örtü agronomi değerlendirmesi
+  const scanAgronomyByFieldId = useMemo(() => {
+    const map = new Map<string, SatelliteAgronomyEvaluation>();
+    if (!scanResult) return map;
+    for (const row of scanResult.rows) {
+      const targetField = fieldById.get(row.fieldId);
+      const refStat = row.latestCleanStat ?? row.latestStat;
+      if (!targetField || !refStat) continue;
+      map.set(
+        row.fieldId,
+        evaluateSatelliteAgronomyContext({
+          field: targetField,
+          seasons,
+          indexId,
+          stat: refStat,
+          comparison: row.comparison,
+        }),
+      );
+    }
+    return map;
+  }, [scanResult, fieldById, seasons, indexId]);
+
+  const avgCleanScore = useMemo(() => {
+    if (!scanResult) return null;
+    const valid = scanResult.rows
+      .map((r) => r.latestCleanStat ?? (!r.cloudContaminated ? r.latestStat : null))
+      .filter((st): st is NdviParcelStats => Boolean(st));
+    if (valid.length === 0) return null;
+    const sum = valid.reduce((s, st) => s + st.mean, 0);
+    return Math.round((sum / valid.length) * 1000) / 1000;
+  }, [scanResult]);
+
+  // Hasat / nadas / doğal olgunlaşma kaynaklı beklenen düşüşleri acil alarmdan ayır
+  const alertRows = useMemo(
+    () =>
+      scanResult?.rows.filter((r) => {
+        if (!r.isDropAlert) return false;
+        const agro = scanAgronomyByFieldId.get(r.fieldId);
+        return !agro?.suppressDropAlertReason;
+      }) ?? [],
+    [scanResult, scanAgronomyByFieldId],
+  );
+
+  const cloudyCountInSeries = useMemo(
+    () =>
+      seriesResult?.statsSeries.filter((s) => s.isCloudContaminated).length ?? 0,
+    [seriesResult],
+  );
+
+  const visibleChartSeries = useMemo(() => {
+    if (!seriesResult) return [];
+    if (!hideCloudyInChart) return seriesResult.statsSeries;
+    return seriesResult.statsSeries.filter((s) => !s.isCloudContaminated);
+  }, [seriesResult, hideCloudyInChart]);
+
   const activityMarkers = useMemo(() => {
-    if (!selectedField || !seriesResult) return [];
+    if (!selectedField || visibleChartSeries.length < 2) return [];
     return buildActivityMarkers(
       activities,
       selectedField.id,
-      seriesResult.statsSeries,
+      visibleChartSeries,
     );
-  }, [activities, selectedField, seriesResult]);
+  }, [activities, selectedField, visibleChartSeries]);
+
+  const detailPrimaryStat = useMemo(
+    () => seriesResult?.latestCleanStat ?? seriesResult?.latestStat ?? null,
+    [seriesResult],
+  );
+
+  const detailAgronomy = useMemo(() => {
+    if (!selectedField || !detailPrimaryStat) return null;
+    return evaluateSatelliteAgronomyContext({
+      field: selectedField,
+      seasons,
+      indexId,
+      stat: detailPrimaryStat,
+      comparison: seriesResult?.latestComparison,
+    });
+  }, [selectedField, detailPrimaryStat, seasons, indexId, seriesResult]);
 
   const comparison = useMemo(() => {
     if (!seriesResult || seriesResult.statsSeries.length < 2) return null;
@@ -645,6 +718,17 @@ export function SatelliteHealthDashboard({
     if (!beforeStat || !afterStat) return null;
     return compareSatelliteStats(beforeStat, afterStat, indexId);
   }, [seriesResult, compareBeforeId, compareAfterId, indexId]);
+
+  const comparisonAgronomy = useMemo(() => {
+    if (!selectedField || !comparison) return null;
+    return evaluateSatelliteAgronomyContext({
+      field: selectedField,
+      seasons,
+      indexId,
+      stat: comparison.after,
+      comparison,
+    });
+  }, [selectedField, comparison, seasons, indexId]);
 
   if (actionableFields.length === 0) {
     return (
@@ -770,11 +854,15 @@ export function SatelliteHealthDashboard({
         <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-stone-600">
           <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 font-semibold text-emerald-900">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
-            Kenar Pikseli Koruması (-8m iç tampon)
+            Akıllı Kenar Koruması (10m -8m / 20m uyarlamalı)
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 font-semibold text-sky-900">
             <Cloud className="h-3.5 w-3.5 text-sky-700" />
-            Parsel Üstü Bulut/Gölge Kontrolü (SCL)
+            Parsel Bazlı SCL Bulut Elemesi
+          </span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 font-semibold text-amber-950">
+            <Calendar className="h-3.5 w-3.5 text-amber-700" />
+            Ürün &amp; Ekim Dönemi Bağlamsal Yorumu
           </span>
           <span className="inline-flex items-center gap-1 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-0.5 font-semibold text-stone-700">
             <Layers className="h-3.5 w-3.5 text-stone-500" />
@@ -948,7 +1036,7 @@ export function SatelliteHealthDashboard({
             <div
               className={[
                 'rounded-xl border p-3',
-                scanResult.alertCount > 0
+                alertRows.length > 0
                   ? 'border-red-200 bg-red-50'
                   : 'border-emerald-200 bg-emerald-50/50',
               ].join(' ')}
@@ -956,7 +1044,7 @@ export function SatelliteHealthDashboard({
               <span
                 className={[
                   'text-[10px] font-bold uppercase',
-                  scanResult.alertCount > 0 ? 'text-red-700' : 'text-emerald-700',
+                  alertRows.length > 0 ? 'text-red-700' : 'text-emerald-700',
                 ].join(' ')}
               >
                 Ani Düşüş Alarmı
@@ -964,12 +1052,12 @@ export function SatelliteHealthDashboard({
               <p
                 className={[
                   'mt-0.5 text-lg font-extrabold',
-                  scanResult.alertCount > 0
+                  alertRows.length > 0
                     ? 'text-red-900'
                     : 'text-emerald-950',
                 ].join(' ')}
               >
-                {scanResult.alertCount}
+                {alertRows.length}
               </p>
             </div>
 
@@ -998,13 +1086,25 @@ export function SatelliteHealthDashboard({
               const targetField = fieldById.get(row.fieldId);
               const isSelected = row.fieldId === selectedFieldId;
               const delta = row.comparison?.meanDelta ?? null;
+              const rowAgronomy = scanAgronomyByFieldId.get(row.fieldId);
+              const isEffectiveAlert = Boolean(
+                row.isDropAlert && !rowAgronomy?.suppressDropAlertReason,
+              );
+              const refStat = row.latestCleanStat ?? row.latestStat;
+              const refHealth = row.latestCleanHealth ?? row.latestHealth;
+              const hasSeparateClean = Boolean(
+                row.cloudContaminated &&
+                  row.latestCleanStat &&
+                  row.latestStat &&
+                  row.latestCleanStat.itemId !== row.latestStat.itemId,
+              );
               return (
                 <div
                   key={row.fieldId}
                   data-testid="satellite-scan-row"
                   className={[
                     'flex flex-col gap-2 p-3 transition sm:flex-row sm:items-center sm:justify-between',
-                    row.isDropAlert
+                    isEffectiveAlert
                       ? 'bg-red-50/40'
                       : isSelected
                         ? 'bg-emerald-50/40'
@@ -1015,7 +1115,7 @@ export function SatelliteHealthDashboard({
                     <span
                       className={[
                         'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-extrabold',
-                        row.isDropAlert
+                        isEffectiveAlert
                           ? 'bg-red-600 text-white'
                           : 'bg-stone-100 text-stone-700',
                       ].join(' ')}
@@ -1036,10 +1136,23 @@ export function SatelliteHealthDashboard({
                         <span className="text-[10px] text-stone-500">
                           {row.areaDekar.toLocaleString('tr-TR')} da
                         </span>
-                        {row.isDropAlert && (
+                        {rowAgronomy?.hasAgronomyContext && (
+                          <span className="rounded-md border border-emerald-200 bg-emerald-50/70 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                            {rowAgronomy.stageLabel}
+                          </span>
+                        )}
+                        {isEffectiveAlert && (
                           <span className="inline-flex items-center gap-0.5 rounded-full border border-red-300 bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-900">
                             <AlertTriangle className="h-2.5 w-2.5" />
                             Ani Düşüş
+                          </span>
+                        )}
+                        {row.isDropAlert && rowAgronomy?.suppressDropAlertReason && (
+                          <span
+                            title={rowAgronomy.suppressDropAlertReason}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-stone-300 bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700"
+                          >
+                            Doğal / Hasat Düşüşü
                           </span>
                         )}
                         {row.cloudContaminated && (
@@ -1048,29 +1161,58 @@ export function SatelliteHealthDashboard({
                             {row.latestStat?.parcelCloudPercent ?? 0} Bulut/Gölge
                           </span>
                         )}
+                        {rowAgronomy?.ndmiSoilMoistureCaveat && (
+                          <span
+                            title={rowAgronomy.ndmiSoilMoistureCaveat}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-900"
+                          >
+                            <Droplets className="h-2.5 w-2.5" />
+                            Toprak nemi etkisi
+                          </span>
+                        )}
+                        {refStat?.lowPixelCount && (
+                          <span
+                            title={refStat.lowPixelWarning}
+                            className="inline-flex items-center gap-0.5 rounded-full border border-stone-300 bg-stone-100 px-2 py-0.5 text-[10px] font-semibold text-stone-700"
+                          >
+                            Düşük piksel ({refStat.pixelCount})
+                          </span>
+                        )}
                       </div>
 
                       {row.latestStat && row.latestHealth ? (
                         <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                           <span
                             className="font-extrabold"
-                            style={{ color: row.latestHealth.colorHex }}
+                            style={{ color: (refHealth ?? row.latestHealth).colorHex }}
                           >
                             {formatScore(row.latestStat.mean)}
                           </span>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${row.latestHealth.badgeClass}`}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                              rowAgronomy?.hasAgronomyContext
+                                ? rowAgronomy.badgeClass
+                                : row.latestHealth.badgeClass
+                            }`}
                           >
-                            {row.latestHealth.label}
+                            {rowAgronomy?.hasAgronomyContext
+                              ? rowAgronomy.contextualLabel
+                              : row.latestHealth.label}
                           </span>
                           <span className="text-stone-500">
                             {formatDateTR(row.latestStat.date)}
                           </span>
+                          {hasSeparateClean && row.latestCleanStat && (
+                            <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900">
+                              Son temiz: {formatScore(row.latestCleanStat.mean)} (
+                              {formatShortDateTR(row.latestCleanStat.date)})
+                            </span>
+                          )}
                           {delta !== null && (
                             <span
                               className={[
                                 'inline-flex items-center gap-0.5 font-bold',
-                                row.cloudContaminated
+                                row.comparison?.cloudCaveat
                                   ? 'text-amber-700'
                                   : delta >= 0.03
                                     ? 'text-emerald-700'
@@ -1112,7 +1254,7 @@ export function SatelliteHealthDashboard({
                             onShowOnMap({
                               field: targetField,
                               indexId,
-                              sceneId: row.latestStat?.itemId,
+                              sceneId: (row.latestCleanStat ?? row.latestStat)?.itemId,
                               compareSceneId: row.previousStat?.itemId,
                             })
                           }
@@ -1218,9 +1360,9 @@ export function SatelliteHealthDashboard({
 
         {seriesResult?.latestStat && seriesResult.latestHealth && selectedField && (
           <div className="space-y-4">
-            {/* Güncel Puan Özeti + Harita Kısayolları */}
+            {/* Güncel Puan Özeti + Fenoloji Bağlamı + Harita Kısayolları */}
             <div className="flex flex-col gap-3 rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+              <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
                     data-testid="satellite-field-latest-score"
@@ -1230,29 +1372,81 @@ export function SatelliteHealthDashboard({
                     {formatScore(seriesResult.latestStat.mean)}
                   </span>
                   <span
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${seriesResult.latestHealth.badgeClass}`}
+                    data-testid="satellite-field-health-badge"
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                      detailAgronomy?.hasAgronomyContext
+                        ? detailAgronomy.badgeClass
+                        : seriesResult.latestHealth.badgeClass
+                    }`}
                   >
-                    {seriesResult.latestHealth.label}
+                    {detailAgronomy?.hasAgronomyContext
+                      ? detailAgronomy.contextualLabel
+                      : seriesResult.latestHealth.label}
                   </span>
                   <span className="text-xs font-semibold text-stone-500">
                     • {formatDateTR(seriesResult.latestStat.date)}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-stone-700">
-                  {seriesResult.latestHealth.summary}
+
+                {/* Fenoloji & Ürün Dönemi Bağlam Şeridi */}
+                {detailAgronomy?.hasAgronomyContext && (
+                  <div
+                    data-testid="satellite-agronomy-context"
+                    className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]"
+                  >
+                    <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-bold text-emerald-950">
+                      <Sprout className="h-3 w-3 text-emerald-700" />
+                      {detailAgronomy.cropLabel} • {detailAgronomy.stageLabel}
+                    </span>
+                    {detailAgronomy.expectedRange && (
+                      <span className="rounded-md border border-stone-200 bg-white px-2 py-0.5 font-semibold text-stone-700">
+                        Beklenen {activeMeta.shortLabel}:{' '}
+                        {formatScore(detailAgronomy.expectedRange[0])}–
+                        {formatScore(detailAgronomy.expectedRange[1])}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <p className="mt-1.5 text-xs text-stone-700">
+                  {detailAgronomy?.hasAgronomyContext
+                    ? detailAgronomy.contextualSummary
+                    : seriesResult.latestHealth.summary}
                 </p>
+
+                {detailAgronomy?.missingSeasonHint && (
+                  <p
+                    data-testid="satellite-missing-season-hint"
+                    className="mt-1 text-[11px] text-stone-500"
+                  >
+                    💡 {detailAgronomy.missingSeasonHint}
+                  </p>
+                )}
+
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
                   <span>
                     Min {formatScore(seriesResult.latestStat.min)} • Maks{' '}
                     {formatScore(seriesResult.latestStat.max)} • Std{' '}
-                    {formatScore(seriesResult.latestStat.std)}
+                    {formatScore(seriesResult.latestStat.std)} •{' '}
+                    {seriesResult.latestStat.pixelCount} piksel (
+                    {seriesResult.latestStat.bandResolutionMeters ??
+                      (indexId === 'ndvi' ? 10 : 20)}
+                    m)
                   </span>
-                  {seriesResult.edgeGuardApplied && (
+                  {seriesResult.edgeGuardApplied ? (
                     <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
                       <ShieldCheck className="h-3 w-3" />
-                      -8m kenar koruması aktif
+                      {indexId !== 'ndvi' &&
+                      selectedField.calculatedAreaDekar <
+                        SMALL_PARCEL_20M_AREA_DEKAR_THRESHOLD
+                        ? '-4m 20m kenar koruması'
+                        : '-8m kenar koruması aktif'}
                     </span>
-                  )}
+                  ) : indexId !== 'ndvi' ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
+                      Tam parsel (20m piksel koruması)
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -1304,6 +1498,70 @@ export function SatelliteHealthDashboard({
               </div>
             )}
 
+            {/* Son Geçiş Bulutluysa En Güncel Temiz (Bulutsuz) Geçiş Referansı */}
+            {seriesResult.latestStat.isCloudContaminated &&
+              seriesResult.latestCleanStat &&
+              seriesResult.latestCleanStat.itemId !==
+                seriesResult.latestStat.itemId && (
+                <div
+                  data-testid="satellite-latest-clean-stat"
+                  className="flex flex-col gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-950 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div>
+                    <p className="font-extrabold">
+                      Son Temiz (Bulutsuz) Geçiş:{' '}
+                      {formatScore(seriesResult.latestCleanStat.mean)}{' '}
+                      <span className="font-semibold text-emerald-800">
+                        • {formatDateTR(seriesResult.latestCleanStat.date)}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-emerald-900/90">
+                      Bulutlu son geçiş kıyaslama ve ani düşüş alarmlarından
+                      otomatik hariç tutuldu; yukarıdaki dönem yorumu bu temiz
+                      geçişe göre yapıldı.
+                    </p>
+                  </div>
+                  {onShowOnMap && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onShowOnMap({
+                          field: selectedField,
+                          indexId,
+                          sceneId: seriesResult.latestCleanStat?.itemId,
+                        })
+                      }
+                      className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-emerald-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100"
+                    >
+                      <Eye className="h-3.5 w-3.5 text-emerald-700" />
+                      Temiz Geçişi Haritada Gör
+                    </button>
+                  )}
+                </div>
+              )}
+
+            {/* Seyrek Bitki Örtüsünde NDMI Toprak Nemi Yanılgısı Uyarısı */}
+            {detailAgronomy?.ndmiSoilMoistureCaveat && (
+              <div
+                data-testid="satellite-ndmi-soil-caveat"
+                className="flex items-start gap-2 rounded-xl border border-sky-300 bg-sky-50 px-3.5 py-2.5 text-xs font-medium text-sky-950"
+              >
+                <Droplets className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
+                <span>{detailAgronomy.ndmiSoilMoistureCaveat}</span>
+              </div>
+            )}
+
+            {/* Küçük Parsel / 20m Bant Düşük Piksel Güvenilirlik Notu */}
+            {detailPrimaryStat?.lowPixelWarning && (
+              <div
+                data-testid="satellite-low-pixel-warning"
+                className="flex items-start gap-2 rounded-xl border border-stone-300 bg-stone-50 px-3.5 py-2.5 text-xs text-stone-800"
+              >
+                <Info className="mt-0.5 h-4 w-4 shrink-0 text-stone-600" />
+                <span>{detailPrimaryStat.lowPixelWarning}</span>
+              </div>
+            )}
+
             {/* Parsel İçi Homojenlik Uyarısı */}
             {seriesResult.latestHealth.uniformityWarning && (
               <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950">
@@ -1316,19 +1574,50 @@ export function SatelliteHealthDashboard({
             {seriesResult.statsSeries.length >= 2 && (
               <div className="rounded-xl border border-stone-200 bg-white p-3.5">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-bold text-stone-800">
-                    Son {seriesResult.statsSeries.length} Uydu Geçişi &amp;
-                    İşlem Trendi ({activeMeta.shortLabel})
-                  </p>
-                  <span className="text-[10px] text-stone-500">
-                    Sarı boş nokta = parsel üstü bulut/gölge uyarısı
-                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-stone-800">
+                      Son {visibleChartSeries.length} Uydu Geçişi &amp; İşlem
+                      Trendi ({activeMeta.shortLabel})
+                    </p>
+                    <span className="text-[10px] text-stone-500">
+                      Sarı boş nokta = parsel üstü bulut/gölge uyarısı
+                    </span>
+                  </div>
+
+                  {cloudyCountInSeries > 0 && (
+                    <button
+                      type="button"
+                      data-testid="satellite-hide-cloudy-toggle"
+                      aria-pressed={hideCloudyInChart}
+                      onClick={() => setHideCloudyInChart((prev) => !prev)}
+                      className={[
+                        'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition',
+                        hideCloudyInChart
+                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                          : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100',
+                      ].join(' ')}
+                    >
+                      <EyeOff className="h-3 w-3" />
+                      {hideCloudyInChart
+                        ? `Bulutlu geçişler gizli (${cloudyCountInSeries})`
+                        : `Bulutlu geçişleri gizle (${cloudyCountInSeries})`}
+                    </button>
+                  )}
                 </div>
-                <SatelliteCombinedChartSvg
-                  series={seriesResult.statsSeries}
-                  indexId={indexId}
-                  activityMarkers={activityMarkers}
-                />
+
+                {visibleChartSeries.length >= 2 ? (
+                  <SatelliteCombinedChartSvg
+                    series={visibleChartSeries}
+                    indexId={indexId}
+                    activityMarkers={activityMarkers}
+                  />
+                ) : (
+                  <p className="rounded-lg border border-dashed border-stone-200 bg-stone-50 px-3 py-4 text-center text-xs text-stone-600">
+                    Temiz trend eğrisi için en az 2 bulutsuz geçiş gereklidir.
+                    Tüm geçişleri görmek için &ldquo;Bulutlu geçişler
+                    gizli&rdquo; filtresini kapatabilirsiniz.
+                  </p>
+                )}
               </div>
             )}
 
@@ -1344,8 +1633,8 @@ export function SatelliteHealthDashboard({
                       İki Tarih Karşılaştırma (Önce / Sonra Farkı)
                     </h4>
                     <p className="text-[11px] text-stone-500">
-                      Gübreleme, sulama veya ilaçlama öncesi ve sonrası gelişimi
-                      kıyaslayın
+                      Varsayılan olarak en güncel iki bulutsuz geçiş seçilir;
+                      gübreleme, sulama veya ilaçlama etkisini kıyaslayın
                     </p>
                   </div>
 
@@ -1359,7 +1648,9 @@ export function SatelliteHealthDashboard({
                       {seriesResult.statsSeries.map((st) => (
                         <option key={st.itemId} value={st.itemId}>
                           Önce: {formatDateTR(st.date)} ({formatScore(st.mean)})
-                          {st.isCloudContaminated ? ' ☁' : ''}
+                          {st.isCloudContaminated
+                            ? ` ☁ %${st.parcelCloudPercent ?? 0} bulut`
+                            : ''}
                         </option>
                       ))}
                     </select>
@@ -1386,7 +1677,9 @@ export function SatelliteHealthDashboard({
                       {seriesResult.statsSeries.map((st) => (
                         <option key={st.itemId} value={st.itemId}>
                           Sonra: {formatDateTR(st.date)} ({formatScore(st.mean)})
-                          {st.isCloudContaminated ? ' ☁' : ''}
+                          {st.isCloudContaminated
+                            ? ` ☁ %${st.parcelCloudPercent ?? 0} bulut`
+                            : ''}
                         </option>
                       ))}
                     </select>
@@ -1400,13 +1693,15 @@ export function SatelliteHealthDashboard({
                     'rounded-xl border px-3 py-2.5 text-xs',
                     comparison.cloudCaveat
                       ? 'border-amber-300 bg-amber-50 text-amber-950'
-                      : comparison.isDropAlert
-                        ? 'border-red-300 bg-red-50 text-red-950'
-                        : comparison.trend === 'improved'
-                          ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-                          : comparison.trend === 'declined'
-                            ? 'border-amber-200 bg-amber-50 text-amber-950'
-                            : 'border-stone-200 bg-white text-stone-800',
+                      : comparisonAgronomy?.suppressDropAlertReason
+                        ? 'border-stone-300 bg-stone-100 text-stone-800'
+                        : comparison.isDropAlert
+                          ? 'border-red-300 bg-red-50 text-red-950'
+                          : comparison.trend === 'improved'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                            : comparison.trend === 'declined'
+                              ? 'border-amber-200 bg-amber-50 text-amber-950'
+                              : 'border-stone-200 bg-white text-stone-800',
                   ].join(' ')}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1423,7 +1718,8 @@ export function SatelliteHealthDashboard({
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] leading-snug">
-                    {comparison.summary}
+                    {comparisonAgronomy?.suppressDropAlertReason ??
+                      comparison.summary}
                   </p>
                 </div>
 

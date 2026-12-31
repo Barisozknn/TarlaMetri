@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { db } from '../../db/database';
-import type { Field, FieldActivity } from '../../types';
+import type { CropSeason, Field, FieldActivity } from '../../types';
 import { SatelliteHealthDashboard } from './SatelliteHealthDashboard';
 
 const sampleFields: Field[] = [
@@ -350,5 +350,229 @@ describe('SatelliteHealthDashboard — Faz 2 Uydu & Bitki Sağlığı Sekmesi', 
         sceneId: 'S2_MAY18',
       }),
     );
+  });
+
+  it('Aşama 3: fenoloji bağlamı (ekim dönemi), seyrek örtü NDMI toprak nemi şerhi, 20m düşük piksel notu, son temiz geçiş ve bulutlu geçişleri gizle filtresini gösterir', async () => {
+    const wheatSeason: CropSeason = {
+      id: 'season-dec-wheat',
+      fieldId: 'f-healthy',
+      seasonLabel: '2025-2026 Sezonu',
+      cropName: 'Buğday',
+      plantingDate: '2025-11-10',
+      status: 'active',
+      createdAt: '2025-11-10T08:00:00Z',
+      updatedAt: '2025-11-10T08:00:00Z',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              {
+                id: 'S2_DEC18_CLOUDY',
+                properties: { datetime: '2025-12-18T09:00:00Z', 'eo:cloud_cover': 40 },
+              },
+              {
+                id: 'S2_DEC12_CLEAN',
+                properties: { datetime: '2025-12-12T09:00:00Z', 'eo:cloud_cover': 15 },
+              },
+              {
+                id: 'S2_DEC02_CLEAN',
+                properties: { datetime: '2025-12-02T09:00:00Z', 'eo:cloud_cover': 10 },
+              },
+            ],
+          }),
+        } as Response;
+      }
+
+      if (url.includes('assets=SCL')) {
+        const isCloudy = url.includes('S2_DEC18_CLOUDY');
+        return {
+          ok: true,
+          json: async () => ({
+            properties: {
+              statistics: {
+                SCL_b1: {
+                  histogram: isCloudy
+                    ? [
+                        [55, 45],
+                        [4, 9],
+                      ]
+                    : [[100], [4]],
+                },
+              },
+            },
+          }),
+        } as Response;
+      }
+
+      // NDMI için paired NDVI çapraz sorgusu (B04 içerir) -> 0.22 (seyrek örtü!)
+      if (url.includes('B04')) {
+        const isCloudy = url.includes('S2_DEC18_CLOUDY');
+        const isMid = url.includes('S2_DEC12_CLEAN');
+        const mean = isCloudy ? 0.12 : isMid ? 0.22 : 0.19;
+        return {
+          ok: true,
+          json: async () => ({
+            properties: {
+              statistics: {
+                expr: {
+                  mean,
+                  min: mean - 0.04,
+                  max: mean + 0.04,
+                  std: 0.03,
+                  median: mean,
+                  count: 250,
+                },
+              },
+            },
+          }),
+        } as Response;
+      }
+
+      // NDMI (B11 içerir) -> 20m düşük piksel (9 piksel!)
+      const isCloudy = url.includes('S2_DEC18_CLOUDY');
+      const isMid = url.includes('S2_DEC12_CLEAN');
+      const mean = isCloudy ? -0.15 : isMid ? 0.18 : 0.1;
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean,
+                min: mean - 0.05,
+                max: mean + 0.05,
+                std: 0.04,
+                median: mean,
+                count: 9,
+              },
+            },
+          },
+        }),
+      } as Response;
+    });
+
+    render(
+      <SatelliteHealthDashboard
+        fields={sampleFields}
+        seasons={[wheatSeason]}
+        activities={[]}
+        initialFieldId="f-healthy"
+      />,
+    );
+
+    // 1) Su Stresi (NDMI) seç ve analiz et
+    fireEvent.click(screen.getByTestId('satellite-index-btn-ndmi'));
+    fireEvent.click(screen.getByTestId('satellite-analyze-field-btn'));
+
+    // Fenoloji bağlamı (Buğday • Erken Çıkış (32. gün)) — son temiz geçiş (12.12.2025) bazlı
+    const agronomyBox = await screen.findByTestId('satellite-agronomy-context');
+    expect(agronomyBox).toHaveTextContent(/Buğday/i);
+    expect(agronomyBox).toHaveTextContent(/Erken Çıkış \(32\. gün\)/i);
+
+    // Son geçiş bulutlu olduğu için hem bulut uyarısı hem "Son Temiz (Bulutsuz) Geçiş" görünmeli
+    expect(screen.getByTestId('satellite-cloud-warning')).toBeInTheDocument();
+    expect(screen.getByTestId('satellite-latest-clean-stat')).toHaveTextContent(
+      /Son Temiz \(Bulutsuz\) Geçiş: 0,18/i,
+    );
+
+    // Seyrek örtü NDMI toprak nemi yanılgısı şerhi (NDVI: 0,22 < 0,30)
+    expect(screen.getByTestId('satellite-ndmi-soil-caveat')).toHaveTextContent(
+      /Bitki örtüsü seyrek \(NDVI: 0,22 < 0,30\)/i,
+    );
+
+    // 20m düşük piksel güvenilirlik notu (9 piksel)
+    expect(screen.getByTestId('satellite-low-pixel-warning')).toHaveTextContent(
+      /20m bantta yalnızca 9 piksel/i,
+    );
+
+    // Varsayılan A/B kıyaslama bulutlu S2_DEC18_CLOUDY yerine iki TEMİZ geçişi (0,10 -> 0,18 = +0,08) seçmeli
+    expect(screen.getByTestId('satellite-compare-verdict')).toHaveTextContent(
+      /\+0,08/,
+    );
+
+    // Grafikte "Bulutlu geçişleri gizle (1)" anahtarı çalışmalı
+    const hideBtn = screen.getByTestId('satellite-hide-cloudy-toggle');
+    expect(hideBtn).toHaveAttribute('aria-pressed', 'false');
+    expect(hideBtn).toHaveTextContent(/Bulutlu geçişleri gizle \(1\)/i);
+    fireEvent.click(hideBtn);
+    expect(hideBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(hideBtn).toHaveTextContent(/Bulutlu geçişler gizli \(1\)/i);
+  });
+
+  it('Aşama 3: toplu taramada hasat edilmiş tarladaki NDVI düşüşünde yalancı ani düşüş alarmı üretmez', async () => {
+    const harvestedSeason: CropSeason = {
+      id: 'season-harvested-corn',
+      fieldId: 'f-alert',
+      seasonLabel: '2026 Sezonu',
+      cropName: 'Mısır',
+      plantingDate: '2026-01-10',
+      harvestDate: '2026-05-12',
+      status: 'harvested',
+      createdAt: '2026-01-10T08:00:00Z',
+      updatedAt: '2026-05-12T08:00:00Z',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('/stac/v1/search')) {
+        return {
+          ok: true,
+          json: async () => ({
+            features: [
+              { id: 'HARV_NEW', properties: { datetime: '2026-05-18T09:00:00Z', 'eo:cloud_cover': 1 } },
+              { id: 'HARV_PREV', properties: { datetime: '2026-05-08T09:00:00Z', 'eo:cloud_cover': 2 } },
+            ],
+          }),
+        } as Response;
+      }
+      if (url.includes('assets=SCL')) {
+        return {
+          ok: true,
+          json: async () => ({
+            properties: { statistics: { SCL_b1: { histogram: [[100], [4]] } } },
+          }),
+        } as Response;
+      }
+      const isNew = url.includes('HARV_NEW');
+      const mean = isNew ? 0.16 : 0.44; // -0.28 hasat kaynaklı düşüş
+      return {
+        ok: true,
+        json: async () => ({
+          properties: {
+            statistics: {
+              expr: {
+                mean,
+                min: 0.1,
+                max: 0.5,
+                std: 0.04,
+                median: mean,
+                count: 300,
+              },
+            },
+          },
+        }),
+      } as Response;
+    });
+
+    render(
+      <SatelliteHealthDashboard
+        fields={[sampleFields[1]]} // yalnızca f-alert
+        seasons={[harvestedSeason]}
+        activities={[]}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('satellite-bulk-scan-btn'));
+    const row = await screen.findByTestId('satellite-scan-row');
+    expect(row).toHaveTextContent(/Hasat Sonrası/i);
+    expect(row).toHaveTextContent(/Doğal \/ Hasat Düşüşü/i);
+    expect(
+      screen.queryByTestId('satellite-drop-alert-banner'),
+    ).not.toBeInTheDocument();
   });
 });

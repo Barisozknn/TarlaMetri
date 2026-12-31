@@ -468,6 +468,9 @@ async function clearFieldWeatherAndSatelliteCache(
     `ndvi_stat:${fieldId}:`,
     `ndvi_stat_ndmi:${fieldId}:`,
     `ndvi_stat_ndre:${fieldId}:`,
+    `ndvi_stat_v2:${fieldId}:`,
+    `ndvi_stat_v2_ndmi:${fieldId}:`,
+    `ndvi_stat_v2_ndre:${fieldId}:`,
     `ndvi_scl:${fieldId}:`,
   ];
   for (const prefix of prefixes) {

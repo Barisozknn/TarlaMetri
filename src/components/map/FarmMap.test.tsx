@@ -21,6 +21,9 @@ const mockMarkerAddTo = vi.fn();
 const mockMarkerRemove = vi.fn();
 
 let loadCallback: (() => void) | null = null;
+let dragStartCallback: (() => void) | null = null;
+let sourceDataListeners: Array<() => void> = [];
+let mockIsSourceLoadedImpl: ((id: string) => boolean) | null = null;
 let clickCallback: ((e: { lngLat: { lng: number; lat: number }; point: { x: number; y: number } }) => void) | null = null;
 
 interface CreatedMarkerRecord {
@@ -36,12 +39,31 @@ vi.mock('maplibre-gl', () => {
     on(event: string, cb: (...args: unknown[]) => void) {
       if (event === 'load') {
         loadCallback = cb as () => void;
+      } else if (event === 'dragstart') {
+        dragStartCallback = cb as () => void;
+      } else if (event === 'sourcedata') {
+        sourceDataListeners.push(cb as () => void);
       } else if (event === 'click') {
         clickCallback = cb as (e: {
           lngLat: { lng: number; lat: number };
           point: { x: number; y: number };
         }) => void;
       }
+      return this;
+    }
+    off(event: string, cb: (...args: unknown[]) => void) {
+      if (event === 'sourcedata') {
+        sourceDataListeners = sourceDataListeners.filter((fn) => fn !== cb);
+      }
+      return this;
+    }
+    isSourceLoaded(id: string) {
+      return mockIsSourceLoadedImpl ? mockIsSourceLoadedImpl(id) : true;
+    }
+    moveLayer() {
+      return this;
+    }
+    setPaintProperty() {
       return this;
     }
     addControl() {
@@ -822,9 +844,11 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     expect(
       mockAddSource.mock.calls.some(
         ([id, cfg]) =>
-          id === 'tarlametri-ndvi-raster-source' &&
+          String(id).startsWith('tarlametri-ndvi-raster-source-') &&
           Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
-          (cfg as { tiles: string[] }).tiles[0].includes('B08-B11'),
+          (cfg as { tiles: string[] }).tiles[0].includes('B08') &&
+          (cfg as { tiles: string[] }).tiles[0].includes('B11') &&
+          (cfg as { tiles: string[] }).tiles[0].includes('1000'),
       ),
     ).toBe(true);
 
@@ -833,7 +857,7 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     expect(
       mockAddSource.mock.calls.some(
         ([id, cfg]) =>
-          id === 'tarlametri-ndvi-raster-source' &&
+          String(id).startsWith('tarlametri-ndvi-raster-source-') &&
           Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
           (cfg as { tiles: string[] }).tiles[0].includes('assets=visual'),
       ),
@@ -846,19 +870,32 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     expect(
       mockAddSource.mock.calls.some(
         ([id, cfg]) =>
-          id === 'tarlametri-ndvi-raster-source' &&
+          String(id).startsWith('tarlametri-ndvi-raster-source-') &&
           Array.isArray((cfg as { tiles?: string[] })?.tiles) &&
           (cfg as { tiles: string[] }).tiles[0].includes('S2A_MAY_OLD'),
       ),
     ).toBe(true);
 
-    // Parsellere Odaklan maskesini aç -> dünya poligonu + 1 parsel deliği eklenmeli
+    // Parsellere Odaklan maskesini aç -> deliksiz dışbükey üçgen MultiPolygon ve tolerance: 0 eklenmeli
     fireEvent.click(screen.getByTestId('ndvi-parcel-mask-toggle'));
     expect(
       mockAddSource.mock.calls.some(([id, cfg]) => {
         if (id !== 'tarlametri-ndvi-focus-mask-source') return false;
-        const data = (cfg as { data?: { features?: { geometry?: { coordinates?: unknown[] } }[] } })?.data;
-        return (data?.features?.[0]?.geometry?.coordinates?.length ?? 0) === 2;
+        const c = cfg as {
+          tolerance?: number;
+          data?: {
+            features?: {
+              geometry?: { type?: string; coordinates?: unknown[][][] };
+            }[];
+          };
+        };
+        const geom = c.data?.features?.[0]?.geometry;
+        return (
+          c.tolerance === 0 &&
+          geom?.type === 'MultiPolygon' &&
+          (geom.coordinates?.length ?? 0) >= 6 &&
+          geom.coordinates!.every((poly) => poly.length === 1)
+        );
       }),
     ).toBe(true);
 
@@ -869,7 +906,256 @@ describe('FarmMap — Katman Değiştirme, Harita Kontrolleri ve Canlı GPS (Mav
     fireEvent.click(playBtn);
     expect(playBtn).toHaveAttribute('aria-pressed', 'false');
 
+    // Masaüstünde de Küçült butonu katmanı kapatmadan paneli mini çubuğa indirmeli
+    fireEvent.click(screen.getByTestId('ndvi-panel-toggle-expand'));
+    expect(screen.getByTestId('ndvi-overlay-panel')).toHaveAttribute(
+      'data-expanded',
+      'false',
+    );
+    expect(screen.getByTestId('ndvi-mini-legend')).toBeInTheDocument();
+
     fetchSpy.mockRestore();
+  });
+
+  it('Mobilde uydu katmanı ince alt çubuk olarak açılır, Ayarlar ile genişler ve harita sürüklenince / oynatılınca otomatik küçülür', async () => {
+    await db.weather_cache.clear();
+    const originalWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        features: [
+          {
+            id: 'S2_MOB_NEW',
+            properties: { datetime: '2026-12-17T09:00:00Z', 'eo:cloud_cover': 0 },
+          },
+          {
+            id: 'S2_MOB_OLD',
+            properties: { datetime: '2026-11-10T09:00:00Z', 'eo:cloud_cover': 2 },
+          },
+        ],
+      }),
+    } as Response);
+
+    try {
+      render(<FarmMap fields={[]} />);
+      act(() => {
+        loadCallback?.();
+      });
+
+      // Mobilde uydu katmanını açınca varsayılan küçültülmüş (ince alt çubuk) başlamalı
+      fireEvent.click(screen.getByTestId('map-ndvi-toggle-btn'));
+      const panel = await screen.findByTestId('ndvi-overlay-panel');
+      expect(panel).toHaveAttribute('data-expanded', 'false');
+      expect(await screen.findByTestId('ndvi-mini-legend')).toBeInTheDocument();
+      expect(screen.getByTestId('ndvi-mini-layer-select')).toHaveValue('ndvi');
+
+      // Ayarlar butonuyla alttan çekmeceyi genişlet
+      fireEvent.click(screen.getByTestId('ndvi-panel-toggle-expand'));
+      expect(screen.getByTestId('ndvi-overlay-panel')).toHaveAttribute(
+        'data-expanded',
+        'true',
+      );
+
+      // Haritayı sürükleyince (dragstart) çekmece otomatik ince çubuğa küçülmeli
+      act(() => {
+        dragStartCallback?.();
+      });
+      expect(screen.getByTestId('ndvi-overlay-panel')).toHaveAttribute(
+        'data-expanded',
+        'false',
+      );
+
+      // Tekrar genişletip Oynat'a basınca sezon filmi başlarken çekmece yine otomatik küçülmeli
+      fireEvent.click(screen.getByTestId('ndvi-panel-toggle-expand'));
+      expect(screen.getByTestId('ndvi-overlay-panel')).toHaveAttribute(
+        'data-expanded',
+        'true',
+      );
+      fireEvent.click(screen.getByTestId('ndvi-timeline-play-btn'));
+      expect(screen.getByTestId('ndvi-overlay-panel')).toHaveAttribute(
+        'data-expanded',
+        'false',
+      );
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true,
+        writable: true,
+        value: originalWidth,
+      });
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('Oynatma modu mevcut uydu görüntüsü yüklenmeden sonraki tarihe geçmez, N+1 kareyi önden yükler ve gizli sekmeden dönüşte parsele doğru odaklanır', async () => {
+    await db.weather_cache.clear();
+    mockAddSource.mockClear();
+    mockFitBounds.mockClear();
+    mockResize.mockClear();
+    sourceDataListeners = [];
+
+    let loaded = false;
+    mockIsSourceLoadedImpl = () => loaded;
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        features: [
+          {
+            id: 'S2_PLAY_NEW',
+            properties: { datetime: '2026-12-17T09:00:00Z', 'eo:cloud_cover': 0 },
+          },
+          {
+            id: 'S2_PLAY_OLD',
+            properties: { datetime: '2026-11-10T09:00:00Z', 'eo:cloud_cover': 1 },
+          },
+        ],
+      }),
+    } as Response);
+
+    const touchingFieldA: Field = {
+      id: 'f-touch-a',
+      customName: 'Bitişik Parsel A',
+      ownershipType: 'own',
+      color: '#eab308',
+      calculatedAreaDekar: 25,
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [26.55, 41.67],
+            [26.555, 41.67],
+            [26.555, 41.675],
+            [26.55, 41.675],
+            [26.55, 41.67],
+          ],
+        ],
+      },
+      center: [26.5525, 41.6725],
+      createdAt: '2026-01-01T00:00:00Z',
+      updatedAt: '2026-01-01T00:00:00Z',
+    };
+
+    const touchingFieldB: Field = {
+      ...touchingFieldA,
+      id: 'f-touch-b',
+      customName: 'Bitişik Parsel B',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [26.555, 41.67],
+            [26.56, 41.67],
+            [26.56, 41.675],
+            [26.555, 41.675],
+            [26.555, 41.67],
+          ],
+        ],
+      },
+      center: [26.5575, 41.6725],
+    };
+
+    try {
+      // 1) Harita gizliyken focusNonce geldiğinde bekletip görünür olunca resize + fitBounds çağırmalı
+      const { rerender } = render(
+        <FarmMap
+          fields={[touchingFieldA, touchingFieldB]}
+          selectedFieldId={touchingFieldA.id}
+          focusNonce={1}
+          isVisible={false}
+        />,
+      );
+      act(() => {
+        loadCallback?.();
+      });
+      expect(mockFitBounds).not.toHaveBeenCalled();
+
+      rerender(
+        <FarmMap
+          fields={[touchingFieldA, touchingFieldB]}
+          selectedFieldId={touchingFieldA.id}
+          focusNonce={1}
+          isVisible={true}
+        />,
+      );
+      await waitFor(() => {
+        expect(mockResize).toHaveBeenCalled();
+        expect(mockFitBounds).toHaveBeenCalled();
+      });
+
+      // 2) Uydu katmanını aç ve oynatmayı başlat (karo henüz yüklenmemiş: loaded=false)
+      fireEvent.click(screen.getByTestId('map-ndvi-toggle-btn'));
+      expect(
+        await screen.findByLabelText('NDVI uydu geçiş tarihi'),
+      ).toHaveValue('S2_PLAY_NEW');
+
+      vi.useFakeTimers();
+      fireEvent.click(screen.getByTestId('ndvi-timeline-play-btn'));
+
+      // N+1 (S2_PLAY_OLD) önden yükleme için kaynağa eklenmiş olmalı
+      expect(
+        mockAddSource.mock.calls.some(([id]) =>
+          String(id).includes('S2_PLAY_OLD'),
+        ),
+      ).toBe(true);
+
+      // 2000ms geçse bile karo henüz yüklenmediği için tarih DEĞİŞMEMELİ ve yükleme ikonu görünmeli
+      act(() => {
+        vi.advanceTimersByTime(2000);
+      });
+      expect(screen.getByLabelText('NDVI uydu geçiş tarihi')).toHaveValue(
+        'S2_PLAY_NEW',
+      );
+      expect(screen.getByTestId('ndvi-frame-loading-spinner')).toBeInTheDocument();
+
+      // Karo yüklendi sinyali geldiğinde 1100ms gösterip sonraki tarihe (S2_PLAY_OLD) geçmeli
+      loaded = true;
+      act(() => {
+        sourceDataListeners.forEach((fn) => fn());
+      });
+      expect(screen.getByLabelText('NDVI uydu geçiş tarihi')).toHaveValue(
+        'S2_PLAY_NEW',
+      );
+      act(() => {
+        vi.advanceTimersByTime(1150);
+      });
+      expect(screen.getByLabelText('NDVI uydu geçiş tarihi')).toHaveValue(
+        'S2_PLAY_OLD',
+      );
+
+      vi.useRealTimers();
+
+      // 3) Bitişik 2 parselde Parsellere Odaklan maskesi sıfır delikli üçgen MultiPolygon üretmeli
+      fireEvent.click(screen.getByTestId('ndvi-parcel-mask-toggle'));
+      const maskCall = mockAddSource.mock.calls.find(
+        ([id]) => id === 'tarlametri-ndvi-focus-mask-source',
+      );
+      expect(maskCall).toBeDefined();
+      const maskGeom = (
+        maskCall![1] as {
+          tolerance?: number;
+          data: {
+            features: {
+              geometry: { type: string; coordinates: [number, number][][][] };
+            }[];
+          };
+        }
+      ).data.features[0].geometry;
+      expect(maskGeom.type).toBe('MultiPolygon');
+      expect(maskGeom.coordinates.length).toBeGreaterThanOrEqual(10);
+      // Her üçgen yalnızca 1 dış halkadan oluşmalı (sıfır iç delik -> geojson-vt artefaktı imkânsız)
+      expect(maskGeom.coordinates.every((poly) => poly.length === 1)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      mockIsSourceLoadedImpl = null;
+      sourceDataListeners = [];
+      fetchSpy.mockRestore();
+    }
   });
 
   it('sabit dururken GPS titremesini filtreler; hareket hâlindeyken mavi yön okunu açıp durunca gizler', () => {

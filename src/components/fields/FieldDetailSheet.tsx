@@ -464,6 +464,7 @@ export function FieldDetailSheet({
           {field.ownershipType !== 'neighbor' && (
             <FieldNdviCard
               field={field}
+              seasons={fieldSeasons}
               onShowOnMap={
                 onShowNdviOnMap
                   ? (sceneId) => onShowNdviOnMap(field, sceneId)

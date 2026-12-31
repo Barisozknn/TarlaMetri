@@ -868,10 +868,11 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
       { fieldId: 'rain:f-leak-1:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
       { fieldId: 'rain:other-field:2025-10-15:2026-05-01', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
       { fieldId: 'ndvi_stat:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
-      { fieldId: 'ndvi_stat_ndmi:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
-      { fieldId: 'ndvi_stat_ndre:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_v2:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_v2_ndmi:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_v2_ndre:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
       { fieldId: 'ndvi_scl:f-leak-1:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
-      { fieldId: 'ndvi_stat:other-field:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
+      { fieldId: 'ndvi_stat_v2:other-field:S2A_1', fetchedAt: '2026-05-01T00:00:00Z', payload: {} },
     ]);
 
     await deleteFieldCascade('f-leak-1', testDb);
@@ -883,10 +884,13 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
       await testDb.weather_cache.get('ndvi_stat:f-leak-1:S2A_1'),
     ).toBeUndefined();
     expect(
-      await testDb.weather_cache.get('ndvi_stat_ndmi:f-leak-1:S2A_1'),
+      await testDb.weather_cache.get('ndvi_stat_v2:f-leak-1:S2A_1'),
     ).toBeUndefined();
     expect(
-      await testDb.weather_cache.get('ndvi_stat_ndre:f-leak-1:S2A_1'),
+      await testDb.weather_cache.get('ndvi_stat_v2_ndmi:f-leak-1:S2A_1'),
+    ).toBeUndefined();
+    expect(
+      await testDb.weather_cache.get('ndvi_stat_v2_ndre:f-leak-1:S2A_1'),
     ).toBeUndefined();
     expect(
       await testDb.weather_cache.get('ndvi_scl:f-leak-1:S2A_1'),
@@ -896,7 +900,7 @@ describe('TarlaMetriDatabase (Dexie.js / IndexedDB) Entegrasyon Testleri', () =>
       await testDb.weather_cache.get('rain:other-field:2025-10-15:2026-05-01'),
     ).toBeDefined();
     expect(
-      await testDb.weather_cache.get('ndvi_stat:other-field:S2A_1'),
+      await testDb.weather_cache.get('ndvi_stat_v2:other-field:S2A_1'),
     ).toBeDefined();
   });
 });

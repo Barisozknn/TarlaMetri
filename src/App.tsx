@@ -653,7 +653,10 @@ export function App() {
 
   const handleShowSatelliteOnMap = useCallback(
     (req: Omit<SatelliteMapRequest, 'nonce'>) => {
-      setSelectedFieldId(req.field.id);
+      // Mobilde tarla detay kartı alt uydu çubuğunu kapatmasın; yalnızca masaüstünde seçili kalsın
+      const isMobile =
+        typeof window !== 'undefined' && window.innerWidth < 640;
+      setSelectedFieldId(isMobile ? null : req.field.id);
       setSatelliteMapRequest((prev) => ({
         ...req,
         nonce: (prev?.nonce ?? 0) + 1,
@@ -1139,6 +1142,7 @@ export function App() {
           <Suspense fallback={<SoilTabLoadingFallback />}>
             <SatelliteHealthDashboard
               fields={fields}
+              seasons={seasons}
               activities={activities}
               initialFieldId={satelliteInitialFieldId}
               onShowOnMap={handleShowSatelliteOnMap}
