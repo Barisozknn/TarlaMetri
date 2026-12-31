@@ -56,6 +56,12 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
           VITE_PHOTO_UPLOAD_ENDPOINT: ${{ secrets.VITE_PHOTO_UPLOAD_ENDPOINT }}
         run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            APK_VER="${GITHUB_REF#refs/tags/v}"
+          else
+            APK_VER="${{ inputs.version_name || '1.1.0' }}"
+          fi
+          export TARLAMETRI_BUNDLE_VERSION="${APK_VER}-${GITHUB_SHA:0:7}"
           npm run build
           npx cap sync android
 

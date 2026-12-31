@@ -6,6 +6,7 @@ import {
   getAndroidApkDownloadUrl,
   getBundledWebVersion,
   parseOtaManifest,
+  resolveRunningWebVersion,
 } from './nativeOtaUpdater';
 
 describe('nativeOtaUpdater', () => {
@@ -15,6 +16,23 @@ describe('nativeOtaUpdater', () => {
     expect(compareSemver('1.2.0', '1.1.9')).toBe(1);
     expect(compareSemver('v2.0.0', '1.9.9')).toBe(1);
     expect(compareSemver('1.0.0-abc1234', '1.0.0')).toBe(0);
+    expect(compareSemver('1.0.0-abc1234', '1.1.0')).toBe(-1);
+    expect(compareSemver('1.1.0-abc1234', '1.1.0')).toBe(0);
+  });
+
+  it('builtin paket kimliğinde native APK sürümü yerine gömülü web sürümünü döndürür', () => {
+    expect(
+      resolveRunningWebVersion(
+        { id: 'builtin', version: '1.1.0' },
+        '1.1.0-9eaa9b9',
+      ),
+    ).toBe('1.1.0-9eaa9b9');
+    expect(
+      resolveRunningWebVersion(
+        { id: 'ota-bundle-42', version: '1.1.0-deadbee' },
+        '1.1.0-9eaa9b9',
+      ),
+    ).toBe('1.1.0-deadbee');
   });
 
   it('geçerli HTTPS OTA manifestini doğrular', () => {

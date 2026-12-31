@@ -4,7 +4,7 @@
 
 ### Akıllı Tarla, Parsel, Tarımsal İşlem ve Çiftlik Yönetim Sistemi
 
-**TKGM Parsel Sorgu (GeoJSON / KML / SHAPE) uyumlu etkileşimli uydu haritası, Sentinel-2 NDVI bitki sağlığı analizi,  
+**TKGM Parsel Sorgu (GeoJSON / KML / SHAPE) uyumlu etkileşimli uydu haritası, 4 katmanlı Sentinel-2 Uydu & Bitki Sağlığı merkezi (NDVI / NDMI / NDRE / RGB + GDD sıcaklık bazlı fenoloji),  
 "Ne Eksem?" kârlılık simülatörü, toprak bazlı ürün uygunluğu & gübre danışmanı, sezonluk GDD & yağış takibi,  
 ÇKS destekleri, makine/bakım defteri ve çevrimdışı (Offline-First) bulut senkronizasyonu ile çalışan modern tarım yönetim uygulaması.**
 
@@ -20,7 +20,7 @@
 ![Cloudflare R2](https://img.shields.io/badge/CLOUDFLARE-R2_WORKERS-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)
 ![Dexie](https://img.shields.io/badge/INDEXEDDB-DEXIE_4-10B981?style=for-the-badge&logo=databricks&logoColor=white)
 ![Capacitor](https://img.shields.io/badge/ANDROID_APK-CAPACITOR_9-3DDC84?style=for-the-badge&logo=android&logoColor=white)
-![Vitest](https://img.shields.io/badge/VITEST-328_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
+![Vitest](https://img.shields.io/badge/VITEST-365_PASSED-6E9F18?style=for-the-badge&logo=vitest&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-READY-5A0FC8?style=for-the-badge&logo=pwa&logoColor=white)
 ![Vercel](https://img.shields.io/badge/VERCEL-DEPLOYED-000000?style=for-the-badge&logo=vercel&logoColor=white)
 
@@ -58,9 +58,12 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 
 ## ✨ Temel Özellikler
 
-### 🗺️ Etkileşimli Uydu Haritası, Sentinel-2 NDVI & TKGM Parsel Yönetimi
+### 🗺️ Etkileşimli Uydu Haritası & TKGM Parsel Yönetimi
 - **Çoklu Harita Katmanları:** Esri **Hibrit Uydu** (yerleşim etiketli), **Saf Uydu** ve **OpenStreetMap Sokak & Arazi** katmanları arasında tek tıkla geçiş ve haritayı kuzeye hizalayan **pusula kontrolü**.
-- **🛰️ Uydu NDVI (Sentinel-2 L2A — 10 m) Bitki Sağlığı Analizi:** Microsoft Planetary Computer (STAC + TiTiler) üzerinden son 6 aydaki bulutsuz uydu geçişlerini tarama, şeffaflığı ayarlanabilir `RdYlGn` NDVI harita katmanı bindirme ve parsel detayında ortalama/min/maks/standart sapma istatistikleriyle **SVG NDVI gelişim trend grafiği** görüntüleme.
+- **Harita Üzeri Canlı Uydu Katmanı (4 Katman + Sezon Filmi + Parsel Odak Maskesi):**
+  - Harita üstünde tek tıkla **NDVI (Bitki Canlılığı)**, **Su & Nem Stresi (NDMI)**, **Azot & Klorofil (NDRE)** ve **Gerçek Uydu (RGB)** katmanlarına geçme, şeffaflık ayarı ve **A/B iki tarih görsel kıyaslama**,
+  - Bir sonraki uydu karesini arka planda önden yükleyen (`N+1` önyükleme) **yükleme-duyarlı sezon filmi oynatıcısı** ve yalnızca kendi parsellerini netleştirip çevreyi karartan **üçgenlemeli parsel odak maskesi**,
+  - Mobilde haritayı kapatmayan ince alt kontrol çubuğu + genişletilebilir ayar çekmecesi.
 - **TKGM Parsel Sorgu Entegrasyonu:** `parselsorgu.tkgm.gov.tr` üzerinden indirilen **GeoJSON**, **JSON**, **KML** ve **SHAPE (.zip)** dosyalarını çoklu yükleme, doğrudan metin yapıştırma ve tapu alan/ada/parsel bilgilerini otomatik okuma.
 - **Gelişmiş Elle Çizim, Parsel Bölme & Yeniden Birleştirme:**
   - Harita üzerinde dokunarak sınır çizme, **canlı dekar (dönüm)**, **kenar uzunlukları (metre)** ve **toplam çevre** ölçümü,
@@ -68,6 +71,13 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
   - Mevcut bir parseli çizgiyle **2 alt parsele bölme** ve bölünmüş parçaları tüm sezon, işlem, toprak analizi ve finans kayıtlarını koruyarak tek tıkla **yeniden birleştirme**.
 - **Yerleşim Arama & Performanslı Poligon Etiketleri:** Ücretsiz OpenStreetMap Nominatim ile Türkiye içi köy/mahalle/ilçe arama, 60+ parselde görünür alan bazlı akıllı DOM etiketleme ve canlı **Ürün Renk Lejandı**.
 - **Canlı GPS Konum, Yön Oku & "Hangi Tarlamdayım?" Tespiti:** Sabit dururken GPS titremesini (jitter) engelleyen dinamik filtreleme, yürüyüş/traktör hareketinde pürüzsüz dönen **canlı yön oku (heading/bearing)**, doğruluk halkası ve içinde bulunulan tarlayı otomatik algılayarak hızlı işlem açma.
+
+### 🛰️ Uydu & Bitki Sağlığı Komuta Merkezi (Sentinel-2 L2A + GDD Fenoloji)
+- **4 Ücretsiz Sentinel-2 L2A Katmanı (Planetary Computer STAC & TiTiler):** **Bitki Canlılığı (NDVI — 10m)**, **Su & Nem Stresi (NDMI — 20m)**, **Azot & Klorofil (NDRE — 20m)** ve gözle doğrulama için **Gerçek Uydu (RGB — 10m)**; tüm sayısal ve görsel sorgularda ESA **Processing Baseline 04.00+ (`-1000` DN)** radyometrik ofset düzeltmesi otomatik uygulanır.
+- **Parsel Üstü Bulut/Gölge Koruması (SCL) & Akıllı 10 Geçiş Sınırı:** Bölgesel bulut sınırı kış geçişlerini kaçırmamak için `%55` (yedek `%75`) tutulur; gerçek eleme ESA Sen2Cor **`SCL` sınıf histogramı** ile tam parsel içinde yapılır. Bulutlu geçişler kıyaslama/alarmlardan otomatik dışlanır, son geçiş bulutluysa **Son Temiz (Bulutsuz) Geçiş** ayrıca sunulur, grafiğe **Bulutlu geçişleri gizle** filtresi eklenir ve cihaz önbelleğinde tarla başına en güncel **10 uydu geçişi** tutulup eskiler otomatik temizlenir.
+- **GDD (Büyüme Derece Günü) Sıcaklık Bazlı Fenoloji Yorumu:** Open-Meteo arşiv günlük sıcaklıklarıyla uydu geçiş tarihine kadar biriken gerçek GDD (`Miller et al. / Zadoks`, `USDA / Abendroth`, `BBCH`, `FAO`) hesaplanarak her tarla ekim dönemindeki biyolojik evresine göre değerlendirilir (*Aralık'ta yeni çıkış vs Mayıs'ta başaklanma* ayrımı; hasat sonrası, nadas ve doğal sararma dönemlerinde yalancı düşüş alarmı bastırılır).
+- **Seyrek Örtü `NDMI` Koruması & Küçük Parsel 20m Hassasiyeti:** Bitki örtüsü seyrekken (`NDVI < 0,30` veya nadas/erken çıkış) `NDMI` için şeffaf toprak yüzey nemi şerhi gösterilir; `10m` bantta `-8m`, küçük parsellerin (`< 8 da`) `20m` bantlarında `-4m` / tam parsel akıllı kenar koruması ve `< 15 piksel` düşük piksel güvenilirlik notu uygulanır.
+- **Tek Tıkla Tüm Tarlalar Taraması, İşlem Trendi & A/B Kıyaslama:** Tüm aktif tarlaları risk/düşüş sırasına göre tarama, ani düşüş alarm bandı, tarla seçimi için `Ürüne Göre` ve `Köy / Mevkii` filtreli **aramalı tarla seçici**, gübreleme/sulama/ilaçlama işaretçili birleşik gelişim grafiği ve iki tarih (Önce A / Sonra B) metrik fark kartları.
 
 ### 🌱 Arazi Kullanımı, Ekim Sezonları, Nadas & Münavebe
 - **Tarla / Çayır / Mera Ayrımı & Nadas Desteği:** Parselleri **Tarla (Ürün Ekimi)**, **Çayır** veya **Mera** olarak sınıflandırma (TKGM tapu niteliğinden otomatik algılama); **Nadas** kaydı, geçmiş sezon (*hasat edilmiş*) ekleme ve ekimle birlikte tek adımda **taban gübresi** işleme.
@@ -103,7 +113,7 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 - **Kârlılık & Başabaş Analizi:** Tarla ve sezon bazlı toplam gelir, toplam gider, net kâr/zarar, **dekar başı net kazanç (TL/da)** ve **1 kg başabaş üretim maliyeti (TL/kg)**.
 
 ### 🚜 Makine, Traktör & Bakım Defteri
-- **Makine Parkı & Periyodik Bakım Hatırlatıcı:** Traktör, biçerdöver, pülverizatör, mibzer, sulama pompası ve ekipmanlar için `saat` / `km` sayacı takibi, bakım periyodu ve **Yaklaşan / Gecikmiş Yağ-Filtre Bakım Uyarıları**.
+- **Makine Parkı, Traktör Rengi & Periyodik Bakım Hatırlatıcı:** Traktör (opsiyonel özel **traktör renk seçimi** ve renkli simge gösterimiyle), biçerdöver, pülverizatör, mibzer, sulama pompası ve ekipmanlar için `saat` / `km` / `yıl` (traktör ve biçerdöver dışındaki ekipmanlar için yıllık bakım periyodu) sayaç takibi ve **Yaklaşan / Gecikmiş Yağ-Filtre Bakım Uyarıları**.
 - **Mazot, Bakım & Onarım Günlüğü:** Litre ve birim fiyatlı yakıt, bakım ve arıza kayıtları; tarla bağlantısıyla **tarla başı ve dekar başı mazot tüketimi (L/da)**, saat başı ortalama tüketim (L/saat) ve tek tıkla **Gelir & Gider'e otomatik gider kaydı**.
 
 ### 📊 Raporlama, Saf NPK, Sezon Kıyaslama, Excel (.xlsx) & PDF Çıktıları
@@ -120,13 +130,13 @@ docs/screenshots/ klasörüne ekran görüntülerinizi ekledikten sonra bu yorum
 - **IndexedDB (Dexie 4 — v7) & Depolama Sağlığı:** Tüm veriler cihazda yerel olarak saklanır; internetin çekmediği tarlalarda kesintisiz çalışır. Fotoğraflar ayrı blob tablosunda tutulur, kalıcı depolama (`navigator.storage.persist`) istenir ve Ayarlar'da doluluk göstergesi sunulur.
 - **Kota Dostu Artımlı (Delta) Firebase Senkronizasyonu:** 8 veri koleksiyonu (`fields`, `crop_seasons`, `field_activities`, `soil_analyses`, `financial_records`, `subsidy_records`, `machines`, `machine_logs`) `updatedAt` imleciyle artımlı, çift yönlü (`Last-Write-Wins`) eşitlenir; silmeler tombstone kaydıyla tüm cihazlara aktarılır.
 - **Cloudflare R2 Fotoğraf Depolama (Opsiyonel):** Firebase Auth ID Token (RS256/JWKS) doğrulamalı, dosya başlığı (magic-byte) kontrollü, kullanıcı izolasyonlu (`users/{uid}/...`) ve kullanıcı kota korumalı harici fotoğraf servisi.
-- **KVKK Aydınlatma Kilidi & Güvenlik Sertleştirmesi:** 6698 sayılı KVKK kapsamında ilk açılış/giriş aydınlatma ve onay akışı; yerel önbelleği, bulut verilerini veya kullanıcı hesabını tek yerden kalıcı silme hakları; sıkılaştırılmış **CSP / HSTS** başlıkları (`vercel.json`), şema doğrulamalı **Firestore güvenlik kuralları** (`firebase/firestore.rules`) ve güvenli taşınabilir yedekleme (`.tarlametri.json` v3).
+- **KVKK Aydınlatma, Kullanım Koşulları & Güvenlik Sertleştirmesi:** 6698 sayılı KVKK kapsamında ilk açılış/giriş aydınlatma ve onay akışı, erişilebilir `gizlilik.html` ve `kullanim-kosullari.html` yasal sayfaları, Ayarlar ekranında doğrudan destek/başvuru e-postası (`tarlametri@gmail.com`); yerel önbelleği, bulut verilerini veya kullanıcı hesabını tek yerden kalıcı silme hakları; sıkılaştırılmış **CSP / HSTS** başlıkları (`vercel.json`), şema doğrulamalı **Firestore güvenlik kuralları** (`firebase/firestore.rules`) ve güvenli taşınabilir yedekleme (`.tarlametri.json` v3).
 - **PWA & Sürüm Güncelleme Bildirimi:** Harita karoları için Workbox önbellekleme, telefon/bilgisayara kurulum ve yeni sürüm yayınlandığında tek tıkla **Yenile** bildirimi.
 
 ### 📱 Android Mobil Uygulaması (Capacitor 9 APK & Ücretsiz OTA Güncelleme)
-- **Bağımsız Android Uygulaması (`com.tarlametri.app`):** Mevcut React/Vite kod tabanı üzerine kurulu Capacitor 9 Android uygulaması; Chrome'a bağlı kalmadan tam ekran çalışır, kurulduğu andan itibaren çevrimdışı (IndexedDB + yerel varlıklar) açılır ve özel TarlaMetri uygulama ikonu ile açılış ekranı sunar.
-- **Native Donanım & Paylaşım Köprüleri:** Android yerel GPS izin ve konum takibi (`@capacitor/geolocation`), yerel kamera ve galeri seçici (`@capacitor/camera`), PDF / Excel / CSV / HTML rapor ve `.tarlametri.json` yedekleri için yerel **Kaydet & WhatsApp Paylaş** menüsü (`@capacitor/filesystem` + `@capacitor/share`), çentik/durum çubuğu (safe-area) uyumu (`@capacitor/status-bar`) ve Android donanım/kaydırma **Geri tuşu** desteği (`@capacitor/app`).
-- **Ücretsiz Otomatik Canlı Güncelleme (Self-Hosted OTA):** Her `git push` sonrası Vercel `npm run build:ota` ile SHA-256 doğrulamalı `/ota/manifest.json` ve `/ota/bundle.zip` üretir. Kurulu Android APK'ları `@capgo/capacitor-updater` ile **eski APK'yı silmeden / yeni APK indirmeden** arka planda güncellenir (hatalı güncellemede otomatik geri alma korumalı; Ayarlar'dan manuel *Güncellemeleri Denetle* destekli).
+- **Bağımsız Android Uygulaması (`com.tarlametri.app` — v1.1.0):** Mevcut React/Vite kod tabanı üzerine kurulu Capacitor 9 Android uygulaması; Chrome'a bağlı kalmadan tam ekran çalışır, kurulduğu andan itibaren çevrimdışı (IndexedDB + yerel varlıklar) açılır ve yumuşatılmış köşeli/adaptif yeni **Altın Başak & Neon Tarla** uygulama ikonu ile koyu orman yeşili açılış ekranı sunar.
+- **Native Donanım, Güvenli Alan & Paylaşım Köprüleri:** Android yerel GPS izin ve konum takibi (`@capacitor/geolocation`), yerel kamera ve galeri seçici (`@capacitor/camera`), PDF / Excel / CSV / HTML rapor ve `.tarlametri.json` yedekleri için yerel **Kaydet & WhatsApp Paylaş** menüsü (`@capacitor/filesystem` + `@capacitor/share`), çentik/durum çubuğu (safe-area) uyumlu üst bar ve tarla arama pencereleri (`@capacitor/status-bar`) ve Android donanım/kaydırma **Geri tuşu** desteği (`@capacitor/app`).
+- **Ücretsiz Otomatik Canlı Güncelleme (Self-Hosted OTA):** Her `git push` sonrası Vercel `npm run build:ota` ile SHA-256 doğrulamalı `/ota/manifest.json` ve `/ota/bundle.zip` üretir. Kurulu Android APK'ları `@capgo/capacitor-updater` ile **eski APK'yı silmeden / yeni APK indirmeden** arka planda güncellenir (`builtinMinimum` sürüm uyumlu, hatalı güncellemede otomatik geri alma korumalı; Ayarlar'dan manuel *Güncellemeleri Denetle* destekli).
 - **Cihaza Duyarlı İndirme & Bulut APK Derleme:** Web sitesindeki *Android APK İndir* butonları yalnızca Android mobil tarayıcılarda görünür (bilgisayar ve iOS'ta gizli; kurulu APK içindeyse yerini sürüm ve güncelleme kontrol paneline bırakır). İmzalı Release APK'lar `.github/workflows/android-apk.yml` üzerinden otomatik derlenip GitHub Releases üzerinde yayınlanır.
 
 ---
@@ -146,6 +156,7 @@ TarlaMetri
 │   │                  PhotoPickerField, PhotoCompareModal
 │   ├── soil/        → SoilAnalysisView, SoilAnalysisForm, SoilScoreCard,
 │   │                  SoilComparisonPanel, SoilAgronomyAdvisorPanel
+│   ├── satellite/   → SatelliteHealthDashboard (4 katman, toplu tarama, GDD fenoloji, A/B kıyaslama)
 │   ├── weather/     → FieldWeatherCard, SeasonalClimatePanel (GDD & Yağış),
 │   │                  SprayingAlertBanner
 │   ├── finance/     → FinanceTabContainer, FinanceDashboard, FinanceFormModal,
@@ -157,7 +168,8 @@ TarlaMetri
 │   └── common/      → ConfirmDeleteModal, KvkkInfoModal, SearchableFieldPicker,
 │                      AppErrorBoundary
 ├── Alan & Hesaplama Motoru (src/utils/)
-│   ├── geoCalculations.ts       → Alan (dekar), merkez, kenar uzunluğu, parsel bölme/birleştirme
+│   ├── geoCalculations.ts       → Alan (dekar), merkez, kenar uzunluğu, parsel bölme/birleştirme, -8m/-4m iç tampon
+│   ├── maskTriangulator.ts      → Harita parsel odak maskesi için deliksiz üçgenleme (earcut)
 │   ├── gpsTracking.ts           → GPS titreme filtresi, hız/histerezis ve yön oku (bearing) motoru
 │   ├── tkgmParser.ts            → GeoJSON, KML ve SHAPE (.zip) parsel ayrıştırıcı
 │   ├── rotationAdvisor.ts       → Münavebe risk analizi ve önceki ürün azot kredisi
@@ -170,6 +182,7 @@ TarlaMetri
 │   ├── fertilizerAdvisor.ts     → Aşamalı gübreleme takvimi, çuval hesabı ve toprak ıslah uyarıları
 │   ├── cropProfitSimulator.ts   → "Ne Eksem?" kârlılık, maliyet, destek ve duyarlılık simülatörü
 │   ├── gddCalculator.ts         → Ürün bazlı büyüme derece günü (GDD) ve fenolojik evre motoru
+│   ├── satelliteAgronomy.ts     → GDD sıcaklık bazlı uydu fenoloji değerlendirmesi & seyrek örtü NDMI koruması
 │   ├── sprayingAdvisor.ts       → Saatlik ilaçlama uygunluk ve zirai don uyarısı motoru
 │   ├── profitCalculator.ts      → Tarla kârlılığı ve 1 kg başabaş maliyet analizi
 │   ├── machineryCalculator.ts   → Bakım periyodu uyarıları, L/da ve L/saat yakıt analitiği
@@ -186,7 +199,7 @@ TarlaMetri
 │   └── storageHealth.ts         → Tarayıcı kalıcı depolama (persist) ve kota sağlığı
 ├── Servis & Harici API Katmanı (src/services/)
 │   ├── weatherService.ts        → Open-Meteo Forecast & ERA5 Archive (önbellekli)
-│   ├── ndviService.ts           → Microsoft Planetary Computer Sentinel-2 L2A STAC & TiTiler NDVI
+│   ├── ndviService.ts           → Microsoft Planetary Computer Sentinel-2 L2A (NDVI/NDMI/NDRE/RGB, Baseline 04.00+ ofset, SCL bulut)
 │   ├── geocodingService.ts      → OpenStreetMap Nominatim (köy/ilçe arama & ters geocode)
 │   ├── photoStorageService.ts   → Opsiyonel Cloudflare R2 fotoğraf yükleme/okuma/silme istemcisi
 │   ├── nativeOtaUpdater.ts      → Capacitor APK için Vercel tabanlı SHA-256 doğrulamalı OTA güncelleyici
@@ -215,13 +228,13 @@ TarlaMetri
 | **Derleme & PWA** | [Vite 6](https://vite.dev/) & [vite-plugin-pwa 2](https://vite-pwa-org.netlify.app/) (Workbox Service Worker) |
 | **Android Mobil & OTA** | [Capacitor 9](https://capacitorjs.com/) (`android`, `app`, `camera`, `filesystem`, `geolocation`, `share`, `status-bar`) & [`@capgo/capacitor-updater`](https://github.com/Cap-go/capacitor-updater) (Self-Hosted OTA) |
 | **Harita & Coğrafi Analiz** | [MapLibre GL JS 5](https://maplibre.org/), [Turf.js](https://turfjs.org/), `@tmcw/togeojson`, `shpjs` |
-| **Uydu, Hava & Konum** | [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/) (Sentinel-2 L2A NDVI), [Open-Meteo API](https://open-meteo.com/) (Forecast + ERA5), OpenStreetMap Nominatim |
+| **Uydu, Hava & Konum** | [Microsoft Planetary Computer](https://planetarycomputer.microsoft.com/) (Sentinel-2 L2A NDVI/NDMI/NDRE/RGB/SCL), [Open-Meteo API](https://open-meteo.com/) (Forecast + ERA5 GDD), OpenStreetMap Nominatim |
 | **Rapor & Belge Üretimi** | [ExcelJS 4](https://github.com/exceljs/exceljs) (`.xlsx`), [pdfmake 0.3](http://pdfmake.org/) (PDF) |
 | **Yerel Veritabanı (Offline)** | [Dexie 4](https://dexie.org/) (`dexie-react-hooks`) — IndexedDB (v7) |
 | **Bulut & Kimlik Doğrulama** | [Firebase 13](https://firebase.google.com/) (Email/Password Auth & Cloud Firestore) |
 | **Harici Fotoğraf Depolama** | [Cloudflare Workers & R2](https://developers.cloudflare.com/r2/) (`cloudflare/r2-photo-worker`, opsiyonel) |
 | **İkonlar** | [Lucide React](https://lucide.dev/) |
-| **Test Altyapısı** | [Vitest 5](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**56 test dosyası / 328 test**) |
+| **Test Altyapısı** | [Vitest 5](https://vitest.dev/), React Testing Library, `fake-indexeddb`, `jsdom` (**59 test dosyası / 365 test**) |
 | **Barındırma, CI & Güvenlik** | [Vercel](https://vercel.com/) (`vercel.json` CSP, HSTS, OTA CORS & PWA önbellek yapılandırması) & GitHub Actions / Releases (imzalı Android APK) |
 
 ---
@@ -258,7 +271,7 @@ VITE_PHOTO_UPLOAD_ENDPOINT=https://tarlametri-photos.your-subdomain.workers.dev/
 # Geliştirme sunucusunu başlat (http://localhost:5173)
 npm run dev
 
-# Tüm birim, bileşen ve güvenlik testlerini çalıştır (56 dosya / 328 test)
+# Tüm birim, bileşen ve güvenlik testlerini çalıştır (59 dosya / 365 test)
 npm test
 
 # TypeScript tip kontrolü

@@ -180,6 +180,18 @@ export async function markNativeAppReady(): Promise<void> {
   }
 }
 
+export function resolveRunningWebVersion(
+  bundle: { id?: string; version?: string } | null | undefined,
+  bundledFallback: string = getBundledWebVersion(),
+): string {
+  const id = bundle?.id?.trim();
+  const ver = bundle?.version?.trim();
+  if (!ver || id === 'builtin' || ver === 'builtin') {
+    return bundledFallback;
+  }
+  return ver;
+}
+
 export async function getNativeAppVersionInfo(): Promise<{
   nativeVersion: string;
   webVersion: string;
@@ -194,11 +206,7 @@ export async function getNativeAppVersionInfo(): Promise<{
       App.getInfo(),
       CapacitorUpdater.current(),
     ]);
-    const activeWebVersion =
-      currentBundle.bundle.version &&
-      currentBundle.bundle.version !== 'builtin'
-        ? currentBundle.bundle.version
-        : getBundledWebVersion();
+    const activeWebVersion = resolveRunningWebVersion(currentBundle.bundle);
     return {
       nativeVersion: appInfo.version || '1.0.0',
       webVersion: activeWebVersion,
@@ -261,10 +269,7 @@ export function checkAndDownloadNativeOtaUpdate(): Promise<NativeOtaCheckResult>
       ]);
 
       const nativeVersion = appInfo.version || '1.0.0';
-      const runningVersion =
-        currentInfo.bundle.version && currentInfo.bundle.version !== 'builtin'
-          ? currentInfo.bundle.version
-          : getBundledWebVersion();
+      const runningVersion = resolveRunningWebVersion(currentInfo.bundle);
 
       if (
         manifest.minNativeVersion &&
@@ -278,7 +283,12 @@ export function checkAndDownloadNativeOtaUpdate(): Promise<NativeOtaCheckResult>
         };
       }
 
-      if (manifest.version === runningVersion) {
+      // Capgo v9 `builtinMinimum` güvenlik kapısı, semver çekirdeği kurulu APK sürümünden
+      // düşük olan OTA paketlerini reddeder (ör. 1.0.0-sha < 1.1.0). Bu durumda kurulu APK zaten daha yenidir.
+      if (
+        manifest.version === runningVersion ||
+        compareSemver(manifest.version, nativeVersion) < 0
+      ) {
         return { status: 'up-to-date', currentVersion: runningVersion };
       }
 
