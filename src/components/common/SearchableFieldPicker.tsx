@@ -294,7 +294,7 @@ export function SearchableFieldMultiSelect({
             e.stopPropagation();
             setOpen(false);
           }}
-          className="fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 p-2 pt-3 backdrop-blur-xs sm:items-center sm:p-4"
+          className="safe-area-modal-inset fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 backdrop-blur-xs sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -698,7 +698,7 @@ export function SearchableFieldSingleSelect({
             e.stopPropagation();
             setOpen(false);
           }}
-          className="fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 p-2 pt-3 backdrop-blur-xs sm:items-center sm:p-4"
+          className="safe-area-modal-inset fixed inset-0 z-[65] flex items-start justify-center bg-stone-950/60 backdrop-blur-xs sm:items-center"
         >
           <div
             onClick={(e) => e.stopPropagation()}

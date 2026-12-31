@@ -29,6 +29,23 @@
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Mobil üst durum çubuğu (saat/pil) ve alt gezinme çubuğu güvenli boşluklu tam ekran modal katmanı */
+.safe-area-modal-inset {
+  padding-top: calc(env(safe-area-inset-top, 0px) + 0.75rem);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.75rem);
+  padding-left: calc(env(safe-area-inset-left, 0px) + 0.5rem);
+  padding-right: calc(env(safe-area-inset-right, 0px) + 0.5rem);
+}
+
+@media (min-width: 640px) {
+  .safe-area-modal-inset {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 1rem);
+    padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 1rem);
+    padding-left: calc(env(safe-area-inset-left, 0px) + 1rem);
+    padding-right: calc(env(safe-area-inset-right, 0px) + 1rem);
+  }
+}
+
 /* İnce ve modern kaydırma çubuğu */
 ::-webkit-scrollbar {
   width: 6px;

@@ -199,7 +199,7 @@ export function Sidebar({
             <img
               src="/icons/icon-192.svg"
               alt="TarlaMetri"
-              className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
+              className="h-9 w-9 shrink-0 rounded-xl shadow-sm ring-1 ring-emerald-400/30"
             />
             {!collapsed && (
               <div className="min-w-0">
@@ -271,7 +271,7 @@ export function Sidebar({
             <img
               src="/icons/icon-192.svg"
               alt="TarlaMetri"
-              className="h-9 w-9 shrink-0 rounded-xl shadow-sm"
+              className="h-9 w-9 shrink-0 rounded-xl shadow-sm ring-1 ring-emerald-400/30"
             />
             <div>
               <span className="block text-base font-bold tracking-tight text-white">

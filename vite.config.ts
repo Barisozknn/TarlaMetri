@@ -85,8 +85,8 @@ export default defineConfig({
         short_name: 'TarlaMetri',
         description:
           'Ücretsiz TKGM GeoJSON parsel haritası, canlı konum, ürün, gübre, ilaç, hasat ve toprak analizi takip uygulaması.',
-        theme_color: '#14532d',
-        background_color: '#fafaf9',
+        theme_color: '#052e16',
+        background_color: '#042312',
         display: 'standalone',
         orientation: 'any',
         lang: 'tr',

@@ -150,8 +150,25 @@ describe('SearchableFieldPicker — Hibrit (>10 Tarla) Aramalı ve Çoklu Seçic
     const dialog = screen.getByTestId('searchable-field-picker-dialog');
     expect(dialog.className).toContain('items-start');
     expect(dialog.className).not.toContain('items-end');
+    expect(dialog.className).toContain('safe-area-modal-inset');
 
     const searchInput = screen.getByLabelText('Tarla listesinde ara');
     expect(searchInput.className).toContain('text-base');
+  });
+
+  it('tekli tarla arama penceresi de mobil durum çubuğu güvenli alan boşluğunu (safe-area-modal-inset) uygular', () => {
+    const twelveFields = makeManyFields(12);
+    render(
+      <SearchableFieldSingleSelect
+        fields={twelveFields}
+        value="f-1"
+        onChange={vi.fn()}
+        ariaLabel="Tekli güvenli alan testi"
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Tekli güvenli alan testi' }));
+    const dialog = screen.getByTestId('searchable-field-picker-dialog');
+    expect(dialog.className).toContain('safe-area-modal-inset');
   });
 });
